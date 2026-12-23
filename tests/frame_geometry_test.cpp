@@ -30,14 +30,31 @@ namespace {
 
   void expectRect(const Rect& got, const Rect& want, const std::string& what) {
     if (!(got == want)) {
-      fail(what + ": got {" + std::to_string(got.x) + "," + std::to_string(got.y) + "," + std::to_string(got.width)
-           + "," + std::to_string(got.height) + "} want {" + std::to_string(want.x) + "," + std::to_string(want.y) + ","
-           + std::to_string(want.width) + "," + std::to_string(want.height) + "}");
+      fail(
+          what
+          + ": got {"
+          + std::to_string(got.x)
+          + ","
+          + std::to_string(got.y)
+          + ","
+          + std::to_string(got.width)
+          + ","
+          + std::to_string(got.height)
+          + "} want {"
+          + std::to_string(want.x)
+          + ","
+          + std::to_string(want.y)
+          + ","
+          + std::to_string(want.width)
+          + ","
+          + std::to_string(want.height)
+          + "}"
+      );
     }
   }
 
-  constexpr float kW = 3440.0f;
-  constexpr float kH = 1440.0f;
+  constexpr float kW = 3440.0F;
+  constexpr float kH = 1440.0F;
 
   ShellConfig::FrameConfig frameCfg(int thickness = 8, int radius = 12, int bleed = 0) {
     ShellConfig::FrameConfig cfg;
@@ -73,58 +90,58 @@ namespace {
     // The bar IS the frame on its edge: that edge takes the bar's thickness, not the bar's
     // thickness plus the frame's. Getting this wrong double-insets the desktop.
     const auto shown = holeInsets(cfg, &bar, /*barVisible=*/true, /*barReserves=*/true);
-    expect(shown.bottom == 34.0f, "insets: bar edge takes bar thickness, not bar + frame");
-    expect(shown.left == 8.0f && shown.right == 8.0f && shown.top == 8.0f, "insets: other edges take frame thickness");
+    expect(shown.bottom == 34.0F, "insets: bar edge takes bar thickness, not bar + frame");
+    expect(shown.left == 8.0F && shown.right == 8.0F && shown.top == 8.0F, "insets: other edges take frame thickness");
 
     // Hidden but still reserving (auto-hide keeps its exclusive zone): the band is still the
     // bar's, so the inset stays. Regression: the frame stopped covering an empty band.
     const auto hiddenReserving = holeInsets(cfg, &bar, false, true);
-    expect(hiddenReserving.bottom == 34.0f, "insets: reserved band keeps the bar's thickness while hidden");
+    expect(hiddenReserving.bottom == 34.0F, "insets: reserved band keeps the bar's thickness while hidden");
 
     // Hidden AND released (IPC hide, or a non-reserving bar): windows own the band, so the
     // frame falls back to its own thickness and still closes the border.
     const auto released = holeInsets(cfg, &bar, false, false);
-    expect(released.bottom == 8.0f, "insets: released band falls back to frame thickness");
+    expect(released.bottom == 8.0F, "insets: released band falls back to frame thickness");
 
     // No bar at all — every edge is the frame's.
     const auto noBar = holeInsets(cfg, nullptr, false, false);
     expect(
-        noBar.bottom == 8.0f && noBar.top == 8.0f && noBar.left == 8.0f && noBar.right == 8.0f,
+        noBar.bottom == 8.0F && noBar.top == 8.0F && noBar.left == 8.0F && noBar.right == 8.0F,
         "insets: no bar means uniform frame thickness"
     );
 
     // Each bar position must inset its own edge and no other.
     const auto leftBar = barCfg("left", 30);
     const auto left = holeInsets(cfg, &leftBar, true, true);
-    expect(left.left == 30.0f && left.right == 8.0f && left.top == 8.0f, "insets: left bar insets only the left edge");
+    expect(left.left == 30.0F && left.right == 8.0F && left.top == 8.0F, "insets: left bar insets only the left edge");
     const auto topBar = barCfg("top", 30);
     const auto top = holeInsets(cfg, &topBar, true, true);
-    expect(top.top == 30.0f && top.bottom == 8.0f, "insets: top bar insets only the top edge");
+    expect(top.top == 30.0F && top.bottom == 8.0F, "insets: top bar insets only the top edge");
   }
 
   void checkFillOpacity() {
     auto cfg = frameCfg();
     auto bar = barCfg();
-    bar.backgroundOpacity = 0.67f;
+    bar.backgroundOpacity = 0.67F;
 
     cfg.matchBar = true;
-    cfg.opacity = 1.0f;
-    expect(fillOpacity(cfg, &bar) == 0.67f, "opacity: match_bar follows the bar and ignores `opacity`");
+    cfg.opacity = 1.0F;
+    expect(fillOpacity(cfg, &bar) == 0.67F, "opacity: match_bar follows the bar and ignores `opacity`");
 
     // Regression: matching used to be routed through the reserving-bar lookup, so a bar with
     // reserve_space = false silently made the frame opaque instead of matching it. Matching
     // must not depend on reservation at all — hence no reservation argument here.
     cfg.matchBar = false;
-    expect(fillOpacity(cfg, &bar) == 1.0f, "opacity: match_bar off uses the frame's own opacity");
+    expect(fillOpacity(cfg, &bar) == 1.0F, "opacity: match_bar off uses the frame's own opacity");
 
     cfg.matchBar = true;
-    expect(fillOpacity(cfg, nullptr) == 1.0f, "opacity: match_bar with no bar falls back to `opacity`");
+    expect(fillOpacity(cfg, nullptr) == 1.0F, "opacity: match_bar with no bar falls back to `opacity`");
 
     cfg.matchBar = false;
-    cfg.opacity = 2.5f;
-    expect(fillOpacity(cfg, &bar) == 1.0f, "opacity: clamped to 1");
-    cfg.opacity = -1.0f;
-    expect(fillOpacity(cfg, &bar) == 0.0f, "opacity: clamped to 0");
+    cfg.opacity = 2.5F;
+    expect(fillOpacity(cfg, &bar) == 1.0F, "opacity: clamped to 1");
+    cfg.opacity = -1.0F;
+    expect(fillOpacity(cfg, &bar) == 0.0F, "opacity: clamped to 0");
   }
 
   void checkCededEdge() {
@@ -138,24 +155,24 @@ namespace {
   }
 
   void checkPaintedHoleAndRadius() {
-    const Insets reserved{8.0f, 8.0f, 8.0f, 34.0f};
+    const Insets reserved{8.0F, 8.0F, 8.0F, 34.0F};
 
     const auto noBleed = paintedHole(kW, kH, reserved, 0);
-    expectRect(noBleed, Rect{8.0f, 8.0f, kW - 16.0f, kH - 42.0f}, "hole: no bleed");
+    expectRect(noBleed, Rect{8.0F, 8.0F, kW - 16.0F, kH - 42.0F}, "hole: no bleed");
 
     // Bleed pulls the hole inward on every edge so the frame covers the compositor's gap.
     const auto bled = paintedHole(kW, kH, reserved, 4);
-    expectRect(bled, Rect{12.0f, 12.0f, kW - 24.0f, kH - 50.0f}, "hole: bleed pulls inward on all edges");
+    expectRect(bled, Rect{12.0F, 12.0F, kW - 24.0F, kH - 50.0F}, "hole: bleed pulls inward on all edges");
 
     // A radius past half the hole would make the corner arcs self-intersect.
-    expect(clampRadius(20, bled) == 20.0f, "radius: kept when it fits");
-    const Rect tiny{0.0f, 0.0f, 30.0f, 10.0f};
-    expect(clampRadius(64, tiny) == 5.0f, "radius: clamped to half the shorter hole side");
-    expect(clampRadius(-5, bled) == 0.0f, "radius: never negative");
+    expect(clampRadius(20, bled) == 20.0F, "radius: kept when it fits");
+    const Rect tiny{0.0F, 0.0F, 30.0F, 10.0F};
+    expect(clampRadius(64, tiny) == 5.0F, "radius: clamped to half the shorter hole side");
+    expect(clampRadius(-5, bled) == 0.0F, "radius: never negative");
   }
 
   void checkRailsCedeTheBarBand() {
-    const Insets reserved{8.0f, 8.0f, 8.0f, 34.0f};
+    const Insets reserved{8.0F, 8.0F, 8.0F, 34.0F};
     const auto hole = paintedHole(kW, kH, reserved, 0);
     const auto barBand = kH - reserved.bottom;
 
@@ -176,7 +193,7 @@ namespace {
     const std::array<Edge, 5> edges{Edge::None, Edge::Top, Edge::Bottom, Edge::Left, Edge::Right};
     for (const auto edge : edges) {
       for (const int bleed : {0, 4, 14}) {
-        const Insets reserved{8.0f, 8.0f, 8.0f, 34.0f};
+        const Insets reserved{8.0F, 8.0F, 8.0F, 34.0F};
         const auto hole = paintedHole(kW, kH, reserved, bleed);
         const auto rs = rails(kW, kH, reserved, hole, edge);
         const auto caps = endCaps(kW, kH, reserved, edge);
@@ -191,19 +208,19 @@ namespace {
   }
 
   void checkEndCapsUseReservedInset() {
-    const Insets reserved{8.0f, 8.0f, 8.0f, 34.0f};
+    const Insets reserved{8.0F, 8.0F, 8.0F, 34.0F};
 
     // Caps are sized by the RESERVED inset. Sizing them by the painted (bled) inset reached
     // past the bar's edge and clipped its outermost widget.
     const auto caps = endCaps(kW, kH, reserved, Edge::Bottom);
-    expectRect(caps[0], Rect{0.0f, kH - 34.0f, 8.0f, 34.0f}, "caps: bottom-left sized by reserved inset");
-    expectRect(caps[1], Rect{kW - 8.0f, kH - 34.0f, 8.0f, 34.0f}, "caps: bottom-right sized by reserved inset");
+    expectRect(caps[0], Rect{0.0F, kH - 34.0F, 8.0F, 34.0F}, "caps: bottom-left sized by reserved inset");
+    expectRect(caps[1], Rect{kW - 8.0F, kH - 34.0F, 8.0F, 34.0F}, "caps: bottom-right sized by reserved inset");
 
     // A vertical bar is capped above and below instead.
-    const Insets vertical{30.0f, 8.0f, 8.0f, 8.0f};
+    const Insets vertical{30.0F, 8.0F, 8.0F, 8.0F};
     const auto leftCaps = endCaps(kW, kH, vertical, Edge::Left);
-    expectRect(leftCaps[0], Rect{0.0f, 0.0f, 30.0f, 8.0f}, "caps: left bar capped at the top");
-    expectRect(leftCaps[1], Rect{0.0f, kH - 8.0f, 30.0f, 8.0f}, "caps: left bar capped at the bottom");
+    expectRect(leftCaps[0], Rect{0.0F, 0.0F, 30.0F, 8.0F}, "caps: left bar capped at the top");
+    expectRect(leftCaps[1], Rect{0.0F, kH - 8.0F, 30.0F, 8.0F}, "caps: left bar capped at the bottom");
 
     // No bar means no caps to draw.
     const auto none = endCaps(kW, kH, reserved, Edge::None);
@@ -214,17 +231,17 @@ namespace {
     // Tiny or zero-sized outputs must not produce negative or inverted rectangles.
     const auto cfg = frameCfg(64, 64, 64);
     const auto bar = barCfg("bottom", 34);
-    for (const float w : {0.0f, 1.0f, 40.0f}) {
-      for (const float h : {0.0f, 1.0f, 40.0f}) {
+    for (const float w : {0.0F, 1.0F, 40.0F}) {
+      for (const float h : {0.0F, 1.0F, 40.0F}) {
         const auto reserved = holeInsets(cfg, &bar, true, true);
         const auto hole = paintedHole(w, h, reserved, cfg.bleed);
-        expect(hole.width >= 0.0f && hole.height >= 0.0f, "degenerate: hole never negative");
-        expect(clampRadius(cfg.radius, hole) >= 0.0f, "degenerate: radius never negative");
+        expect(hole.width >= 0.0F && hole.height >= 0.0F, "degenerate: hole never negative");
+        expect(clampRadius(cfg.radius, hole) >= 0.0F, "degenerate: radius never negative");
         for (const auto& r : rails(w, h, reserved, hole, Edge::Bottom)) {
-          expect(r.width >= 0.0f || r.empty(), "degenerate: rail width never negative");
+          expect(r.width >= 0.0F || r.empty(), "degenerate: rail width never negative");
         }
         for (const auto& c : endCaps(w, h, reserved, Edge::Bottom)) {
-          expect(c.width >= 0.0f || c.empty(), "degenerate: cap width never negative");
+          expect(c.width >= 0.0F || c.empty(), "degenerate: cap width never negative");
         }
       }
     }

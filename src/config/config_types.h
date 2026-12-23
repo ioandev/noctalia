@@ -1288,7 +1288,7 @@ struct ShellConfig {
     // Follow the bar's background opacity so the two read as one surface. When set, `opacity`
     // is ignored; clear it to drive the frame independently.
     bool matchBar = true;
-    float opacity = 1.0f;
+    float opacity = 1.0F;
     // Extra px painted inward past the reserved thickness. Compositors apply their own gap
     // inside the space we reserve (niri's `layout.gaps`, Hyprland's `general:gaps_out`), which
     // leaves wallpaper between the frame and the nearest window. We cannot stop that — window

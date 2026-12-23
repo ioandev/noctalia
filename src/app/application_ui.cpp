@@ -1249,10 +1249,8 @@ void Application::initWidgetControllersAndCallbacks() {
   // never occluded by shell chrome on their shared layer.
   m_screenCorners.initialize(m_wayland, &m_configService, &m_renderContext);
   m_frame.initialize(m_wayland, &m_configService, &m_renderContext);
-  m_frame.setBarStateProviders(
-      [this]() { return m_bar.isVisible(); }, [this]() { return m_bar.reservesLayoutSpace(); }
-  );
-  m_bar.setVisibilityChangedCallback([this]() { m_frame.onBarVisibilityChanged(); });
+  m_frame.setBarStateProviders([this] { return m_bar.isVisible(); }, [this] { return m_bar.reservesLayoutSpace(); });
+  m_bar.setVisibilityChangedCallback([this] { m_frame.onBarVisibilityChanged(); });
   m_hotCorners.initialize(m_wayland, &m_configService, &m_renderContext);
 }
 

@@ -5,8 +5,8 @@
 #include "render/core/render_styles.h"
 #include "shell/frame/frame_geometry.h"
 #include "shell/render/shell_render_styles.h"
-#include "ui/controls/box.h"
 #include "shell/screen_corners/screen_corner.h"
+#include "ui/controls/box.h"
 #include "ui/palette.h"
 #include "wayland/wayland_connection.h"
 
@@ -18,7 +18,7 @@
 namespace {
 
   // Superellipse exponent for the hole's corner wedges; matches ScreenCornerStyle's default.
-  constexpr float kCornerExponent = 4.0f;
+  constexpr float kCornerExponent = 4.0F;
 
   // Reservation strips, in the order the anchors below are indexed.
   enum Edge : int { EdgeTop = 0, EdgeBottom = 1, EdgeLeft = 2, EdgeRight = 3 };
@@ -183,7 +183,7 @@ std::array<std::uint32_t, 4> Frame::reservationDepths() const {
   for (int edge = 0; edge < 4; ++edge) {
     const auto index = static_cast<std::size_t>(edge);
     // The bar already reserves its own edge.
-    depths[index] = edge == barEdge ? 0 : static_cast<std::uint32_t>(std::max(0.0f, edgeInsets[index]));
+    depths[index] = edge == barEdge ? 0 : static_cast<std::uint32_t>(std::max(0.0F, edgeInsets[index]));
   }
   return depths;
 }
@@ -336,7 +336,7 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
   const Color fill = colorForRole(ColorRole::Surface, fillOpacity());
   const BarConfig* styling = frame_geometry::styleBar(m_config->config());
   const Color barFill =
-      styling != nullptr ? colorForRole(ColorRole::Surface, std::clamp(styling->backgroundOpacity, 0.0f, 1.0f)) : fill;
+      styling != nullptr ? colorForRole(ColorRole::Surface, std::clamp(styling->backgroundOpacity, 0.0F, 1.0F)) : fill;
   const auto barEdge = frame_geometry::cededEdge(styling, barVisible());
 
   auto root = std::make_unique<Node>();
@@ -380,7 +380,7 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
     addRail(cap, barFill);
   }
 
-  if (radius > 0.0f) {
+  if (radius > 0.0F) {
     // Each wedge fills its square except the rounded quarter facing into the hole, which is
     // what ScreenCorner's shader already draws.
     const auto addCorner = [&](float x, float y, ScreenCornerPosition position) {
@@ -401,13 +401,13 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
       const int rows = static_cast<int>(std::lround(radius));
       for (int i = 0; i < rows; ++i) {
         const float dy = radius - static_cast<float>(i);
-        const float remainder = std::clamp(1.0f - std::pow(dy / radius, kCornerExponent), 0.0f, 1.0f);
-        const float span = radius - (radius * std::pow(remainder, 1.0f / kCornerExponent));
-        if (span < 1.0f) {
+        const float remainder = std::clamp(1.0F - std::pow(dy / radius, kCornerExponent), 0.0F, 1.0F);
+        const float span = radius - (radius * std::pow(remainder, 1.0F / kCornerExponent));
+        if (span < 1.0F) {
           continue;
         }
-        const float rowY = fromTop ? y + static_cast<float>(i) : y + radius - 1.0f - static_cast<float>(i);
-        addBlur(fromLeft ? x : x + radius - span, rowY, span, 1.0f);
+        const float rowY = fromTop ? y + static_cast<float>(i) : y + radius - 1.0F - static_cast<float>(i);
+        addBlur(fromLeft ? x : x + radius - span, rowY, span, 1.0F);
       }
     };
 
@@ -419,7 +419,7 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
 
   // Only worth asking the compositor for a blur while something is actually translucent.
   // Only worth the compositor's work while something is actually translucent.
-  if (fill.a < 0.999f || barFill.a < 0.999f) {
+  if (fill.a < 0.999F || barFill.a < 0.999F) {
     instance.visual->setBlurRegion(blurRegion);
   } else {
     // An empty region, not releaseBlurEffect(): the shell keeps owning the surface's blur, so

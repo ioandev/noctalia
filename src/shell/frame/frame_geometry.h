@@ -15,21 +15,21 @@ namespace frame_geometry {
   enum class Edge : int { None = -1, Top = 0, Bottom = 1, Left = 2, Right = 3 };
 
   struct Insets {
-    float left = 0.0f;
-    float top = 0.0f;
-    float right = 0.0f;
-    float bottom = 0.0f;
+    float left = 0.0F;
+    float top = 0.0F;
+    float right = 0.0F;
+    float bottom = 0.0F;
 
     bool operator==(const Insets&) const = default;
   };
 
   struct Rect {
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
+    float x = 0.0F;
+    float y = 0.0F;
+    float width = 0.0F;
+    float height = 0.0F;
 
-    [[nodiscard]] bool empty() const noexcept { return width <= 0.0f || height <= 0.0f; }
+    [[nodiscard]] bool empty() const noexcept { return width <= 0.0F || height <= 0.0F; }
     bool operator==(const Rect&) const = default;
   };
 
@@ -90,9 +90,9 @@ namespace frame_geometry {
   // reserves nothing still sits on screen and still has to match.
   [[nodiscard]] inline float fillOpacity(const ShellConfig::FrameConfig& cfg, const BarConfig* bar) noexcept {
     if (cfg.matchBar && bar != nullptr) {
-      return std::clamp(bar->backgroundOpacity, 0.0f, 1.0f);
+      return std::clamp(bar->backgroundOpacity, 0.0F, 1.0F);
     }
-    return std::clamp(cfg.opacity, 0.0f, 1.0f);
+    return std::clamp(cfg.opacity, 0.0F, 1.0F);
   }
 
   // The edge the frame must not paint over, i.e. the one the bar is currently occupying.
@@ -104,44 +104,44 @@ namespace frame_geometry {
   // frame covers the gap the compositor leaves between the reserved area and the window.
   [[nodiscard]] inline Rect paintedHole(float w, float h, const Insets& reserved, int bleed) noexcept {
     const auto b = static_cast<float>(std::max(0, bleed));
-    const float x = std::clamp(reserved.left + b, 0.0f, w);
-    const float y = std::clamp(reserved.top + b, 0.0f, h);
+    const float x = std::clamp(reserved.left + b, 0.0F, w);
+    const float y = std::clamp(reserved.top + b, 0.0F, h);
     return Rect{
-        x, y, std::max(0.0f, w - reserved.left - reserved.right - (2.0f * b)),
-        std::max(0.0f, h - reserved.top - reserved.bottom - (2.0f * b))
+        x, y, std::max(0.0F, w - reserved.left - reserved.right - (2.0F * b)),
+        std::max(0.0F, h - reserved.top - reserved.bottom - (2.0F * b))
     };
   }
 
   // A radius past half the hole would make the corner arcs self-intersect.
   [[nodiscard]] inline float clampRadius(int radius, const Rect& hole) noexcept {
-    return std::max(0.0f, std::min({static_cast<float>(radius), hole.width * 0.5f, hole.height * 0.5f}));
+    return std::max(0.0F, std::min({static_cast<float>(radius), hole.width * 0.5F, hole.height * 0.5F}));
   }
 
   // The four frame rails: the output minus the bar's reserved band, minus the painted hole.
   // Disjoint by construction so nothing double-blends at fractional opacity.
   [[nodiscard]] inline std::array<Rect, 4>
   rails(float w, float h, const Insets& reserved, const Rect& hole, Edge barEdge) noexcept {
-    float left = 0.0f;
-    float top = 0.0f;
+    float left = 0.0F;
+    float top = 0.0F;
     float right = w;
     float bottom = h;
     switch (barEdge) {
     case Edge::Bottom:
-      bottom = std::clamp(h - reserved.bottom, 0.0f, h);
+      bottom = std::clamp(h - reserved.bottom, 0.0F, h);
       break;
     case Edge::Top:
-      top = std::clamp(reserved.top, 0.0f, h);
+      top = std::clamp(reserved.top, 0.0F, h);
       break;
     case Edge::Left:
-      left = std::clamp(reserved.left, 0.0f, w);
+      left = std::clamp(reserved.left, 0.0F, w);
       break;
     case Edge::Right:
-      right = std::clamp(w - reserved.right, 0.0f, w);
+      right = std::clamp(w - reserved.right, 0.0F, w);
       break;
     default:
       break;
     }
-    const float width = std::max(0.0f, right - left);
+    const float width = std::max(0.0F, right - left);
     const float holeRight = hole.x + hole.width;
     const float holeBottom = hole.y + hole.height;
     return {
@@ -157,29 +157,29 @@ namespace frame_geometry {
   // Sized by the RESERVED inset, never the painted one — bleeding them further would reach
   // past the bar's edge and clip its outermost widget.
   [[nodiscard]] inline std::array<Rect, 2> endCaps(float w, float h, const Insets& reserved, Edge barEdge) noexcept {
-    const float bandTop = std::clamp(reserved.top, 0.0f, h);
-    const float bandBottom = std::clamp(h - reserved.bottom, 0.0f, h);
-    const float bandLeft = std::clamp(reserved.left, 0.0f, w);
-    const float bandRight = std::clamp(w - reserved.right, 0.0f, w);
+    const float bandTop = std::clamp(reserved.top, 0.0F, h);
+    const float bandBottom = std::clamp(h - reserved.bottom, 0.0F, h);
+    const float bandLeft = std::clamp(reserved.left, 0.0F, w);
+    const float bandRight = std::clamp(w - reserved.right, 0.0F, w);
     switch (barEdge) {
     case Edge::Bottom:
       return {
-          Rect{0.0f, bandBottom, bandLeft, h - bandBottom},
+          Rect{0.0F, bandBottom, bandLeft, h - bandBottom},
           Rect{bandRight, bandBottom, w - bandRight, h - bandBottom},
       };
     case Edge::Top:
       return {
-          Rect{0.0f, 0.0f, bandLeft, bandTop},
-          Rect{bandRight, 0.0f, w - bandRight, bandTop},
+          Rect{0.0F, 0.0F, bandLeft, bandTop},
+          Rect{bandRight, 0.0F, w - bandRight, bandTop},
       };
     case Edge::Left:
       return {
-          Rect{0.0f, 0.0f, bandLeft, bandTop},
-          Rect{0.0f, bandBottom, bandLeft, h - bandBottom},
+          Rect{0.0F, 0.0F, bandLeft, bandTop},
+          Rect{0.0F, bandBottom, bandLeft, h - bandBottom},
       };
     case Edge::Right:
       return {
-          Rect{bandRight, 0.0f, w - bandRight, bandTop},
+          Rect{bandRight, 0.0F, w - bandRight, bandTop},
           Rect{bandRight, bandBottom, w - bandRight, h - bandBottom},
       };
     default:
