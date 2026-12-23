@@ -1,5 +1,7 @@
 #include "capture/screenshot_region_overlay.h"
 
+#include "capture/screenshot_geometry.h"
+#include "capture/screenshot_region_badge.h"
 #include "config/config_types.h"
 #include "core/deferred_call.h"
 #include "core/input/key_symbols.h"
@@ -10,11 +12,14 @@
 #include "i18n/i18n.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"
+#include "render/core/renderer.h"
 #include "render/core/texture_manager.h"
 #include "render/render_context.h"
 #include "render/scene/input_area.h"
 #include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
+#include "shell/wayland/layer_surface.h"
+#include "ui/builders.h"
 #include "ui/controls/box.h"
 #include "ui/controls/button.h"
 #include "ui/controls/flex.h"
@@ -22,7 +27,6 @@
 #include "ui/controls/label.h"
 #include "ui/palette.h"
 #include "ui/style.h"
-#include "wayland/layer_surface.h"
 #include "wayland/wayland_connection.h"
 #include "wayland/wayland_seat.h"
 
@@ -32,41 +36,49 @@
 #include <functional>
 #include <linux/input-event-codes.h>
 #include <memory>
+#include <utility>
 
 namespace capture {
   namespace {
 
     constexpr Logger kLog("screenshot-region");
-    constexpr float kDimensionFontSize = 14.0f;
-    constexpr float kDimensionCursorOffsetX = 12.0f;
-    constexpr float kDimensionCursorOffsetY = 14.0f;
-    constexpr float kDimensionPaddingX = 6.0f;
-    constexpr float kDimensionPaddingY = 4.0f;
-    constexpr float kSelectionBorderWidth = 2.0f;
-    constexpr float kDimOpacity = 0.65f;
+    constexpr float kDimensionFontSize = 14.0F;
+    constexpr float kDimensionPaddingX = 6.0F;
+    constexpr float kDimensionPaddingY = 4.0F;
 
-    [[nodiscard]] const WaylandOutput* findOutput(const WaylandConnection& wayland, wl_output* output) {
-      for (const auto& entry : wayland.outputs()) {
-        if (entry.output == output) {
-          return &entry;
-        }
+    std::uint32_t cursorShapeForDragMode(capture::DragMode mode) {
+      switch (mode) {
+      case capture::DragMode::TopEdge:
+      case capture::DragMode::BottomEdge:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+      case capture::DragMode::LeftEdge:
+      case capture::DragMode::RightEdge:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+      case capture::DragMode::TopLeftCorner:
+      case capture::DragMode::BottomRightCorner:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
+      case capture::DragMode::TopRightCorner:
+      case capture::DragMode::BottomLeftCorner:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+      case capture::DragMode::Move:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_SCROLL;
+      default:
+        return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR;
       }
-      return nullptr;
     }
 
-    [[nodiscard]] LayerShellKeyboard overlayKeyboardMode() { return LayerShellKeyboard::Exclusive; }
+    LayerShellKeyboard overlayKeyboardMode() { return LayerShellKeyboard::Exclusive; }
 
-    [[nodiscard]] const ScreencopyImage*
-    frozenImageForOutput(const std::vector<FrozenScreenshot>& screenshots, wl_output* output) {
+    const ScreencopyImage* frozenImageForOutput(const std::vector<FrozenScreenshot>& screenshots, wl_output* output) {
       for (const auto& entry : screenshots) {
         if (entry.output == output) {
-          return &entry.image;
+          return &entry.image.image;
         }
       }
       return nullptr;
     }
 
-    [[nodiscard]] wl_output* outputAtGlobalPoint(const WaylandConnection& wayland, double globalX, double globalY) {
+    wl_output* outputAtGlobalPoint(const WaylandConnection& wayland, double globalX, double globalY) {
       for (const auto& out : wayland.outputs()) {
         if (out.output == nullptr || out.logicalWidth <= 0 || out.logicalHeight <= 0) {
           continue;
@@ -81,7 +93,40 @@ namespace capture {
       return nullptr;
     }
 
-    [[nodiscard]] std::string outputPickerLabel(const WaylandOutput& output) {
+    std::optional<LogicalRect> globalDesktopBounds(const WaylandConnection& wayland) {
+      bool any = false;
+      int minX = 0;
+      int minY = 0;
+      int maxX = 0;
+      int maxY = 0;
+      for (const auto& out : wayland.outputs()) {
+        if (out.output == nullptr || out.logicalWidth <= 0 || out.logicalHeight <= 0) {
+          continue;
+        }
+        const int x0 = out.logicalX;
+        const int y0 = out.logicalY;
+        const int x1 = out.logicalX + out.logicalWidth;
+        const int y1 = out.logicalY + out.logicalHeight;
+        if (!any) {
+          minX = x0;
+          minY = y0;
+          maxX = x1;
+          maxY = y1;
+          any = true;
+          continue;
+        }
+        minX = std::min(minX, x0);
+        minY = std::min(minY, y0);
+        maxX = std::max(maxX, x1);
+        maxY = std::max(maxY, y1);
+      }
+      if (!any) {
+        return std::nullopt;
+      }
+      return LogicalRect{.x = minX, .y = minY, .width = maxX - minX, .height = maxY - minY};
+    }
+
+    std::string outputPickerLabel(const WaylandOutput& output) {
       if (!output.connectorName.empty()) {
         return output.connectorName;
       }
@@ -92,50 +137,55 @@ namespace capture {
     }
 
     std::unique_ptr<Flex>
-    buildFullscreenPickerBar(const WaylandConnection& wayland, std::function<void(wl_output*)> onPick) {
-      auto bar = std::make_unique<Flex>();
-      bar->setDirection(FlexDirection::Horizontal);
-      bar->setJustify(FlexJustify::Center);
-      bar->setAlign(FlexAlign::Center);
-      bar->setGap(Style::spaceSm);
-      bar->setPadding(Style::spaceSm, Style::spaceMd, Style::spaceSm, Style::spaceMd);
-      bar->setCardStyle(1.0f, 0.94f, true);
-
-      auto hint = std::make_unique<Label>();
-      hint->setText(i18n::tr("bar.screenshot.choose-display"));
-      hint->setFontSize(Style::fontSizeCaption);
-      hint->setColor(colorForRole(ColorRole::OnSurface));
-      bar->addChild(std::move(hint));
+    buildFullscreenPickerBar(const WaylandConnection& wayland, const std::function<void(wl_output*)>& onPick) {
+      auto bar = ui::row(
+          {
+              .align = FlexAlign::Center,
+              .justify = FlexJustify::Center,
+              .gap = Style::spaceSm,
+              .paddingV = Style::spaceSm,
+              .paddingH = Style::spaceMd,
+              .configure = [](Flex& control) { control.setCardStyle(1.0F, 0.94F, true); },
+          },
+          ui::label({
+              .text = i18n::tr("bar.screenshot.choose-display"),
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+          })
+      );
 
       for (const auto& out : wayland.outputs()) {
         if (out.output == nullptr || out.logicalWidth <= 0 || out.logicalHeight <= 0) {
           continue;
         }
-        auto button = std::make_unique<Button>();
-        button->setText(outputPickerLabel(out));
-        button->setVariant(ButtonVariant::Outline);
-        button->setOnClick([onPick, output = out.output]() { onPick(output); });
-        bar->addChild(std::move(button));
+        bar->addChild(
+            ui::button({
+                .text = outputPickerLabel(out),
+                .variant = ButtonVariant::Outline,
+                .onClick = [onPick, output = out.output] { onPick(output); },
+            })
+        );
       }
 
       return bar;
     }
 
     std::unique_ptr<Flex> buildConfirmHintBar(Label*& hintOut) {
-      auto bar = std::make_unique<Flex>();
-      bar->setDirection(FlexDirection::Horizontal);
-      bar->setJustify(FlexJustify::Center);
-      bar->setAlign(FlexAlign::Center);
-      bar->setPadding(Style::spaceSm, Style::spaceMd, Style::spaceSm, Style::spaceMd);
-      bar->setCardStyle(1.0f, 0.94f, true);
-      bar->setVisible(false);
-
-      auto hint = std::make_unique<Label>();
-      hint->setFontSize(Style::fontSizeCaption);
-      hint->setColor(colorForRole(ColorRole::OnSurface));
-      hintOut = hint.get();
-      bar->addChild(std::move(hint));
-      return bar;
+      return ui::row(
+          {
+              .align = FlexAlign::Center,
+              .justify = FlexJustify::Center,
+              .paddingV = Style::spaceSm,
+              .paddingH = Style::spaceMd,
+              .visible = false,
+              .configure = [](Flex& control) { control.setCardStyle(1.0F, 0.94F, true); },
+          },
+          ui::label({
+              .out = &hintOut,
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+          })
+      );
     }
 
   } // namespace
@@ -173,6 +223,73 @@ namespace capture {
 
   void ScreenshotRegionOverlay::setFailureCallback(FailureCallback callback) { m_onFailure = std::move(callback); }
 
+  void ScreenshotRegionOverlay::setConfirmKeybindLabels(
+      std::string copyLabel, std::string saveLabel, std::string cancelLabel
+  ) {
+    m_copyKeybindLabel = std::move(copyLabel);
+    m_saveKeybindLabel = std::move(saveLabel);
+    m_cancelKeybindLabel = std::move(cancelLabel);
+  }
+
+  void ScreenshotRegionOverlay::setRegionModifier(std::uint32_t mask, bool spaceKey) {
+    m_regionModifierMask = mask;
+    m_regionModifierSpace = spaceKey;
+  }
+
+  void ScreenshotRegionOverlay::setSelectionBorderWidth(float width) { m_selectionBorderWidth = width; }
+
+  void ScreenshotRegionOverlay::setDimOpacity(float opacity) { m_dimOpacity = opacity; }
+
+  void ScreenshotRegionOverlay::setShowRegionHint(bool show) { m_showRegionHint = show; }
+
+  void ScreenshotRegionOverlay::setShowRegionDimensions(bool show) { m_showRegionDimensions = show; }
+
+  void ScreenshotRegionOverlay::applyCursorShape(std::uint32_t shape) {
+    for (auto& instance : m_instances) {
+      if (instance->input != nullptr) {
+        instance->input->setCursorShape(shape);
+      }
+    }
+    // Stored shapes only reach the compositor on pointer events, so push it explicitly.
+    if (m_wayland != nullptr) {
+      m_wayland->setCursorShape(0, shape);
+    }
+  }
+
+  void ScreenshotRegionOverlay::onModifiersChanged() {
+    if (!modifierMode() || m_dragging || !m_confirming) {
+      return;
+    }
+    applyCursorShape(
+        modifierHeld() ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_SCROLL : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR
+    );
+  }
+
+  bool ScreenshotRegionOverlay::modifierMode() const { return m_regionModifierMask != 0 || m_regionModifierSpace; }
+
+  bool ScreenshotRegionOverlay::modifierHeld() const {
+    if (m_regionModifierSpace) {
+      return m_spaceHeld;
+    }
+    return m_regionModifierMask != 0 && (m_wayland->keyboardModifiers() & m_regionModifierMask) != 0;
+  }
+
+  void ScreenshotRegionOverlay::setSpaceHeld(bool held) {
+    if (m_spaceHeld == held) {
+      return;
+    }
+    m_spaceHeld = held;
+    if (!held && m_dragging && m_dragMode != DragMode::NewSelection) {
+      // Releasing Space ends the move/resize it started; the button release that follows is ignored.
+      m_dragging = false;
+      m_dragButton = 0;
+      applyCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR);
+      completeSelection();
+      return;
+    }
+    onModifiersChanged();
+  }
+
   void ScreenshotRegionOverlay::setFrozenScreenshots(std::vector<FrozenScreenshot> screenshots) {
     m_frozenScreenshots = std::move(screenshots);
   }
@@ -183,18 +300,33 @@ namespace capture {
     return screenshots;
   }
 
-  void ScreenshotRegionOverlay::begin(bool freezeScreen, bool fullscreenPick, bool confirmRegion) {
+  void ScreenshotRegionOverlay::begin(
+      bool freezeScreen, bool fullscreenPick, bool confirmRegion, std::optional<LogicalRect> initialRegion
+  ) {
     if (m_wayland == nullptr || m_renderContext == nullptr) {
       return;
     }
     destroySurfaces();
+    m_abandonedRegion.reset();
     m_freezeScreen = freezeScreen;
     m_fullscreenPick = fullscreenPick;
     m_confirmRegion = confirmRegion && !fullscreenPick;
     m_confirming = false;
     m_active = true;
     m_dragging = false;
+    m_selectionPending = false;
+    m_spaceHeld = false;
+    if (!fullscreenPick && initialRegion.has_value() && initialRegion->width >= 2 && initialRegion->height >= 2) {
+      m_startGlobalX = static_cast<double>(initialRegion->x);
+      m_startGlobalY = static_cast<double>(initialRegion->y);
+      m_currentGlobalX = static_cast<double>(initialRegion->x + initialRegion->width);
+      m_currentGlobalY = static_cast<double>(initialRegion->y + initialRegion->height);
+      m_confirming = true;
+    }
     ensureSurfaces();
+    if (m_confirming) {
+      updateSelectionVisuals();
+    }
     for (auto& inst : m_instances) {
       if (inst->surface != nullptr) {
         inst->surface->requestLayout();
@@ -206,6 +338,7 @@ namespace capture {
   void ScreenshotRegionOverlay::cancel() {
     m_active = false;
     m_dragging = false;
+    m_selectionPending = false;
     m_confirming = false;
     m_freezeScreen = false;
     m_fullscreenPick = false;
@@ -218,15 +351,36 @@ namespace capture {
     if (!m_active) {
       return;
     }
-    DeferredCall::callLater([this]() {
+    DeferredCall::callLater([this] {
       if (!m_active) {
         return;
       }
+      m_abandonedRegion = selectionRectIfValid();
       cancel();
       if (m_onComplete) {
-        m_onComplete(std::nullopt, nullptr);
+        m_onComplete(std::nullopt, nullptr, ConfirmAction::None);
       }
     });
+  }
+
+  std::optional<LogicalRect> ScreenshotRegionOverlay::takeAbandonedRegion() {
+    return std::exchange(m_abandonedRegion, std::nullopt);
+  }
+
+  std::optional<LogicalRect> ScreenshotRegionOverlay::selectionRectIfValid() const {
+    if (m_fullscreenPick) {
+      return std::nullopt;
+    }
+    const int globalX0 = static_cast<int>(std::floor(std::min(m_startGlobalX, m_currentGlobalX)));
+    const int globalY0 = static_cast<int>(std::floor(std::min(m_startGlobalY, m_currentGlobalY)));
+    const int globalX1 = static_cast<int>(std::ceil(std::max(m_startGlobalX, m_currentGlobalX)));
+    const int globalY1 = static_cast<int>(std::ceil(std::max(m_startGlobalY, m_currentGlobalY)));
+    const int width = globalX1 - globalX0;
+    const int height = globalY1 - globalY0;
+    if (width < 2 || height < 2) {
+      return std::nullopt;
+    }
+    return LogicalRect{.x = globalX0, .y = globalY0, .width = width, .height = height};
   }
 
   void ScreenshotRegionOverlay::onOutputChange() {
@@ -307,8 +461,9 @@ namespace capture {
   void ScreenshotRegionOverlay::destroySurfaces() {
     for (auto& inst : m_instances) {
       if (inst != nullptr) {
-        if (inst->backdrop != nullptr && m_renderContext != nullptr) {
-          inst->backdrop->clear(*m_renderContext);
+        if (inst->backdrop != nullptr && inst->surface != nullptr && m_renderContext != nullptr) {
+          Renderer& renderer = inst->surface->renderTarget().renderer();
+          inst->backdrop->clear(renderer);
         }
         inst->inputDispatcher.setSceneRoot(nullptr);
         inst->animations.cancelAll();
@@ -329,13 +484,14 @@ namespace capture {
       return;
     }
 
+    // The overlay's EGL surface could not be made current (e.g. EGL_BAD_ALLOC when the
+    // driver is out of video memory). Painting would be a no-op, leaving an invisible
+    // fullscreen surface that eats input, so tear down and report instead of spinning.
     if (!m_renderContext->makeCurrent(inst.surface->renderTarget())) {
-      // The overlay's EGL surface could not be made current (e.g. EGL_BAD_ALLOC when the
-      // driver is out of video memory). Painting would be a no-op, leaving an invisible
-      // fullscreen surface that eats input, so tear down and report instead of spinning.
       abortWithError(i18n::tr("bar.screenshot.overlay-alloc-failed"));
       return;
     }
+    Renderer& renderer = inst.surface->renderTarget().renderer();
 
     const bool needsSceneBuild = inst.sceneRoot == nullptr
         || static_cast<std::uint32_t>(std::round(inst.sceneRoot->width())) != width
@@ -350,19 +506,25 @@ namespace capture {
     const auto w = static_cast<float>(width);
     const auto h = static_cast<float>(height);
 
-    inst.sceneRoot = std::make_unique<Node>();
-    inst.sceneRoot->setSize(w, h);
+    inst.sceneRoot = ui::node({
+        .width = w,
+        .height = h,
+    });
 
-    auto input = std::make_unique<InputArea>();
-    input->setAcceptedButtons(InputArea::buttonMask(BTN_LEFT));
-    input->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR);
+    auto input = ui::inputArea({
+        .acceptedButtons =
+            modifierMode() ? InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}) : InputArea::buttonMask(BTN_LEFT),
+        .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR,
+        .width = w,
+        .height = h,
+    });
 
     if (m_fullscreenPick) {
       input->setOnClick([this, surfaceOutput = inst.output](const InputArea::PointerData& data) {
         if (data.pressed || data.button != BTN_LEFT) {
           return;
         }
-        const auto* surfaceOut = findOutput(*m_wayland, surfaceOutput);
+        const auto* surfaceOut = m_wayland->findOutputByWl(surfaceOutput);
         if (surfaceOut == nullptr) {
           return;
         }
@@ -372,34 +534,122 @@ namespace capture {
         if (picked == nullptr) {
           picked = surfaceOutput;
         }
-        DeferredCall::callLater([this, picked]() { completeFullscreenPick(picked); });
+        DeferredCall::callLater([this, picked] { completeFullscreenPick(picked); });
       });
     } else {
       input->setOnPress([this, output = inst.output](const InputArea::PointerData& data) {
-        if (data.button != BTN_LEFT) {
+        if (data.button != BTN_LEFT && data.button != BTN_RIGHT) {
           return;
         }
+
         if (!data.pressed) {
-          if (!m_dragging) {
+          if (!m_dragging || data.button != m_dragButton) {
             return;
           }
           m_dragging = false;
+          m_dragButton = 0;
           // completeSelection() tears down surfaces; defer past InputDispatcher::pointerButton.
-          DeferredCall::callLater([this]() { completeSelection(); });
+          DeferredCall::callLater([this] { completeSelection(); });
           return;
         }
-        if (m_confirming) {
-          m_confirming = false;
+
+        if (m_dragging || m_selectionPending) {
+          return;
         }
-        const auto* out = findOutput(*m_wayland, output);
+
+        const auto* out = m_wayland->findOutputByWl(output);
         if (out == nullptr) {
           return;
         }
+
+        const double globalX = static_cast<double>(out->logicalX) + static_cast<double>(data.localX);
+        const double globalY = static_cast<double>(out->logicalY) + static_cast<double>(data.localY);
+
+        const DragMode pressMode = regionPressGesture({
+            .confirming = m_confirming,
+            .modifierMode = modifierMode(),
+            .modifierHeld = modifierHeld(),
+            .rightButton = data.button == BTN_RIGHT,
+            .x = globalX,
+            .y = globalY,
+            .x0 = std::min(m_startGlobalX, m_currentGlobalX),
+            .y0 = std::min(m_startGlobalY, m_currentGlobalY),
+            .x1 = std::max(m_startGlobalX, m_currentGlobalX),
+            .y1 = std::max(m_startGlobalY, m_currentGlobalY),
+            .margin = std::max<double>(kRegionHandleMargin, m_selectionBorderWidth),
+        });
+        if (pressMode == DragMode::None) {
+          return;
+        }
+
         m_dragging = true;
-        m_startGlobalX = static_cast<double>(out->logicalX) + static_cast<double>(data.localX);
-        m_startGlobalY = static_cast<double>(out->logicalY) + static_cast<double>(data.localY);
-        m_currentGlobalX = m_startGlobalX;
-        m_currentGlobalY = m_startGlobalY;
+        m_selectionPending = true;
+        m_dragButton = data.button;
+        m_dragMode = pressMode;
+
+        if (m_dragMode == DragMode::NewSelection) {
+          m_confirming = false;
+          m_startGlobalX = globalX;
+          m_startGlobalY = globalY;
+          m_currentGlobalX = globalX;
+          m_currentGlobalY = globalY;
+
+          m_cursorGlobalX = globalX;
+          m_cursorGlobalY = globalY;
+          m_resizeBaseX = 0.0;
+          m_resizeBaseY = 0.0;
+        } else if (m_dragMode == DragMode::Move) {
+          m_moveOffsetX = globalX;
+          m_moveOffsetY = globalY;
+        } else {
+          // Calculate anchors (the opposite side of what we are dragging)
+          const double x0 = std::min(m_startGlobalX, m_currentGlobalX);
+          const double y0 = std::min(m_startGlobalY, m_currentGlobalY);
+          const double x1 = std::max(m_startGlobalX, m_currentGlobalX);
+          const double y1 = std::max(m_startGlobalY, m_currentGlobalY);
+
+          m_resizeBaseX = 0.0;
+          m_resizeBaseY = 0.0;
+
+          if (m_dragMode == DragMode::LeftEdge
+              || m_dragMode == DragMode::TopLeftCorner
+              || m_dragMode == DragMode::BottomLeftCorner) {
+            m_startGlobalX = x1;
+            m_resizeBaseX = x0 - globalX;
+            // Modifier resize keeps the edge relative to the grab point; plain drag snaps to it.
+            m_currentGlobalX = modifierMode() ? x0 : globalX;
+          } else if (
+              m_dragMode == DragMode::RightEdge
+              || m_dragMode == DragMode::TopRightCorner
+              || m_dragMode == DragMode::BottomRightCorner
+          ) {
+            m_startGlobalX = x0;
+            m_resizeBaseX = x1 - globalX;
+            m_currentGlobalX = modifierMode() ? x1 : globalX;
+          }
+
+          if (m_dragMode == DragMode::TopEdge
+              || m_dragMode == DragMode::TopLeftCorner
+              || m_dragMode == DragMode::TopRightCorner) {
+            m_startGlobalY = y1;
+            m_resizeBaseY = y0 - globalY;
+            m_currentGlobalY = modifierMode() ? y0 : globalY;
+          } else if (
+              m_dragMode == DragMode::BottomEdge
+              || m_dragMode == DragMode::BottomLeftCorner
+              || m_dragMode == DragMode::BottomRightCorner
+          ) {
+            m_startGlobalY = y0;
+            m_resizeBaseY = y1 - globalY;
+            m_currentGlobalY = modifierMode() ? y1 : globalY;
+          }
+
+          m_cursorGlobalX = globalX;
+          m_cursorGlobalY = globalY;
+        }
+
+        // Set the gesture cursor on press, without waiting for motion.
+        applyCursorShape(cursorShapeForDragMode(m_dragMode));
         updateSelectionVisuals();
         for (auto& instance : m_instances) {
           if (instance->surface != nullptr) {
@@ -408,16 +658,67 @@ namespace capture {
         }
       });
 
-      input->setOnMotion([this, output = inst.output](const InputArea::PointerData& data) {
-        if (!m_dragging) {
-          return;
-        }
-        const auto* out = findOutput(*m_wayland, output);
+      input->setOnMotion([this, output = inst.output, inputPtr = input.get()](const InputArea::PointerData& data) {
+        const auto* out = m_wayland->findOutputByWl(output);
         if (out == nullptr) {
           return;
         }
-        m_currentGlobalX = static_cast<double>(out->logicalX) + static_cast<double>(data.localX);
-        m_currentGlobalY = static_cast<double>(out->logicalY) + static_cast<double>(data.localY);
+
+        const double globalX = static_cast<double>(out->logicalX) + static_cast<double>(data.localX);
+        const double globalY = static_cast<double>(out->logicalY) + static_cast<double>(data.localY);
+
+        if (!m_dragging) {
+          if (m_confirming) {
+            if (modifierMode()) {
+              // Modifier drives the gesture: move cursor while held, crosshair otherwise.
+              inputPtr->setCursorShape(
+                  modifierHeld() ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_SCROLL
+                                 : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR
+              );
+            } else {
+              // Default mode: preview the edge/corner hit zones on hover.
+              const double x0 = std::min(m_startGlobalX, m_currentGlobalX);
+              const double y0 = std::min(m_startGlobalY, m_currentGlobalY);
+              const double x1 = std::max(m_startGlobalX, m_currentGlobalX);
+              const double y1 = std::max(m_startGlobalY, m_currentGlobalY);
+
+              DragMode hoverMode = hitTestSelection(
+                  globalX, globalY, x0, y0, x1, y1, std::max<double>(kRegionHandleMargin, m_selectionBorderWidth)
+              );
+              inputPtr->setCursorShape(cursorShapeForDragMode(hoverMode));
+            }
+          } else {
+            inputPtr->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR);
+          }
+          return;
+        }
+
+        if (m_dragMode == DragMode::Move) {
+          const double deltaX = globalX - m_moveOffsetX;
+          const double deltaY = globalY - m_moveOffsetY;
+
+          m_startGlobalX += deltaX;
+          m_currentGlobalX += deltaX;
+          m_startGlobalY += deltaY;
+          m_currentGlobalY += deltaY;
+
+          m_moveOffsetX = globalX;
+          m_moveOffsetY = globalY;
+        } else {
+          const bool resizeX = m_dragMode != DragMode::TopEdge && m_dragMode != DragMode::BottomEdge;
+          const bool resizeY = m_dragMode != DragMode::LeftEdge && m_dragMode != DragMode::RightEdge;
+          if (resizeX) {
+            // Relative resize keeps the grabbed edge; other modes track the pointer.
+            m_currentGlobalX = globalX + (modifierMode() ? m_resizeBaseX : 0.0);
+          }
+          if (resizeY) {
+            m_currentGlobalY = globalY + (modifierMode() ? m_resizeBaseY : 0.0);
+          }
+
+          m_cursorGlobalX = globalX;
+          m_cursorGlobalY = globalY;
+        }
+
         updateSelectionVisuals();
         for (auto& instance : m_instances) {
           if (instance->surface != nullptr) {
@@ -427,29 +728,17 @@ namespace capture {
       });
     }
 
-    input->setOnKeyDown([this](const InputArea::KeyData& key) {
-      if (!key.pressed) {
-        return;
-      }
-      if (m_confirming && KeySymbol::isEnterOrSpace(key.sym)) {
-        DeferredCall::callLater([this]() { confirmPendingSelection(); });
-        return;
-      }
-      if (KeybindMatcher::matches(KeybindAction::Cancel, key.sym, key.modifiers)) {
-        cancelSelection();
-      }
-    });
-    input->setFocusable(true);
-
     const auto* frozen = m_freezeScreen ? frozenImageForOutput(m_frozenScreenshots, inst.output) : nullptr;
     if (frozen != nullptr) {
-      auto backdrop = std::make_unique<Image>();
-      backdrop->setFit(ImageFit::Stretch);
-      backdrop->setPosition(0.0f, 0.0f);
-      backdrop->setSize(w, h);
+      auto backdrop = ui::image({
+          .fit = ImageFit::Stretch,
+          .width = w,
+          .height = h,
+          .configure = [](Image& image) { image.setPosition(0.0F, 0.0F); },
+      });
       if (!backdrop->setSourceRaw(
-              *m_renderContext, frozen->rgba.data(), frozen->rgba.size(), frozen->width, frozen->height,
-              frozen->width * 4, PixmapFormat::RGBA, false
+              renderer, frozen->rgba.data(), frozen->rgba.size(), frozen->width, frozen->height, frozen->width * 4,
+              PixmapFormat::RGBA, false
           )) {
         kLog.warn("failed to upload frozen screenshot backdrop");
       }
@@ -459,13 +748,15 @@ namespace capture {
     // Dim the screen with four strips that frame the selected region. The
     // region itself stays fully transparent so it shows real colors and never
     // tints the captured pixels.
-    auto makeDimStrip = [&]() {
-      auto strip = std::make_unique<Box>();
-      // Fixed black scrim so it darkens under every theme.
-      strip->setFill(fixedColorSpec(rgba(0.0f, 0.0f, 0.0f, 1.0f)));
-      strip->setOpacity(kDimOpacity);
-      strip->setPosition(0.0f, 0.0f);
-      strip->setSize(0.0f, 0.0f);
+    auto makeDimStrip = [&] {
+      auto strip = ui::box({
+          // Fixed black scrim so it darkens under every theme.
+          .fill = fixedColorSpec(rgba(0.0F, 0.0F, 0.0F, 1.0F)),
+          .width = 0.0F,
+          .height = 0.0F,
+          .opacity = m_dimOpacity,
+          .configure = [](Box& box) { box.setPosition(0.0F, 0.0F); },
+      });
       return static_cast<Box*>(input->addChild(std::move(strip)));
     };
     inst.dimTop = makeDimStrip();
@@ -474,24 +765,29 @@ namespace capture {
     inst.dimRight = makeDimStrip();
 
     Color border = colorForRole(ColorRole::Primary);
-    border.a = 1.0f;
+    border.a = 1.0F;
 
-    auto selection = std::make_unique<Box>();
-    selection->setBorder(fixedColorSpec(border), kSelectionBorderWidth);
-    selection->setVisible(false);
+    auto selection = ui::box({
+        .visible = false,
+        .configure = [border, width = m_selectionBorderWidth](Box& box) {
+          box.setBorder(fixedColorSpec(border), width);
+        },
+    });
 
-    auto dimensionsBadge = std::make_unique<Box>();
     Color badgeFill = colorForRole(ColorRole::Surface);
-    badgeFill.a = 0.94f;
-    dimensionsBadge->setFill(fixedColorSpec(badgeFill));
-    dimensionsBadge->setBorder(fixedColorSpec(border), 1.0f);
-    dimensionsBadge->setRadius(Style::radiusSm);
-    dimensionsBadge->setVisible(false);
+    badgeFill.a = 0.94F;
+    auto dimensionsBadge = ui::box({
+        .fill = fixedColorSpec(badgeFill),
+        .styleRadius = Style::radiusSm,
+        .visible = false,
+        .configure = [border](Box& box) { box.setBorder(fixedColorSpec(border), 1.0F); },
+    });
 
-    auto dimensionsLabel = std::make_unique<Label>();
-    dimensionsLabel->setFontSize(kDimensionFontSize);
-    dimensionsLabel->setFontWeight(FontWeight::Bold);
-    dimensionsLabel->setColor(border);
+    auto dimensionsLabel = ui::label({
+        .fontSize = kDimensionFontSize,
+        .fontWeight = FontWeight::Bold,
+        .color = fixedColorSpec(border),
+    });
 
     if (!m_fullscreenPick) {
       inst.dimensionsLabel = static_cast<Label*>(dimensionsBadge->addChild(std::move(dimensionsLabel)));
@@ -503,12 +799,12 @@ namespace capture {
 
     if (m_fullscreenPick) {
       auto pickerBar = buildFullscreenPickerBar(*m_wayland, [this](wl_output* output) {
-        DeferredCall::callLater([this, output]() { completeFullscreenPick(output); });
+        DeferredCall::callLater([this, output] { completeFullscreenPick(output); });
       });
       Flex* pickerBarPtr = pickerBar.get();
       inst.sceneRoot->addChild(std::move(pickerBar));
-      pickerBarPtr->layout(*m_renderContext);
-      pickerBarPtr->setPosition((w - pickerBarPtr->width()) * 0.5f, Style::spaceMd);
+      pickerBarPtr->layout(renderer);
+      pickerBarPtr->setPosition((w - pickerBarPtr->width()) * 0.5F, Style::spaceMd);
     } else if (m_confirmRegion) {
       auto hintBar = buildConfirmHintBar(inst.confirmHintLabel);
       inst.confirmHint = hintBar.get();
@@ -522,9 +818,6 @@ namespace capture {
         m_wayland->setCursorShape(serial, shape);
       }
     });
-    if (inst.input != nullptr) {
-      inst.inputDispatcher.setFocus(inst.input);
-    }
 
     updateSelectionVisuals();
   }
@@ -591,7 +884,8 @@ namespace capture {
       }
       const bool pressed = event.pressed;
       return target->inputDispatcher.pointerButton(
-          static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed
+          static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
+          event.touch
       );
     }
     case PointerEvent::Type::Axis:
@@ -607,31 +901,46 @@ namespace capture {
     return false;
   }
 
-  bool ScreenshotRegionOverlay::onKeyboardEvent(const KeyboardEvent& event) {
-    if (!m_active || !event.pressed || m_wayland == nullptr) {
-      return false;
+  void ScreenshotRegionOverlay::onKeyboardEvent(const KeyboardEvent& event) {
+    if (!m_active) {
+      return;
     }
 
-    wl_surface* const kbSurface = m_wayland->lastKeyboardSurface();
-    bool onOverlay = false;
-    for (const auto& inst : m_instances) {
-      if (inst != nullptr && inst->surface != nullptr && inst->surface->wlSurface() == kbSurface) {
-        onOverlay = true;
-        break;
-      }
-    }
-    if (!onOverlay) {
-      return false;
+    if (m_regionModifierSpace && KeySymbol::isSpace(event.sym)) {
+      setSpaceHeld(true);
+      return;
     }
 
-    if (!KeybindMatcher::matches(KeybindAction::Cancel, event.sym, event.modifiers)) {
-      if (m_confirming && KeySymbol::isEnterOrSpace(event.sym)) {
-        confirmPendingSelection();
-        return true;
+    // Whichever Noctalia surface holds the keyboard: on niri an older exclusive panel such as the
+    // launcher keeps it under the overlay, and the keys must still act here, not there (#4641).
+    if (KeybindMatcher::matches(KeybindAction::Cancel, event.sym, event.modifiers)) {
+      cancelSelection();
+      return;
+    }
+    if (m_confirming) {
+      if (KeybindMatcher::matches(KeybindAction::Copy, event.sym, event.modifiers)) {
+        confirmPendingSelection(ConfirmAction::ForceClipboard);
+        return;
       }
+      if (KeybindMatcher::matches(KeybindAction::Save, event.sym, event.modifiers)) {
+        confirmPendingSelection(ConfirmAction::ForceSave);
+        return;
+      }
+      if (isRegionConfirmKey(event.sym, m_regionModifierSpace)) {
+        confirmPendingSelection(ConfirmAction::None);
+        return;
+      }
+    }
+    if (KeybindMatcher::matches(KeybindAction::SelectAll, event.sym, event.modifiers)) {
+      selectEntireDesktop();
+    }
+  }
+
+  bool ScreenshotRegionOverlay::onKeyRelease(const KeyboardEvent& event) {
+    if (!m_active || !m_regionModifierSpace || !KeySymbol::isSpace(event.sym)) {
       return false;
     }
-    cancelSelection();
+    setSpaceHeld(false);
     return true;
   }
 
@@ -642,9 +951,9 @@ namespace capture {
     // Stop further frames from re-triggering the abort while teardown is pending.
     m_active = false;
     kLog.warn("aborting screenshot region overlay: {}", message);
-    // Defer past the surface's prepareFrame callback before destroying its surfaces.
     FailureCallback onFailure = m_onFailure;
-    DeferredCall::callLater([this, onFailure, message]() {
+    // Defer past the surface's prepareFrame callback before destroying its surfaces.
+    DeferredCall::callLater([this, onFailure, message] {
       cancel();
       if (onFailure) {
         onFailure(message);
@@ -657,23 +966,23 @@ namespace capture {
     // rect (surface-local). An empty hole dims the whole surface.
     const auto layoutDimFrame = [](Instance& inst, float surfaceW, float surfaceH, float hx0, float hy0, float hx1,
                                    float hy1) {
-      hx0 = std::clamp(hx0, 0.0f, surfaceW);
-      hx1 = std::clamp(hx1, 0.0f, surfaceW);
-      hy0 = std::clamp(hy0, 0.0f, surfaceH);
-      hy1 = std::clamp(hy1, 0.0f, surfaceH);
+      hx0 = std::clamp(hx0, 0.0F, surfaceW);
+      hx1 = std::clamp(hx1, 0.0F, surfaceW);
+      hy0 = std::clamp(hy0, 0.0F, surfaceH);
+      hy1 = std::clamp(hy1, 0.0F, surfaceH);
       if (hx1 < hx0 || hy1 < hy0) {
-        hx0 = hy0 = hx1 = hy1 = 0.0f;
+        hx0 = hy0 = hx1 = hy1 = 0.0F;
       }
       if (inst.dimTop != nullptr) {
-        inst.dimTop->setPosition(0.0f, 0.0f);
+        inst.dimTop->setPosition(0.0F, 0.0F);
         inst.dimTop->setSize(surfaceW, hy0);
       }
       if (inst.dimBottom != nullptr) {
-        inst.dimBottom->setPosition(0.0f, hy1);
+        inst.dimBottom->setPosition(0.0F, hy1);
         inst.dimBottom->setSize(surfaceW, surfaceH - hy1);
       }
       if (inst.dimLeft != nullptr) {
-        inst.dimLeft->setPosition(0.0f, hy0);
+        inst.dimLeft->setPosition(0.0F, hy0);
         inst.dimLeft->setSize(hx0, hy1 - hy0);
       }
       if (inst.dimRight != nullptr) {
@@ -686,8 +995,8 @@ namespace capture {
       for (auto& inst : m_instances) {
         if (inst->surface != nullptr) {
           layoutDimFrame(
-              *inst, static_cast<float>(inst->surface->width()), static_cast<float>(inst->surface->height()), 0.0f,
-              0.0f, 0.0f, 0.0f
+              *inst, static_cast<float>(inst->surface->width()), static_cast<float>(inst->surface->height()), 0.0F,
+              0.0F, 0.0F, 0.0F
           );
         }
         if (inst->selection != nullptr) {
@@ -707,13 +1016,45 @@ namespace capture {
     const int globalY0 = static_cast<int>(std::floor(std::min(m_startGlobalY, m_currentGlobalY)));
     const int globalX1 = static_cast<int>(std::ceil(std::max(m_startGlobalX, m_currentGlobalX)));
     const int globalY1 = static_cast<int>(std::ceil(std::max(m_startGlobalY, m_currentGlobalY)));
-    const int selectionWidth = globalX1 - globalX0;
-    const int selectionHeight = globalY1 - globalY0;
-    const int cursorGlobalX = static_cast<int>(std::lround(m_currentGlobalX));
-    const int cursorGlobalY = static_cast<int>(std::lround(m_currentGlobalY));
+
+    // The badge reports the saved file's dimensions: one touched output's crop passes through,
+    // several compose onto a uniform-density canvas. Decide over every output. Odd transforms
+    // swap the mode axes relative to the oriented frame.
+    std::vector<RegionPieceRatio> coveredPieces;
+    for (const auto& output : m_wayland->outputs()) {
+      const int oLeft = output.logicalX;
+      const int oTop = output.logicalY;
+      const int oRight = output.logicalX + output.logicalWidth;
+      const int oBottom = output.logicalY + output.logicalHeight;
+      const int px0 = std::max(globalX0, oLeft);
+      const int py0 = std::max(globalY0, oTop);
+      const int px1 = std::min(globalX1, oRight);
+      const int py1 = std::min(globalY1, oBottom);
+      if (px1 <= px0 || py1 <= py0) {
+        continue;
+      }
+      const bool rotated = (output.effectiveTransform() & 1) != 0;
+      const int modeW = rotated ? output.height : output.width;
+      const int modeH = rotated ? output.width : output.height;
+      const double outputScale = output.configuredScale();
+      const double scaleX = devicePixelsPerLogicalUnit(modeW, output.logicalWidth, outputScale);
+      const double scaleY = devicePixelsPerLogicalUnit(modeH, output.logicalHeight, outputScale);
+      coveredPieces.push_back(
+          RegionPieceRatio{
+              .cropWidth = deviceSelectionExtent(px0 - oLeft, px1 - oLeft, scaleX, modeW),
+              .cropHeight = deviceSelectionExtent(py0 - oTop, py1 - oTop, scaleY, modeH),
+              .outputWidth = modeW,
+              .outputLogicalWidth = output.logicalWidth,
+              .outputHeight = modeH,
+              .outputLogicalHeight = output.logicalHeight,
+              .outputScale = outputScale,
+          }
+      );
+    }
+    const RegionCanvasSize canvas = regionCanvasSize(globalX1 - globalX0, globalY1 - globalY0, coveredPieces);
 
     char dimensionText[32];
-    std::snprintf(dimensionText, sizeof(dimensionText), "%dx%d", selectionWidth, selectionHeight);
+    std::snprintf(dimensionText, sizeof(dimensionText), "%dx%d", canvas.width, canvas.height);
 
     for (auto& inst : m_instances) {
       if (inst->selection == nullptr || inst->surface == nullptr) {
@@ -721,9 +1062,9 @@ namespace capture {
       }
       const auto surfaceW = static_cast<float>(inst->surface->width());
       const auto surfaceH = static_cast<float>(inst->surface->height());
-      const auto* out = findOutput(*m_wayland, inst->output);
+      const auto* out = m_wayland->findOutputByWl(inst->output);
       if (out == nullptr) {
-        layoutDimFrame(*inst, surfaceW, surfaceH, 0.0f, 0.0f, 0.0f, 0.0f);
+        layoutDimFrame(*inst, surfaceW, surfaceH, 0.0F, 0.0F, 0.0F, 0.0F);
         inst->selection->setVisible(false);
         if (inst->dimensionsBadge != nullptr) {
           inst->dimensionsBadge->setVisible(false);
@@ -741,7 +1082,7 @@ namespace capture {
       const int ix1 = std::min(globalX1, outRight);
       const int iy1 = std::min(globalY1, outBottom);
       if (ix1 <= ix0 || iy1 <= iy0) {
-        layoutDimFrame(*inst, surfaceW, surfaceH, 0.0f, 0.0f, 0.0f, 0.0f);
+        layoutDimFrame(*inst, surfaceW, surfaceH, 0.0F, 0.0F, 0.0F, 0.0F);
         inst->selection->setVisible(false);
         if (inst->dimensionsBadge != nullptr) {
           inst->dimensionsBadge->setVisible(false);
@@ -749,43 +1090,47 @@ namespace capture {
         continue;
       }
 
-      const auto holeX0 = static_cast<float>(ix0 - outLeft);
-      const auto holeY0 = static_cast<float>(iy0 - outTop);
-      const auto holeX1 = static_cast<float>(ix1 - outLeft);
-      const auto holeY1 = static_cast<float>(iy1 - outTop);
+      // Snap the hole to device pixels. At fractional scales a logical edge can
+      // land mid-pixel, where the abutting strips each get partial AA coverage
+      // and their blended alpha falls short of the scrim, leaving a faint seam.
+      const float pixelScale = std::max(1.0F, inst->surface->effectiveBufferScale());
+      const auto snapToDevicePixel = [pixelScale](int logical) {
+        return std::round(static_cast<float>(logical) * pixelScale) / pixelScale;
+      };
+      const float holeX0 = snapToDevicePixel(ix0 - outLeft);
+      const float holeY0 = snapToDevicePixel(iy0 - outTop);
+      const float holeX1 = snapToDevicePixel(ix1 - outLeft);
+      const float holeY1 = snapToDevicePixel(iy1 - outTop);
       layoutDimFrame(*inst, surfaceW, surfaceH, holeX0, holeY0, holeX1, holeY1);
 
       // The outline is inset, so expand it outward to keep the border out of the
       // captured (undimmed) region.
       inst->selection->setVisible(true);
-      inst->selection->setPosition(holeX0 - kSelectionBorderWidth, holeY0 - kSelectionBorderWidth);
+      inst->selection->setPosition(holeX0 - m_selectionBorderWidth, holeY0 - m_selectionBorderWidth);
       inst->selection->setSize(
-          (holeX1 - holeX0) + (kSelectionBorderWidth * 2.0f), (holeY1 - holeY0) + (kSelectionBorderWidth * 2.0f)
+          (holeX1 - holeX0) + (m_selectionBorderWidth * 2.0F), (holeY1 - holeY0) + (m_selectionBorderWidth * 2.0F)
       );
 
-      if (inst->dimensionsBadge != nullptr
-          && inst->dimensionsLabel != nullptr
-          && m_renderContext != nullptr
-          && m_dragging) {
-        const bool cursorOnOutput = cursorGlobalX >= outLeft
-            && cursorGlobalX < outRight
-            && cursorGlobalY >= outTop
-            && cursorGlobalY < outBottom;
-        if (cursorOnOutput) {
+      if (inst->dimensionsBadge != nullptr && inst->dimensionsLabel != nullptr && m_renderContext != nullptr) {
+        const bool showBadge = m_dragging && m_dragMode != DragMode::Move;
+        const double targetX = m_cursorGlobalX;
+        const double targetY = m_cursorGlobalY;
+        const bool badgeOnOutput = targetX >= outLeft && targetX < outRight && targetY >= outTop && targetY < outBottom;
+
+        if (showBadge && badgeOnOutput && m_showRegionDimensions) {
           inst->dimensionsLabel->setText(dimensionText);
-          inst->dimensionsLabel->measure(*m_renderContext);
-          const float badgeWidth = inst->dimensionsLabel->width() + (kDimensionPaddingX * 2.0f);
-          const float badgeHeight = inst->dimensionsLabel->height() + (kDimensionPaddingY * 2.0f);
+          inst->dimensionsLabel->measure(inst->surface->renderTarget().renderer());
+
+          const float badgeWidth = inst->dimensionsLabel->width() + (kDimensionPaddingX * 2.0F);
+          const float badgeHeight = inst->dimensionsLabel->height() + (kDimensionPaddingY * 2.0F);
           inst->dimensionsBadge->setSize(badgeWidth, badgeHeight);
 
-          float badgeX = static_cast<float>(cursorGlobalX - outLeft) + kDimensionCursorOffsetX;
-          float badgeY = static_cast<float>(cursorGlobalY - outTop) + kDimensionCursorOffsetY;
-          const float maxX = std::max(0.0f, surfaceW - badgeWidth);
-          const float maxY = std::max(0.0f, surfaceH - badgeHeight);
-          badgeX = std::clamp(badgeX, 0.0f, maxX);
-          badgeY = std::clamp(badgeY, 0.0f, maxY);
+          const auto badgePos = placeRegionBadge(
+              surfaceW, surfaceH, holeX0 - m_selectionBorderWidth, holeY0 - m_selectionBorderWidth,
+              holeX1 + m_selectionBorderWidth, holeY1 + m_selectionBorderWidth, badgeWidth, badgeHeight
+          );
 
-          inst->dimensionsBadge->setPosition(badgeX, badgeY);
+          inst->dimensionsBadge->setPosition(badgePos.x, badgePos.y);
           inst->dimensionsLabel->setPosition(kDimensionPaddingX, kDimensionPaddingY);
           inst->dimensionsBadge->setVisible(true);
         } else {
@@ -799,24 +1144,32 @@ namespace capture {
         if (inst->confirmHint == nullptr || inst->surface == nullptr) {
           continue;
         }
-        inst->confirmHint->setVisible(m_confirming);
-        if (!m_confirming) {
+        const bool showHint = m_confirming && m_showRegionHint;
+        inst->confirmHint->setVisible(showHint);
+        if (!showHint) {
           continue;
         }
         if (inst->confirmHintLabel != nullptr) {
-          inst->confirmHintLabel->setText(i18n::tr("bar.screenshot.confirm-region"));
+          inst->confirmHintLabel->setText(
+              i18n::tr(
+                  m_regionModifierSpace ? "bar.screenshot.confirm-region-space" : "bar.screenshot.confirm-region",
+                  "copy", m_copyKeybindLabel, "save", m_saveKeybindLabel, "cancel", m_cancelKeybindLabel
+              )
+          );
         }
         const auto surfaceW = static_cast<float>(inst->surface->width());
         const auto surfaceH = static_cast<float>(inst->surface->height());
-        inst->confirmHint->layout(*m_renderContext);
+        Renderer& renderer = inst->surface->renderTarget().renderer();
+        inst->confirmHint->layout(renderer);
         const float y = std::max(Style::spaceMd, surfaceH - inst->confirmHint->height() - Style::spaceMd);
-        inst->confirmHint->setPosition((surfaceW - inst->confirmHint->width()) * 0.5f, y);
+        inst->confirmHint->setPosition((surfaceW - inst->confirmHint->width()) * 0.5F, y);
       }
     }
   }
 
   void ScreenshotRegionOverlay::completeSelection() {
     m_dragging = false;
+    m_selectionPending = false;
     const int globalX0 = static_cast<int>(std::floor(std::min(m_startGlobalX, m_currentGlobalX)));
     const int globalY0 = static_cast<int>(std::floor(std::min(m_startGlobalY, m_currentGlobalY)));
     const int globalX1 = static_cast<int>(std::ceil(std::max(m_startGlobalX, m_currentGlobalX)));
@@ -828,7 +1181,7 @@ namespace capture {
       m_active = false;
       destroySurfaces();
       if (m_onComplete) {
-        m_onComplete(std::nullopt, nullptr);
+        m_onComplete(std::nullopt, nullptr, ConfirmAction::None);
       }
       return;
     }
@@ -858,11 +1211,28 @@ namespace capture {
         .height = height,
     };
     if (m_onComplete) {
-      m_onComplete(region, nullptr);
+      m_onComplete(region, nullptr, ConfirmAction::None);
     }
   }
 
-  void ScreenshotRegionOverlay::confirmPendingSelection() {
+  void ScreenshotRegionOverlay::selectEntireDesktop() {
+    if (!m_active || m_fullscreenPick || m_wayland == nullptr) {
+      return;
+    }
+    const auto bounds = globalDesktopBounds(*m_wayland);
+    if (!bounds.has_value() || bounds->width < 2 || bounds->height < 2) {
+      return;
+    }
+    m_dragging = false;
+    m_dragMode = DragMode::None;
+    m_startGlobalX = static_cast<double>(bounds->x);
+    m_startGlobalY = static_cast<double>(bounds->y);
+    m_currentGlobalX = static_cast<double>(bounds->x + bounds->width);
+    m_currentGlobalY = static_cast<double>(bounds->y + bounds->height);
+    completeSelection();
+  }
+
+  void ScreenshotRegionOverlay::confirmPendingSelection(ConfirmAction action) {
     if (!m_active || !m_confirming) {
       return;
     }
@@ -880,7 +1250,7 @@ namespace capture {
 
     if (width < 2 || height < 2) {
       if (m_onComplete) {
-        m_onComplete(std::nullopt, nullptr);
+        m_onComplete(std::nullopt, nullptr, ConfirmAction::None);
       }
       return;
     }
@@ -892,24 +1262,24 @@ namespace capture {
         .height = height,
     };
     if (m_onComplete) {
-      m_onComplete(region, nullptr);
+      m_onComplete(region, nullptr, action);
     }
   }
 
   void ScreenshotRegionOverlay::completeFullscreenPick(wl_output* output) {
     if (!m_active || output == nullptr || m_wayland == nullptr) {
       if (m_onComplete) {
-        m_onComplete(std::nullopt, nullptr);
+        m_onComplete(std::nullopt, nullptr, ConfirmAction::None);
       }
       return;
     }
 
-    const auto* out = findOutput(*m_wayland, output);
+    const auto* out = m_wayland->findOutputByWl(output);
     if (out == nullptr) {
       m_active = false;
       destroySurfaces();
       if (m_onComplete) {
-        m_onComplete(std::nullopt, nullptr);
+        m_onComplete(std::nullopt, nullptr, ConfirmAction::None);
       }
       return;
     }
@@ -924,7 +1294,7 @@ namespace capture {
         .height = out->logicalHeight,
     };
     if (m_onComplete) {
-      m_onComplete(region, output);
+      m_onComplete(region, output, ConfirmAction::None);
     }
   }
 

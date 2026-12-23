@@ -4,8 +4,9 @@
 #include "core/ui_phase.h"
 #include "render/core/render_styles.h"
 #include "shell/frame/frame_geometry.h"
+#include "shell/render/shell_render_styles.h"
 #include "ui/controls/box.h"
-#include "ui/controls/screen_corner.h"
+#include "shell/screen_corners/screen_corner.h"
 #include "ui/palette.h"
 #include "wayland/wayland_connection.h"
 
@@ -369,7 +370,9 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
   if (fill.a < 0.999f || barFill.a < 0.999f) {
     instance.visual->setBlurRegion(blurRegion);
   } else {
-    instance.visual->clearBlurRegion();
+    // An empty region, not releaseBlurEffect(): the shell keeps owning the surface's blur, so
+    // a compositor blur rule cannot blur an opaque frame.
+    instance.visual->setBlurRegion({});
   }
 
   instance.sceneRoot = std::move(root);

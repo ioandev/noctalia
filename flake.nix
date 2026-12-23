@@ -1,19 +1,21 @@
 {
-  description = "Noctalia - A lightweight Wayland shell and bar";
+  description = "A sleek, customizable desktop shell crafted for Wayland.";
 
   inputs = {
-    nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz";
+    nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
   };
 
   outputs =
     { self, nixpkgs }:
     let
-      inherit (nixpkgs.lib) genAttrs getExe;
+      inherit (nixpkgs.lib) genAttrs getExe warn;
 
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
+
+      rev = self.shortRev or self.dirtyShortRev or "unknown";
 
       forEachSystem =
         perSystem:
@@ -27,14 +29,15 @@
     in
     {
       overlays.default = final: prev: {
-        noctalia = final.callPackage ./nix/package.nix { };
+        noctalia = final.callPackage ./nix/package.nix { inherit rev; };
       };
 
       packages = forEachSystem (
         { pkgs, ... }:
-        {
-          default = pkgs.callPackage ./nix/package.nix { };
-          cuda = pkgs.callPackage ./nix/package.nix { cudaSupport = true; };
+        rec {
+          default = pkgs.callPackage ./nix/package.nix { inherit rev; };
+          # DEPRECATED: identical to `default`; kept for compat, warns on use.
+          cuda = warn "noctalia: the `.#cuda` package output is deprecated and now identical to `.#default` (autoAddDriverRunpath is always applied); switch to `.#default`. This alias will be removed in the future." default;
         }
       );
 

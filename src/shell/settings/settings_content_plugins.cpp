@@ -2,9 +2,13 @@
 
 #include "config/config_types.h"
 #include "i18n/i18n.h"
+#include "scripting/plugin_api.h"
 #include "scripting/plugin_i18n.h"
+#include "scripting/plugin_id.h"
 #include "scripting/plugin_panel_shell.h"
 #include "scripting/plugin_registry.h"
+#include "shell/dialogs/glyph_picker_dialog.h"
+#include "shell/settings/settings_content_common.h"
 #include "shell/settings/settings_control_factory.h"
 #include "shell/settings/settings_registry.h"
 #include "shell/settings/widget_settings_registry.h"
@@ -52,7 +56,8 @@ namespace settings {
       props.minHeight = Style::controlHeightSm * scale;
       props.paddingV = Style::spaceXs * scale;
       props.paddingH = Style::spaceSm * scale;
-      props.radius = Style::scaledRadiusSm(scale);
+      props.styleRadius = Style::radiusSm;
+      props.styleRadiusScale = scale;
       props.onClick = std::move(onClick);
       return ui::button(std::move(props));
     }
@@ -64,25 +69,25 @@ namespace settings {
           .gap = Style::spaceXs * scale,
           .padding = Style::spaceSm * scale,
           .configure = [scale](Flex& p) {
-            p.setRadius(Style::scaledRadiusSm(scale));
-            p.setFill(colorSpecFromRole(ColorRole::Error, 0.10f));
-            p.setBorder(colorSpecFromRole(ColorRole::Error, 0.5f), Style::borderWidth);
+            p.setStyleRadius(Style::radiusSm, scale);
+            p.setFill(colorSpecFromRole(ColorRole::ErrorContainer));
+            p.setBorder(colorSpecFromRole(ColorRole::Error), Style::borderWidth);
           },
       });
       panel->addChild(makeLabel(
           i18n::tr("settings.plugins.plugins.delete-confirm-title", "name", plugin.name), Style::fontSizeBody * scale,
-          ColorRole::Error, FontWeight::Bold
+          ColorRole::OnErrorContainer, FontWeight::Bold
       ));
       panel->addChild(makeLabel(
           i18n::tr("settings.plugins.plugins.delete-confirm-desc"), Style::fontSizeCaption * scale,
-          ColorRole::OnSurfaceVariant
+          ColorRole::OnErrorContainer
       ));
       panel->addChild(
           ui::row(
               {.align = FlexAlign::Center, .gap = Style::spaceSm * scale}, ui::spacer(),
               makeConfirmButton(
                   i18n::tr("common.actions.cancel"), ButtonVariant::Ghost, scale,
-                  [cb = ctx.cancelDelete]() {
+                  [cb = ctx.cancelDelete] {
                     if (cb) {
                       cb();
                     }
@@ -90,7 +95,7 @@ namespace settings {
               ),
               makeConfirmButton(
                   i18n::tr("settings.plugins.plugins.delete"), ButtonVariant::Destructive, scale,
-                  [cb = ctx.onRemove, id = plugin.id]() {
+                  [cb = ctx.onRemove, id = plugin.id] {
                     if (cb) {
                       cb(id);
                     }
@@ -144,7 +149,7 @@ namespace settings {
       auto row = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true});
       Flex* r = row.get();
 
-      auto info = ui::column({.align = FlexAlign::Start, .gap = 2.0f * scale, .flexGrow = 1.0f});
+      auto info = ui::column({.align = FlexAlign::Start, .gap = 2.0F * scale, .flexGrow = 1.0F});
       info->addChild(makeLabel(
           pluginSourceDisplayName(source.name), Style::fontSizeBody * scale,
           source.enabled ? ColorRole::OnSurface : ColorRole::OnSurfaceVariant, FontWeight::Medium
@@ -163,7 +168,7 @@ namespace settings {
                 .glyphSize = Style::fontSizeBody * scale,
                 .variant = ButtonVariant::Ghost,
                 .tooltip = i18n::tr("settings.plugins.sources.update"),
-                .onClick = [cb = ctx.updateSource, name = source.name]() {
+                .onClick = [cb = ctx.updateSource, name = source.name] {
                   if (cb) {
                     cb(name);
                   }
@@ -177,7 +182,7 @@ namespace settings {
               .glyphSize = Style::fontSizeBody * scale,
               .variant = ButtonVariant::Ghost,
               .tooltip = i18n::tr("settings.plugins.sources.edit"),
-              .onClick = [cb = ctx.editSource, source]() {
+              .onClick = [cb = ctx.editSource, source] {
                 if (cb) {
                   cb(source);
                 }
@@ -198,12 +203,13 @@ namespace settings {
       return row;
     }
 
-    std::unique_ptr<Flex> makeRoleBadge(std::string_view label, ColorRole role, float scale) {
+    std::unique_ptr<Flex> makeRoleBadge(std::string_view label, ColorRole role, float scale, float fillAlpha = 0.15F) {
       return ui::row(
           {.align = FlexAlign::Center,
            .paddingH = Style::spaceXs * scale,
-           .fill = colorSpecFromRole(role, 0.15f),
-           .radius = Style::scaledRadiusSm(scale)},
+           .fill = colorSpecFromRole(role, fillAlpha),
+           .styleRadius = Style::radiusSm,
+           .styleRadiusScale = scale},
           ui::label({
               .text = std::string(label),
               .fontSize = Style::fontSizeCaption * scale,
@@ -211,10 +217,6 @@ namespace settings {
               .color = colorSpecFromRole(role),
           })
       );
-    }
-
-    std::unique_ptr<Flex> makeSourceBadge(std::string_view label, float scale) {
-      return makeRoleBadge(label, ColorRole::Primary, scale);
     }
 
     std::unique_ptr<Flex>
@@ -233,18 +235,18 @@ namespace settings {
           })
       );
 
-      auto info = ui::column({.align = FlexAlign::Start, .gap = 2.0f * scale, .flexGrow = 1.0f});
+      auto info = ui::column({.align = FlexAlign::Start, .gap = 2.0F * scale, .flexGrow = 1.0F});
       auto title = ui::row({.align = FlexAlign::Center, .gap = Style::spaceXs * scale});
       const std::string version = plugin.version.empty() ? std::string("?") : plugin.version;
       title->addChild(
           makeLabel(pluginDisplayName(plugin), Style::fontSizeBody * scale, ColorRole::OnSurface, FontWeight::Medium)
       );
       if (plugin.source == "official") {
-        title->addChild(makeSourceBadge(i18n::tr("settings.badges.official"), scale));
+        title->addChild(makeRoleBadge(i18n::tr("settings.badges.official"), ColorRole::Primary, scale));
+      } else if (plugin.source == "community") {
+        title->addChild(makeRoleBadge(i18n::tr("settings.badges.community"), ColorRole::Secondary, scale));
       } else if (!plugin.source.empty()) {
-        title->addChild(makeLabel(
-            pluginSourceDisplayName(plugin.source), Style::fontSizeCaption * scale, ColorRole::OnSurfaceVariant
-        ));
+        title->addChild(makeRoleBadge(pluginSourceDisplayName(plugin.source), ColorRole::Tertiary, scale));
       }
       title->addChild(makeLabel("v" + version, Style::fontSizeCaption * scale, ColorRole::OnSurfaceVariant));
       if (!plugin.compatible) {
@@ -252,6 +254,9 @@ namespace settings {
             i18n::tr("settings.plugins.plugins.incompatible-plugin-api"), Style::fontSizeMini * scale, ColorRole::Error,
             FontWeight::Bold
         ));
+      }
+      if (plugin.heldBack) {
+        title->addChild(makeRoleBadge(i18n::tr("settings.plugins.plugins.held-back"), ColorRole::Tertiary, scale));
       }
       if (plugin.deprecated) {
         title->addChild(makeLabel(
@@ -266,6 +271,15 @@ namespace settings {
         title->addChild(makeRoleBadge(badge, ColorRole::Tertiary, scale));
       }
       info->addChild(std::move(title));
+      if (plugin.heldBack) {
+        info->addChild(makeLabel(
+            i18n::tr(
+                "settings.plugins.plugins.held-back-hint", "version", plugin.latestVersion, "required",
+                plugin.latestPluginApiVersion, "current", scripting::kCurrentPluginApiVersion
+            ),
+            Style::fontSizeMini * scale, ColorRole::Tertiary
+        ));
+      }
       if (!plugin.description.empty()) {
         info->addChild(makeLabel(plugin.description, Style::fontSizeCaption * scale, ColorRole::OnSurfaceVariant));
       }
@@ -277,26 +291,31 @@ namespace settings {
       }
       r->addChild(std::move(info));
 
+      if (const auto pageUrl = scripting::pluginWebsitePageUrl(plugin.source, plugin.id)) {
+        r->addChild(
+            ui::button({
+                .glyph = "external-link",
+                .glyphSize = Style::fontSizeBody * scale,
+                .variant = ButtonVariant::Ghost,
+                .tooltip = i18n::tr("settings.plugins.store.open-page"),
+                .onClick = [cb = ctx.openBrowserUrl, url = *pageUrl] {
+                  if (cb) {
+                    cb(url);
+                  }
+                },
+            })
+        );
+      }
+
       const auto* manifest = scripting::PluginRegistry::instance().findManifest(plugin.id);
-      const bool hasSettings = [&]() {
-        if (manifest == nullptr) {
-          return false;
-        }
-        if (!manifest->settings.empty()) {
-          return true;
-        }
-        return std::ranges::any_of(manifest->entries, [](const scripting::PluginEntry& entry) {
-          return entry.kind == scripting::PluginEntryKind::Panel && !entry.settings.empty();
-        });
-      }();
-      if (enabled && manifest != nullptr && hasSettings && ctx.onConfigure) {
+      if (enabled && manifest != nullptr && pluginHasSettings(*manifest) && ctx.onConfigure) {
         r->addChild(
             ui::button({
                 .glyph = "settings",
                 .glyphSize = Style::fontSizeBody * scale,
                 .variant = ButtonVariant::Ghost,
                 .tooltip = i18n::tr("settings.plugins.plugins.configure"),
-                .onClick = [cb = ctx.onConfigure, id = plugin.id]() {
+                .onClick = [cb = ctx.onConfigure, id = plugin.id] {
                   if (cb) {
                     cb(id);
                   }
@@ -317,7 +336,7 @@ namespace settings {
                 .glyphSize = Style::fontSizeBody * scale,
                 .variant = ButtonVariant::Ghost,
                 .tooltip = i18n::tr("settings.plugins.plugins.remove"),
-                .onClick = [cb = ctx.requestDeleteConfirm, id = plugin.id]() {
+                .onClick = [cb = ctx.requestDeleteConfirm, id = plugin.id] {
                   if (cb) {
                     cb(id);
                   }
@@ -330,7 +349,7 @@ namespace settings {
       if (busy) {
         r->addChild(
             ui::spinner({
-                .spinnerSize = Style::controlHeightSm * scale * 0.7f,
+                .spinnerSize = Style::controlHeightSm * scale * 0.7F,
                 .spinning = true,
             })
         );
@@ -372,6 +391,13 @@ namespace settings {
     std::vector<std::string> valueAsStringList(const WidgetSettingValue& value) {
       if (const auto* v = std::get_if<std::vector<std::string>>(&value)) {
         return *v;
+      }
+      return {};
+    }
+
+    WidgetSettingStringMap valueAsStringMap(const WidgetSettingValue& value) {
+      if (const auto* map = std::get_if<WidgetSettingStringMap>(&value)) {
+        return *map;
       }
       return {};
     }
@@ -435,6 +461,21 @@ namespace settings {
         return valueAsString(pluginSettingValue(cfg, pluginId, *depIt));
       };
       const auto matches = [&](const WidgetSettingVisibilityCondition& cond) {
+        if (cond.nonEmpty) {
+          const auto depIt =
+              std::ranges::find_if(allSpecs, [&](const WidgetSettingSpec& s) { return s.schema.key == cond.key; });
+          if (depIt == allSpecs.end()) {
+            return false;
+          }
+          const WidgetSettingValue value = pluginSettingValue(cfg, pluginId, *depIt);
+          if (const auto* list = std::get_if<std::vector<std::string>>(&value)) {
+            return !list->empty();
+          }
+          if (const auto* str = std::get_if<std::string>(&value)) {
+            return !str->empty();
+          }
+          return false;
+        }
         const std::string value = currentString(cond.key);
         return std::ranges::contains(cond.values, value);
       };
@@ -498,17 +539,73 @@ namespace settings {
         return factory.makeColorSpecPicker(pickerSetting, path);
       }
       case WidgetControlKind::StringList:
+      case WidgetControlKind::StringMap:
         return nullptr;
-      case WidgetControlKind::String:
       case WidgetControlKind::File:
       case WidgetControlKind::Folder:
-      case WidgetControlKind::Glyph:
+        return factory.makePathBrowse(
+            TextSetting{
+                .value = valueAsString(value),
+                .placeholder = {},
+                .width = 190.0F,
+                .browseMode = spec.control == WidgetControlKind::Folder ? TextSettingBrowseMode::SelectFolder
+                                                                        : TextSettingBrowseMode::OpenFile,
+                .browseFileExtensions = spec.extensions,
+                .browseFallbackDirectory = {},
+            },
+            path
+        );
+      case WidgetControlKind::Glyph: {
+        const std::string currentValue = valueAsString(value);
+        auto textNode = factory.makeText(currentValue, {}, path);
+        return ui::row(
+            {
+                .align = FlexAlign::Center,
+                .gap = Style::spaceSm * factory.scale(),
+            },
+            std::move(textNode),
+            ui::button({
+                .glyph = "apps",
+                .glyphSize = Style::fontSizeBody * factory.scale(),
+                .variant = ButtonVariant::Default,
+                .minWidth = Style::controlHeight * factory.scale(),
+                .minHeight = Style::controlHeight * factory.scale(),
+                .paddingV = Style::spaceXs * factory.scale(),
+                .paddingH = Style::spaceSm * factory.scale(),
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = factory.scale(),
+                .onClick = [setOverride = factory.context().setOverride, path, currentValue] {
+                  GlyphPickerDialogOptions options;
+                  if (!currentValue.empty()) {
+                    options.initialGlyph = currentValue;
+                  }
+                  (void)GlyphPickerDialog::open(
+                      std::move(options), [setOverride, path](std::optional<GlyphPickerResult> result) {
+                        if (result.has_value()) {
+                          setOverride(path, result->name);
+                        }
+                      }
+                  );
+                },
+            })
+        );
+      }
+      case WidgetControlKind::String:
       default:
         return factory.makeText(valueAsString(value), {}, path);
       }
     }
 
   } // namespace
+
+  bool pluginHasSettings(const scripting::PluginManifest& manifest) {
+    if (!manifest.settings.empty()) {
+      return true;
+    }
+    return std::ranges::any_of(manifest.entries, [](const scripting::PluginEntry& entry) {
+      return entry.kind == scripting::PluginEntryKind::Panel && !entry.settings.empty();
+    });
+  }
 
   void buildPluginSettingsEditor(
       Flex& body, const Config& cfg, SettingsControlFactory& factory, const std::string& pluginId,
@@ -565,6 +662,15 @@ namespace settings {
       };
       if (spec.control == WidgetControlKind::StringList) {
         factory.makeListBlock(body, entry, ListSetting{.items = valueAsStringList(value)});
+      } else if (spec.control == WidgetControlKind::StringMap) {
+        factory.makeStringMapBlock(
+            body, entry,
+            StringMapSetting{
+                .entries = valueAsStringMap(value),
+                .keyPlaceholder = i18n::tr("settings.widgets.map-placeholders.key"),
+                .valuePlaceholder = i18n::tr("settings.widgets.map-placeholders.value"),
+            }
+        );
       } else {
         factory.makeRow(body, entry, pluginSettingControl(factory, spec, value, path));
       }
@@ -593,26 +699,83 @@ namespace settings {
     Flex* section = sectionCol.get();
     content.addChild(std::move(sectionCol));
 
-    section->addChild(
-        ui::row(
-            {.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true},
-            ui::glyph({
-                .glyph = "puzzle",
-                .glyphSize = Style::fontSizeHeader * scale,
-                .color = colorSpecFromRole(ColorRole::Primary),
-            }),
-            makeLabel(
-                i18n::tr("settings.navigation.sections.plugins"), Style::fontSizeHeader * scale, ColorRole::Primary,
-                FontWeight::Bold
-            )
+    auto titleRow = ui::row(
+        {.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true},
+        ui::glyph({
+            .glyph = "puzzle",
+            .glyphSize = Style::fontSizeHeader * scale,
+            .color = colorSpecFromRole(ColorRole::Primary),
+        }),
+        makeLabel(
+            i18n::tr("settings.navigation.sections.plugins"), Style::fontSizeHeader * scale, ColorRole::Primary,
+            FontWeight::Bold
         )
     );
+    if (ctx.pageTitleRow != nullptr && !ctx.searchActive && ctx.pageTitleRow->children().empty()) {
+      ctx.pageTitleRow->addChild(std::move(titleRow));
+    } else {
+      section->addChild(std::move(titleRow));
+    }
 
-    // ── Sources ──────────────────────────────────────────────────────────
-    auto sourcesHeader = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true});
-    sourcesHeader->addChild(makeLabel(
-        i18n::tr("settings.plugins.sources.title"), Style::fontSizeBody * scale, ColorRole::Secondary, FontWeight::Bold
-    ));
+    const std::string sourcesTitle = i18n::tr("settings.plugins.sources.title");
+    const std::string pluginsTitle = i18n::tr("settings.plugins.plugins.title");
+    auto [pageIt, fresh] = ctx.expandedGroupsByPage.try_emplace("plugins");
+    if (fresh) {
+      pageIt->second.insert("plugins");
+      if (ctx.expandAllGroups) {
+        pageIt->second.insert("sources");
+      }
+    }
+    auto& expandedGroups = pageIt->second;
+
+    Button* sourcesPill = nullptr;
+    Button* pluginsPill = nullptr;
+    if (ctx.groupJumpRow != nullptr && !ctx.searchActive) {
+      ctx.groupJumpRow->addChild(
+          ui::button({
+              .out = &sourcesPill,
+              .text = sourcesTitle,
+              .fontSize = Style::fontSizeCaption * scale,
+              .variant = expandedGroups.contains("sources") ? ButtonVariant::Primary : ButtonVariant::Default,
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
+          })
+      );
+      ctx.groupJumpRow->addChild(
+          ui::button({
+              .out = &pluginsPill,
+              .text = pluginsTitle,
+              .fontSize = Style::fontSizeCaption * scale,
+              .variant = expandedGroups.contains("plugins") ? ButtonVariant::Primary : ButtonVariant::Default,
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
+          })
+      );
+    }
+
+    if (ctx.config != nullptr && ctx.config->shell.offlineMode) {
+      section->addChild(makeOfflineModeNotice(scale, i18n::tr("settings.window.offline-mode-notice.plugins")));
+    }
+
+    Flex* sourcesBody = addSettingsGroupCard(
+        SettingsGroupCardProps{
+            .parent = *section,
+            .group = "sources",
+            .title = sourcesTitle,
+            .scale = scale,
+            .expandedGroups = expandedGroups,
+            .pill = sourcesPill,
+            .scrollToTop = ctx.scrollContentToTop,
+        }
+    );
+
+    Flex* sourcesHeader = nullptr;
+    auto sourcesHeaderNode = ui::row({
+        .out = &sourcesHeader,
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
     sourcesHeader->addChild(ui::spacer());
     sourcesHeader->addChild(
         ui::button({
@@ -621,20 +784,20 @@ namespace settings {
             .fontSize = Style::fontSizeCaption * scale,
             .glyphSize = Style::fontSizeBody * scale,
             .variant = ButtonVariant::Default,
-            .onClick = [cb = ctx.addSource]() {
+            .onClick = [cb = ctx.addSource] {
               if (cb) {
                 cb();
               }
             },
         })
     );
-    section->addChild(std::move(sourcesHeader));
+    sourcesBody->addChild(std::move(sourcesHeaderNode));
     if (ctx.sources.empty()) {
-      section->addChild(makeLabel(
+      sourcesBody->addChild(makeLabel(
           i18n::tr("settings.plugins.sources.empty"), Style::fontSizeCaption * scale, ColorRole::OnSurfaceVariant
       ));
     } else if (ctx.sources.size() > 1) {
-      section->addChild(makeLabel(
+      sourcesBody->addChild(makeLabel(
           i18n::tr("settings.plugins.sources.precedence-hint"), Style::fontSizeCaption * scale,
           ColorRole::OnSurfaceVariant
       ));
@@ -643,17 +806,15 @@ namespace settings {
     // (the same cascade as the rest of the config), so a source lower in the list
     // overrides the ones above it for a shared plugin id.
     for (const auto& source : ctx.sources) {
-      section->addChild(sourceRow(source, ctx, scale));
+      sourcesBody->addChild(sourceRow(source, ctx, scale));
     }
 
     const bool hasGitSource = std::ranges::any_of(ctx.sources, [](const PluginSourceConfig& s) {
       return s.kind == PluginSourceKind::Git && s.enabled;
     });
     if (hasGitSource && ctx.setAutoUpdate) {
-      // Separate from the source list so the toggle doesn't read as another source.
-      section->addChild(ui::separator({.spacing = Style::spaceSm * scale}));
       auto autoRow = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true});
-      auto autoInfo = ui::column({.align = FlexAlign::Start, .gap = 2.0f * scale, .flexGrow = 1.0f});
+      auto autoInfo = ui::column({.align = FlexAlign::Start, .gap = 2.0F * scale, .flexGrow = 1.0F});
       autoInfo->addChild(makeLabel(
           i18n::tr("settings.plugins.sources.auto-update"), Style::fontSizeBody * scale, ColorRole::OnSurface,
           FontWeight::Medium
@@ -662,32 +823,103 @@ namespace settings {
           i18n::tr("settings.plugins.sources.auto-update-desc"), Style::fontSizeCaption * scale,
           ColorRole::OnSurfaceVariant
       ));
+      std::vector<ui::SegmentedOption> modeOptions;
+      modeOptions.reserve(std::size(kPluginAutoUpdateModes));
+      std::optional<std::size_t> selectedModeIndex;
+      for (const auto& opt : kPluginAutoUpdateModes) {
+        if (opt.value == ctx.autoUpdateMode) {
+          selectedModeIndex = modeOptions.size();
+        }
+        modeOptions.push_back(ui::SegmentedOption{.label = i18n::tr(opt.labelKey)});
+      }
       autoRow->addChild(std::move(autoInfo));
       autoRow->addChild(
-          ui::toggle({
-              .checked = ctx.autoUpdateEnabled,
+          ui::segmented({
+              .options = std::move(modeOptions),
+              .selectedIndex = selectedModeIndex,
               .scale = scale,
-              .onChange = [cb = ctx.setAutoUpdate](bool on) {
-                if (cb) {
-                  cb(on);
+              .onChange = [cb = ctx.setAutoUpdate](std::size_t index) {
+                if (cb && index < std::size(kPluginAutoUpdateModes)) {
+                  cb(kPluginAutoUpdateModes[index].value);
                 }
               },
           })
       );
-      section->addChild(std::move(autoRow));
+      sourcesBody->addChild(std::move(autoRow));
     }
 
-    section->addChild(ui::separator({.spacing = Style::spaceSm * scale}));
-
     // ── Plugins ──────────────────────────────────────────────────────────
-    auto pluginsHeader = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true});
-    pluginsHeader->addChild(makeLabel(
-        i18n::tr("settings.plugins.plugins.title"), Style::fontSizeBody * scale, ColorRole::Secondary, FontWeight::Bold
-    ));
-    pluginsHeader->addChild(ui::spacer());
-    const int updatesAvailable = static_cast<int>(
-        std::ranges::count_if(ctx.plugins, [](const scripting::PluginStatus& p) { return p.updateAvailable; })
+    Flex* pluginsBody = addSettingsGroupCard(
+        SettingsGroupCardProps{
+            .parent = *section,
+            .group = "plugins",
+            .title = pluginsTitle,
+            .scale = scale,
+            .expandedGroups = expandedGroups,
+            .pill = pluginsPill,
+            .scrollToTop = ctx.scrollContentToTop,
+        }
     );
+    std::vector<scripting::PluginStatus> plugins;
+    plugins.reserve(ctx.plugins.size());
+    for (const auto& plugin : ctx.plugins) {
+      if (plugin.materialized || plugin.enabled) {
+        plugins.push_back(plugin);
+      }
+    }
+    // The update action covers every installed plugin, so count the badge before filtering.
+    const int updatesAvailable =
+        static_cast<int>(std::ranges::count_if(plugins, &scripting::PluginStatus::updateAvailable));
+    const bool hasInstalledPlugins = !plugins.empty();
+    // In page search narrows the list and empty query keeps every plugin.
+    if (!ctx.searchQuery.empty()) {
+      std::erase_if(plugins, [&](const scripting::PluginStatus& plugin) {
+        return !(
+            StringUtils::containsInsensitive(pluginDisplayName(plugin), ctx.searchQuery)
+            || StringUtils::containsInsensitive(plugin.id, ctx.searchQuery)
+            || StringUtils::containsInsensitive(plugin.description, ctx.searchQuery)
+            || StringUtils::containsInsensitive(plugin.source, ctx.searchQuery)
+        );
+      });
+    }
+    Flex* pluginsHeader = nullptr;
+    auto pluginsHeaderNode = ui::row({
+        .out = &pluginsHeader,
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
+        .fillWidth = true,
+    });
+    if (ctx.pluginsLoading) {
+      pluginsHeader->addChild(
+          ui::spinner({
+              .spinnerSize = Style::fontSizeBody * scale,
+              .spinning = true,
+          })
+      );
+    }
+    // Only shows the installed plugins.
+    Input* pluginSearchInput = nullptr;
+    pluginsHeader->addChild(
+        ui::input({
+            .out = &pluginSearchInput,
+            .value = ctx.searchQuery,
+            .placeholder = i18n::tr("settings.plugins.plugins.search-placeholder"),
+            .fontSize = Style::fontSizeBody * scale,
+            .controlHeight = Style::controlHeight * scale,
+            .horizontalPadding = Style::spaceSm * scale,
+            .clearButtonEnabled = true,
+            .width = 300.0F * scale,
+            .onChange = [cb = ctx.setSearchQuery](const std::string& text) {
+              if (cb) {
+                cb(text);
+              }
+            },
+        })
+    );
+    if (pluginSearchInput != nullptr && pluginSearchInput->inputArea() != nullptr) {
+      pluginSearchInput->inputArea()->setTabFocusKey("settings.plugins.search");
+    }
+    pluginsHeader->addChild(ui::spacer());
     if (updatesAvailable > 0 && ctx.updateAll) {
       pluginsHeader->addChild(
           ui::button({
@@ -696,7 +928,7 @@ namespace settings {
               .fontSize = Style::fontSizeCaption * scale,
               .glyphSize = Style::fontSizeBody * scale,
               .variant = ButtonVariant::Primary,
-              .onClick = [cb = ctx.updateAll]() {
+              .onClick = [cb = ctx.updateAll] {
                 if (cb) {
                   cb();
                 }
@@ -705,14 +937,23 @@ namespace settings {
       );
     }
     if (ctx.openStore) {
+      if (ctx.storeLoading) {
+        pluginsHeader->addChild(
+            ui::spinner({
+                .spinnerSize = Style::fontSizeBody * scale,
+                .spinning = true,
+            })
+        );
+      }
       pluginsHeader->addChild(
           ui::button({
               .text = i18n::tr("settings.plugins.browse-store"),
               .glyph = "search",
               .fontSize = Style::fontSizeCaption * scale,
               .glyphSize = Style::fontSizeBody * scale,
+              .enabled = !ctx.storeLoading,
               .variant = ButtonVariant::Primary,
-              .onClick = [cb = ctx.openStore]() {
+              .onClick = [cb = ctx.openStore] {
                 if (cb) {
                   cb();
                 }
@@ -720,30 +961,19 @@ namespace settings {
           })
       );
     }
-    section->addChild(std::move(pluginsHeader));
-    if (ctx.pluginsLoading) {
-      section->addChild(makeLabel(
-          ctx.plugins.empty() ? i18n::tr("settings.plugins.plugins.loading")
-                              : i18n::tr("settings.plugins.plugins.refreshing"),
-          Style::fontSizeCaption * scale, ColorRole::OnSurfaceVariant
-      ));
-    } else if (ctx.plugins.empty()) {
-      section->addChild(makeLabel(
+    pluginsBody->addChild(std::move(pluginsHeaderNode));
+    if (!ctx.pluginsLoading && ctx.plugins.empty()) {
+      pluginsBody->addChild(makeLabel(
           i18n::tr("settings.plugins.plugins.empty"), Style::fontSizeCaption * scale, ColorRole::OnSurfaceVariant
       ));
-    }
-    std::vector<scripting::PluginStatus> plugins;
-    plugins.reserve(ctx.plugins.size());
-    for (const auto& plugin : ctx.plugins) {
-      if (plugin.materialized || plugin.enabled) {
-        plugins.push_back(plugin);
-      }
     }
     std::ranges::sort(plugins, [&](const auto& a, const auto& b) {
       const std::string_view aName = pluginDisplayName(a);
       const std::string_view bName = pluginDisplayName(b);
-      if (aName != bName) {
-        return aName < bName;
+      if (!StringUtils::equalsInsensitive(aName, bName)) {
+        return std::ranges::lexicographical_compare(aName, bName, [](char x, char y) {
+          return std::tolower(static_cast<unsigned char>(x)) < std::tolower(static_cast<unsigned char>(y));
+        });
       }
       if (a.source != b.source) {
         return pluginSourceLess(a.source, b.source);
@@ -751,10 +981,16 @@ namespace settings {
       return a.id < b.id;
     });
     for (const auto& plugin : plugins) {
-      section->addChild(pluginRow(plugin, ctx, scale));
+      pluginsBody->addChild(pluginRow(plugin, ctx, scale));
       if (!ctx.pendingDeletePluginId.empty() && ctx.pendingDeletePluginId == plugin.id) {
-        section->addChild(pluginDeleteConfirmPanel(plugin, ctx, scale));
+        pluginsBody->addChild(pluginDeleteConfirmPanel(plugin, ctx, scale));
       }
+    }
+    if (!ctx.pluginsLoading && hasInstalledPlugins && plugins.empty() && !ctx.searchQuery.empty()) {
+      section->addChild(makeLabel(
+          i18n::tr("settings.plugins.plugins.search-empty", "query", ctx.searchQuery), Style::fontSizeCaption * scale,
+          ColorRole::OnSurfaceVariant
+      ));
     }
   }
 

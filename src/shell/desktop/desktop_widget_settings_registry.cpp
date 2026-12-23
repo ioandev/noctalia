@@ -5,6 +5,7 @@
 #include "scripting/plugin_registry.h"
 #include "shell/settings/font_family_catalog.h"
 #include "shell/settings/widget_settings_registry.h"
+#include "system/format_units.h"
 #include "util/string_utils.h"
 
 #include <algorithm>
@@ -22,12 +23,14 @@ namespace desktop_settings {
     const std::vector<DesktopWidgetTypeSpec> kDesktopWidgetTypeSpecs = {
         {.type = "audio_visualizer", .labelKey = "desktop-widgets.editor.types.audio-visualizer"},
         {.type = "button", .labelKey = "desktop-widgets.editor.types.button"},
+        {.type = "calendar", .labelKey = "desktop-widgets.editor.types.calendar"},
         {.type = "clock", .labelKey = "desktop-widgets.editor.types.clock"},
         {.type = "fancy_audio_visualizer", .labelKey = "desktop-widgets.editor.types.fancy-audio-visualizer"},
         {.type = "label", .labelKey = "desktop-widgets.editor.types.label"},
         {.type = "media_player", .labelKey = "desktop-widgets.editor.types.media-player"},
         {.type = "sticker", .labelKey = "desktop-widgets.editor.types.sticker"},
         {.type = "sysmon", .labelKey = "desktop-widgets.editor.types.system-monitor"},
+        {.type = "volume", .labelKey = "desktop-widgets.editor.types.volume"},
         {.type = "weather", .labelKey = "desktop-widgets.editor.types.weather"},
     };
 
@@ -158,17 +161,16 @@ namespace desktop_settings {
     if (type == "login_box") {
       return i18n::tr("desktop-widgets.editor.types.login-box");
     }
-    if (auto entry = resolvePluginDesktopWidget(type); entry.has_value()) {
-      if (!entry->manifest->name.empty()) {
-        return entry->manifest->name;
-      }
+    if (auto entry = resolvePluginDesktopWidget(type); entry.has_value() && !entry->manifest->name.empty()) {
+      return entry->manifest->name;
     }
+
     return std::string(type);
   }
 
   std::vector<WidgetSettingSpec> commonDesktopWidgetSettingSpecs(std::string_view type) {
     if (type == "login_box") {
-      auto bgColor = colorSpec("background_color", "surface_variant");
+      auto bgColor = colorSpec("background_color", "surface_container");
       auto bgRadius = intSpec("background_radius", 12.0, 0.0, 32.0, 1.0);
       auto bgOpacity = doubleSpec("background_opacity", 0.88, 0.0, 1.0, 0.01);
       return {
@@ -209,16 +211,18 @@ namespace desktop_settings {
   std::vector<WidgetSettingSpec> desktopWidgetSettingSpecs(std::string_view type) {
     if (auto pluginEntry = resolvePluginDesktopWidget(type)) {
       scripting::PluginTranslationCatalog translations;
-      translations.load(pluginEntry->sourcePath.parent_path());
+      translations.load(pluginEntry->pluginDir);
       return settings::manifestSettingSpecs(pluginEntry->entry->settings, &translations);
     }
 
     const std::vector<WidgetSettingSelectOption> sysmonStats = {
         {"cpu_usage", "desktop-widgets.editor.settings.stat-cpu-usage"},
         {"cpu_temp", "desktop-widgets.editor.settings.stat-cpu-temp"},
+        {"cpu_freq", "desktop-widgets.editor.settings.stat-cpu-freq"},
         {"gpu_temp", "desktop-widgets.editor.settings.stat-gpu-temp"},
         {"gpu_usage", "desktop-widgets.editor.settings.stat-gpu-usage"},
         {"gpu_vram", "desktop-widgets.editor.settings.stat-gpu-vram"},
+        {"gpu_vram_used", "desktop-widgets.editor.settings.stat-gpu-vram-used"},
         {"ram_pct", "desktop-widgets.editor.settings.stat-ram-pct"},
         {"swap_pct", "desktop-widgets.editor.settings.stat-swap-pct"},
         {"net_rx", "desktop-widgets.editor.settings.stat-net-rx"},
@@ -238,8 +242,19 @@ namespace desktop_settings {
 
     std::vector<WidgetSettingSpec> specs;
     auto add = [&](WidgetSettingSpec spec) { specs.push_back(std::move(spec)); };
+    // A text shadow only helps on bare wallpaper; the background card already gives the text its contrast.
+    auto shadowSpec = [] {
+      auto spec = boolSpec("shadow", true);
+      spec.visibleWhen = WidgetSettingVisibility{"background", {"false"}};
+      return spec;
+    };
 
-    if (type == "clock") {
+    if (type == "calendar") {
+      add(boolSpec("show_events", true));
+      add(boolSpec("show_week_numbers", false));
+      add(boolSpec("show_events_location", false));
+      add(fontFamilySpec());
+    } else if (type == "clock") {
       const WidgetSettingVisibility digitalOnly{{"clock_style", {"digital"}}};
       const WidgetSettingVisibility analogOnly{{"clock_style", {"analog"}}};
       add(segmentedSpec(
@@ -250,7 +265,7 @@ namespace desktop_settings {
       auto format = stringSpec("format", "{:%H:%M}");
       format.visibleWhen = digitalOnly;
       add(std::move(format));
-      auto centerText = boolSpec("center_text", false);
+      auto centerText = boolSpec("center_text", true);
       centerText.visibleWhen = digitalOnly;
       add(std::move(centerText));
       auto timezone = stringSpec("timezone", "");
@@ -260,16 +275,25 @@ namespace desktop_settings {
       add(colorSpec("color", "on_surface"));
       add(fontFamilySpec());
       // Shadow is a text shadow on the digital label; analog mode has no shadow.
-      auto shadow = boolSpec("shadow", true);
-      shadow.visibleWhen = digitalOnly;
+      auto shadow = shadowSpec();
+      shadow.visibleWhen->all.push_back({"clock_style", {"digital"}});
       add(std::move(shadow));
       auto circle = boolSpec("circle", true);
       circle.visibleWhen = analogOnly;
       add(std::move(circle));
+      auto showSeconds = boolSpec("show_seconds", true);
+      showSeconds.visibleWhen = analogOnly;
+      add(std::move(showSeconds));
     } else if (type == "audio_visualizer") {
-      add(intSpec("bands", 32, 4.0, 128.0, 4.0));
+      auto bands = intSpec("bands", 32, 4.0, 128.0, 4.0);
+      bands.visibleWhen = WidgetSettingVisibility{"show_wave", {"false"}};
+      add(std::move(bands));
       add(boolSpec("mirrored", true));
-      add(boolSpec("centered", true));
+      add(boolSpec("reversed", false));
+      auto centered = boolSpec("centered", true);
+      centered.visibleWhen = WidgetSettingVisibility{"show_wave", {"false"}};
+      add(std::move(centered));
+      add(boolSpec("show_wave", false));
       add(boolSpec("show_when_idle", true));
       add(colorSpec("color_1", "primary"));
       add(colorSpec("color_2", "primary"));
@@ -309,7 +333,7 @@ namespace desktop_settings {
     } else if (type == "weather") {
       add(colorSpec("color", "on_surface"));
       add(fontFamilySpec());
-      add(boolSpec("shadow", true));
+      add(shadowSpec());
       add(boolSpec("show_forecast", false));
       auto forecastDays = stepperIntSpec("forecast_days", 3, 1.0, 6.0, 1.0);
       forecastDays.visibleWhen = WidgetSettingVisibility{"show_forecast", {"true"}};
@@ -322,7 +346,12 @@ namespace desktop_settings {
       ));
       add(colorSpec("color", "on_surface"));
       add(fontFamilySpec());
-      add(boolSpec("shadow", true));
+      add(shadowSpec());
+      add(boolSpec("album_art_background", false));
+      auto albumArtBlur = intSpec("album_art_blur", 24, 0.0, 96.0, 4.0);
+      albumArtBlur.visibleWhen = WidgetSettingVisibility{"album_art_background", {"true"}};
+      add(std::move(albumArtBlur));
+      add(boolSpec("audio_visualizer", false));
       add(boolSpec("hide_when_no_media", false));
     } else if (type == "label") {
       add(stringSpec("title", "Title"));
@@ -330,7 +359,7 @@ namespace desktop_settings {
       add(colorSpec("color", "on_surface"));
       add(doubleSpec("opacity", 1.0, 0.0, 1.0, 0.01));
       add(fontFamilySpec());
-      add(boolSpec("shadow", true));
+      add(shadowSpec());
     } else if (type == "button") {
       add(boolSpec("background", true));
       add(glyphSpec("glyph", "heart"));
@@ -355,6 +384,8 @@ namespace desktop_settings {
       };
       const WidgetSettingVisibility graphOnly{"display", {"graph"}};
       const WidgetSettingVisibility gaugeOnly{"display", {"gauge"}};
+      WidgetSettingVisibility compactNetworkStat{{{"stat", {"net_rx", "net_tx"}}, {"stat2", {"net_rx", "net_tx"}}}};
+      compactNetworkStat.all = {{"network_speed_compact", {"true"}}};
 
       add(selectSpec("stat", "cpu_usage", sysmonStats));
       {
@@ -378,6 +409,14 @@ namespace desktop_settings {
         compact.visibleWhen =
             WidgetSettingVisibility{{{"stat", {"net_rx", "net_tx"}}, {"stat2", {"net_rx", "net_tx"}}}};
         add(std::move(compact));
+      }
+      {
+        auto decimalPlaces = intSpec(
+            "network_speed_decimal_places", 1, FormatUnits::kMinCompactByteRateDecimalPlaces,
+            FormatUnits::kMaxCompactByteRateDecimalPlaces, 1.0
+        );
+        decimalPlaces.visibleWhen = compactNetworkStat;
+        add(std::move(decimalPlaces));
       }
       add(segmentedSpec("display", "graph", sysmonDisplay));
       {
@@ -414,10 +453,45 @@ namespace desktop_settings {
         minW.visibleWhen = showLabelGauge;
         add(std::move(minW));
       }
-      add(boolSpec("shadow", true));
+      add(shadowSpec());
+    } else if (type == "volume") {
+      add(segmentedSpec(
+          "device", "output",
+          {{"output", "settings.widgets.options.output"}, {"input", "settings.widgets.options.input"}}
+      ));
+      add(glyphSpec("glyph", ""));
+      add(colorSpec("fill_color", "primary"));
+      add(colorSpec("track_color", "on_surface_variant"));
+      add(boolSpec("show_device", true));
+      add(stepperIntSpec("scroll_step", 5, 1.0, 25.0, 1.0));
+      add(fontFamilySpec());
+      add(shadowSpec());
     } else if (type == "login_box") {
+      add(segmentedSpec(
+          "layout", "regular",
+          {{"compact", "settings.widgets.options.compact"}, {"regular", "settings.widgets.options.regular"}}
+      ));
+      const WidgetSettingVisibility regularOnly{"layout", {"regular"}};
+      auto showSessionButtons = boolSpec("show_session_buttons", true);
+      showSessionButtons.visibleWhen = regularOnly;
+      add(std::move(showSessionButtons));
+      auto showMedia = boolSpec("show_media", true);
+      showMedia.visibleWhen = regularOnly;
+      add(std::move(showMedia));
+      auto showMediaControls = boolSpec("show_media_controls", true);
+      WidgetSettingVisibility showMediaControlsVis;
+      showMediaControlsVis.all = {
+          WidgetSettingVisibilityCondition{"layout", {"regular"}},
+          WidgetSettingVisibilityCondition{"show_media", {"true"}},
+      };
+      showMediaControls.visibleWhen = showMediaControlsVis;
+      add(std::move(showMediaControls));
+      auto showWeather = boolSpec("show_weather", true);
+      showWeather.visibleWhen = regularOnly;
+      add(std::move(showWeather));
       add(boolSpec("show_login_button", true));
-      add(boolSpec("show_password_hint", true));
+      add(boolSpec("show_password_reveal", true));
+      add(boolSpec("show_unlock_hint", true));
       add(boolSpec("show_caps_lock", true));
       add(boolSpec("show_keyboard_layout", true));
       add(doubleSpec("input_opacity", 1.0, 0.0, 1.0, 0.01));

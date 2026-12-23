@@ -22,26 +22,33 @@
   pam,
   curl,
   libwebp,
+  libjxl,
+  libsndfile,
   glib,
   polkit,
   librsvg,
   libqalculate,
   libxml2,
   md4c,
+  libsecret,
+  libsodium,
   stb,
   fetchFromGitHub,
   nlohmann_json,
   tomlplusplus,
+  libical,
   wireplumber,
   jemalloc,
   makeWrapper,
   git,
+  gsettings-desktop-schemas,
   autoAddDriverRunpath,
+  rev ? "unknown",
+  # DEPRECATED: no longer affects the build; kept for `.override` compat.
   cudaSupport ? config.cudaSupport,
 }:
 let
-  inherit (builtins) head match readFile;
-  version = head (match ".*version: '([^']+)'.*" (readFile ../meson.build));
+  version = lib.fileContents ../VERSION;
   stb' = stb.overrideAttrs (_: {
     version = "unstable-2025-10-26";
     src = fetchFromGitHub {
@@ -52,20 +59,27 @@ let
     };
   });
 in
-stdenv.mkDerivation {
+lib.warnIf cudaSupport
+  "noctalia: `cudaSupport` no longer has any effect (autoAddDriverRunpath is now always applied); this argument will be removed in the future."
+  stdenv.mkDerivation {
   pname = "noctalia";
   inherit version;
 
   src = lib.cleanSource ./..;
 
   postPatch = ''
-    # Remove -march=native and -mtune=native for reproducible builds
-    sed -i "s/'-march=native', '-mtune=native',//" meson.build
+    substituteInPlace meson.build \
+      --replace-fail "_git_revision_config.set('VCS_TAG', 'unknown')" "_git_revision_config.set('VCS_TAG', '${rev}')"
   '';
 
   postFixup = ''
     wrapProgram $out/bin/noctalia \
-      --prefix PATH : ${lib.makeBinPath [ git ]}
+      --prefix PATH : ${lib.makeBinPath [ git ]} \
+      --prefix XDG_DATA_DIRS : "${glib.getSchemaDataDirPath gsettings-desktop-schemas}"
+
+    $out/bin/noctalia completions bash | install -D /dev/stdin $out/share/bash-completion/completions/noctalia
+    $out/bin/noctalia completions zsh  | install -D /dev/stdin $out/share/zsh/site-functions/_noctalia
+    $out/bin/noctalia completions fish | install -D /dev/stdin $out/share/fish/vendor_completions.d/noctalia.fish
   '';
 
   nativeBuildInputs = [
@@ -75,8 +89,8 @@ stdenv.mkDerivation {
     wayland-scanner
     jemalloc
     makeWrapper
-  ]
-  ++ lib.optional cudaSupport autoAddDriverRunpath;
+    autoAddDriverRunpath
+  ];
 
   buildInputs = [
     wayland
@@ -96,23 +110,30 @@ stdenv.mkDerivation {
     pam
     curl
     libwebp
+    libjxl
+    libsndfile
     glib
     polkit
     librsvg
     libqalculate
     libxml2
     md4c
+    libsecret
+    libsodium
     stb'
     nlohmann_json
     tomlplusplus
+    libical
   ];
 
   mesonBuildType = "release";
 
+  mesonFlags = [ "-Dtests=disabled" ];
+
   ninjaFlags = [ "-v" ];
 
   meta = with lib; {
-    description = "A lightweight Wayland shell and bar built directly on Wayland + OpenGL ES";
+    description = "A sleek, customizable desktop shell crafted for Wayland.";
     homepage = "https://github.com/noctalia-dev/noctalia";
     license = licenses.mit;
     platforms = platforms.linux;

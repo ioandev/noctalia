@@ -15,15 +15,19 @@ struct WidgetCustomImage {
   std::string path;
   bool colorize = false;
 
-  [[nodiscard]] bool enabled() const noexcept { return !path.empty(); }
+  bool enabled() const noexcept { return !path.empty(); }
 };
 
 namespace widget_custom_image {
 
-  [[nodiscard]] inline float logicalSize(float contentScale) noexcept { return Style::baseGlyphSize * contentScale; }
+  // Builds the runtime value from the `custom_image` / `custom_image_colorize` widget settings,
+  // expanding a leading `~` in the configured path.
+  WidgetCustomImage fromConfig(const std::string& path, bool colorize);
 
-  [[nodiscard]] inline int targetSize(float contentScale) noexcept {
-    return std::max(1, static_cast<int>(std::round(48.0f * contentScale)));
+  inline float logicalSize(float contentScale) noexcept { return Style::baseGlyphSize * contentScale; }
+
+  inline int targetSize(float contentScale) noexcept {
+    return std::max(1, static_cast<int>(std::round(logicalSize(contentScale))));
   }
 
   inline void syncTint(Image& image, const WidgetCustomImage& customImage, ColorSpec tint) {
@@ -35,7 +39,7 @@ namespace widget_custom_image {
     syncTint(image, customImage, tint);
     const float size = logicalSize(contentScale);
     image.setSize(size, size);
-    image.setSourceFile(renderer, customImage.path, targetSize(contentScale), true);
+    image.setSourceFile(renderer, customImage.path, {.targetSize = targetSize(contentScale)});
   }
 
 } // namespace widget_custom_image

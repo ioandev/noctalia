@@ -3,10 +3,14 @@
 #include "core/log.h"
 #include "lua.h"
 #include "lualib.h"
-#include "ui/ui_tree.h"
+#include "scripting/ui/ui_tree.h"
+#include "scripting/ui_handler_table.h"
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -54,8 +58,8 @@ namespace {
     size_t len = 0;
     const char* path = luaL_checklstring(L, 1, &len);
     const bool watch = lua_gettop(L) >= 2 && !lua_isnil(L, 2) && lua_toboolean(L, 2) != 0;
-    float width = 0.0f;
-    float height = 0.0f;
+    float width = 0.0F;
+    float height = 0.0F;
     if (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) {
       width = static_cast<float>(luaL_checknumber(L, 3));
       height = width;
@@ -81,6 +85,50 @@ namespace {
     }
     lua_pop(L, 1);
     return out;
+  }
+
+  // Tri-state field reader for segmented option tables: an absent key,
+  // a string, or a present wrong-typed value (reported, never coerced).
+  struct OptionField {
+    std::optional<std::string> value;
+    bool invalid = false;
+  };
+  OptionField tableOptionField(lua_State* L, int tableIndex, const char* key) {
+    OptionField field;
+    lua_getfield(L, tableIndex, key);
+    if (lua_type(L, -1) == LUA_TSTRING) {
+      size_t len = 0;
+      const char* value = lua_tolstring(L, -1, &len);
+      field.value = std::string(value, len);
+    } else if (!lua_isnil(L, -1)) {
+      field.invalid = true;
+    }
+    lua_pop(L, 1);
+    return field;
+  }
+
+  // One render's read state: who is rendering, and the absolute stack index of
+  // the table its function-valued props are registered into.
+  struct UiTreeRead {
+    std::string_view ownerId;
+    int handlers = 0;
+  };
+
+  bool readUiTreeNode(
+      lua_State* L, int index, ui::UiTreeNode& out, int depth, const UiTreeRead& read, std::string_view parentPath,
+      int position
+  );
+
+  // A table carrying a string `type` is an inline ui.* node (the object form of
+  // a button's or segmented option's `glyph`), not an array.
+  bool luaValueIsNode(lua_State* L, int index) {
+    if (!lua_istable(L, index)) {
+      return false;
+    }
+    lua_getfield(L, index, "type");
+    const bool isNode = lua_type(L, -1) == LUA_TSTRING;
+    lua_pop(L, 1);
+    return isNode;
   }
 
   std::optional<std::string> tableStringField(lua_State* L, int tableIndex, const char* key) {
@@ -245,7 +293,7 @@ namespace {
       {nullptr, nullptr},
   };
 
-  // ── shortcut.* — control-center quick-toggle tile presentation ──
+  // ── shortcut.*: control-center quick-toggle tile presentation ──
 
   int luau_shortcut_setLabel(lua_State* L) {
     size_t len = 0;
@@ -297,9 +345,9 @@ namespace {
       {nullptr, nullptr},
   };
 
-  // ── launcher.* — launcher-provider results ──
+  // ── launcher.*: launcher-provider results ──
 
-  // launcher.setResults(query, results) — replaces this provider's result set.
+  // launcher.setResults(query, results): replaces this provider's result set.
   // `query` echoes the text passed to onQuery so late async results map back to the
   // right query. Each result is a table { id, title, subtitle?, glyph?, icon?,
   // badge?, category?, presentation?, score?, query? }. `category` matches a label
@@ -349,7 +397,7 @@ namespace {
     return 0;
   }
 
-  // launcher.setQuery(text) — sets the launcher input to this provider's query.
+  // launcher.setQuery(text): sets the launcher input to this provider's query.
   // The host prepends the provider's resolved prefix, so `text` is the sub-query
   // after the prefix (e.g. setQuery("fruits ")) and the panel stays in this provider
   // regardless of the configured prefix. setQuery("") returns to the provider root.
@@ -368,15 +416,21 @@ namespace {
       {nullptr, nullptr},
   };
 
-  // ── desktopWidget.* — declarative UI tree + tick opt-ins ──
+  // ── desktopWidget.*: declarative UI tree + tick opt-ins ──
 
   constexpr int kUiTreeMaxDepth = 32;
   constexpr int kUiTreeMaxChildren = 256;
 
   // Reads the value at `index` into a UiTreeValue. A table is read as a number
-  // array (graph data) or a string array (select options) — its element type is
-  // decided by the first element and must be uniform; any other shape is rejected.
-  bool readUiTreeValue(lua_State* L, int index, ui::UiTreeValue& out) {
+  // array (graph data) or a string array (select options) - its element type is
+  // decided by the first element and must be uniform; any other shape is
+  // rejected. The segmented `options` prop is the one exception: it mixes bare
+  // strings with { label, value?, glyph? } tables in a single array, and an
+  // option's `glyph` may be a ui.glyph/ui.image node, read at `depth` under `path`.
+  bool readUiTreeValue(
+      lua_State* L, int index, std::string_view nodeType, std::string_view propName, ui::UiTreeValue& out,
+      const UiTreeRead& read, std::string_view path, int depth
+  ) {
     switch (lua_type(L, index)) {
     case LUA_TBOOLEAN:
       out = lua_toboolean(L, index) != 0;
@@ -392,9 +446,83 @@ namespace {
     }
     case LUA_TTABLE: {
       const int count = lua_objlen(L, index);
-      // An empty table is an empty number array (the common graph-data case).
+      if (nodeType == "segmented" && propName == "options") {
+        std::vector<ui::UiOption> options;
+        for (int i = 1; i <= count; ++i) {
+          lua_rawgeti(L, index, i);
+          ui::UiOption option;
+          if (lua_type(L, -1) == LUA_TSTRING) {
+            size_t len = 0;
+            const char* value = lua_tolstring(L, -1, &len);
+            option.label.assign(value, len);
+            if (option.label.empty()) {
+              lua_pop(L, 1);
+              return false; // a blank segment: the label-or-glyph rule applies to strings too
+            }
+            option.value = option.label;
+          } else if (lua_istable(L, -1)) {
+            const auto label = tableOptionField(L, -1, "label");
+            const auto valueField = tableOptionField(L, -1, "value");
+            const auto tooltip = tableOptionField(L, -1, "tooltip");
+            bool glyphInvalid = false;
+            lua_getfield(L, -1, "glyph");
+            if (luaValueIsNode(L, -1)) {
+              ui::UiTreeNode glyphNode;
+              std::string glyphPath(path);
+              glyphPath += "#options.";
+              glyphPath += std::to_string(i);
+              glyphInvalid = !readUiTreeNode(L, lua_absindex(L, -1), glyphNode, depth + 1, read, glyphPath, 0)
+                  || (glyphNode.type != "glyph" && glyphNode.type != "image");
+              option.glyphNode = std::move(glyphNode);
+            } else if (lua_type(L, -1) == LUA_TSTRING) {
+              size_t len = 0;
+              const char* glyph = lua_tolstring(L, -1, &len);
+              option.glyph.assign(glyph, len);
+            } else {
+              glyphInvalid = !lua_isnil(L, -1);
+            }
+            lua_pop(L, 1);
+            if (label.invalid || valueField.invalid || glyphInvalid || tooltip.invalid) {
+              lua_pop(L, 1);
+              return false; // wrong-typed field: reject loudly, never coerce it
+            }
+            option.label = label.value.value_or(std::string{});
+            option.tooltip = tooltip.value.value_or(std::string{});
+            // A node counts as a glyph even without a name (an image), so a
+            // label-less image option is not "neither".
+            const bool hasOptionGlyph = !option.glyph.empty() || option.glyphNode.has_value();
+            if (option.label.empty()) {
+              // Glyph-only options stay glyph-only (no label backfill) and must
+              // carry an explicit value and a tooltip explaining the option;
+              // neither label nor glyph is invalid.
+              if (!hasOptionGlyph
+                  || !valueField.value.has_value()
+                  || valueField.value->empty()
+                  || option.tooltip.empty()) {
+                lua_pop(L, 1);
+                return false;
+              }
+              option.value = *valueField.value;
+            } else {
+              option.value = valueField.value.value_or(option.label); // absent value defaults to label
+            }
+          } else {
+            lua_pop(L, 1);
+            return false;
+          }
+          options.push_back(std::move(option));
+          lua_pop(L, 1);
+        }
+        out = std::move(options);
+        return true;
+      }
+      // An empty Luau table is shapeless while UiTreeValue holds exactly one
+      // array type, so the element type must be decided here at read time:
+      // empty tables default to graph data (numbers), except the drop-zone
+      // `accepts` prop, whose contract is a string array (empty = accepts
+      // nothing) and which would otherwise fail its type validation.
       lua_rawgeti(L, index, 1);
-      const bool stringArray = count > 0 && lua_type(L, -1) == LUA_TSTRING;
+      const bool stringArray = (count == 0 && propName == "accepts") || (count > 0 && lua_type(L, -1) == LUA_TSTRING);
       lua_pop(L, 1);
       if (stringArray) {
         std::vector<std::string> strings;
@@ -432,38 +560,102 @@ namespace {
     }
   }
 
+  // The identity a node's generated handler names are derived from: the chain of
+  // ancestor keys down to this node, using the position for unkeyed nodes. Keyed
+  // nodes keep their handler names across renders, so an unchanged re-render
+  // still compares equal to the retained tree and skips reconciliation.
+  std::string uiNodePath(std::string_view parentPath, std::string_view key, int position) {
+    std::string path(parentPath);
+    path += '/';
+    path += key.empty() ? std::to_string(position) : std::string(key);
+    return path;
+  }
+
+  // Moves the function on the top of the stack into the render's handler table
+  // and returns the name the tree carries in its place.
+  std::string registerUiHandler(lua_State* L, const UiTreeRead& read, std::string_view path, std::string_view prop) {
+    std::string name(scripting::kUiHandlerPrefix);
+    name += path;
+    name += '#';
+    name += prop;
+    lua_pushvalue(L, -1);
+    lua_setfield(L, read.handlers, name.c_str());
+    return name;
+  }
+
   // Recursively reads a ui.* node table { type, props, children } at `index`.
-  // Malformed input is loud: the offending node/prop is logged and skipped.
-  bool readUiTreeNode(lua_State* L, int index, ui::UiTreeNode& out, int depth, const std::string& ownerId) {
+  // `parentPath`/`position` locate the node in the tree, naming the handlers it
+  // registers. Malformed input is loud: the offending node/prop is logged and
+  // skipped.
+  bool readUiTreeNode(
+      lua_State* L, int index, ui::UiTreeNode& out, int depth, const UiTreeRead& read, std::string_view parentPath,
+      int position
+  ) {
     if (depth > kUiTreeMaxDepth) {
-      kLog.warn("plugin {}: ui tree deeper than {} levels, subtree dropped", ownerId, kUiTreeMaxDepth);
+      kLog.warn("plugin {}: ui tree deeper than {} levels, subtree dropped", read.ownerId, kUiTreeMaxDepth);
       return false;
     }
     if (!lua_istable(L, index)) {
-      kLog.warn("plugin {}: ui tree node is not a table", ownerId);
+      kLog.warn("plugin {}: ui tree node is not a table", read.ownerId);
       return false;
     }
     const int node = lua_absindex(L, index);
 
     out.type = tableOptionalStringField(L, node, "type");
     if (out.type.empty()) {
-      kLog.warn("plugin {}: ui tree node without a type, dropped", ownerId);
+      kLog.warn("plugin {}: ui tree node without a type, dropped", read.ownerId);
       return false;
     }
 
     lua_getfield(L, node, "props");
-    if (lua_istable(L, -1)) {
-      const int props = lua_gettop(L);
+    const int props = lua_gettop(L);
+    const bool hasProps = lua_istable(L, props);
+    if (hasProps) {
+      // `key` is read before the rest of the props: it names this node's path,
+      // and every handler registered below is named after that path.
+      lua_getfield(L, props, "key");
+      if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t keyLen = 0;
+        const char* key = lua_tolstring(L, -1, &keyLen);
+        out.key.assign(key, keyLen);
+      }
+      lua_pop(L, 1);
+    }
+    const std::string path = uiNodePath(parentPath, out.key, position);
+    if (hasProps) {
       lua_pushnil(L);
       while (lua_next(L, props) != 0) {
         if (lua_isstring(L, -2)) {
           size_t keyLen = 0;
           const char* key = lua_tolstring(L, -2, &keyLen);
-          ui::UiTreeValue value;
-          if (readUiTreeValue(L, -1, value)) {
-            out.props.emplace(std::string(key, keyLen), std::move(value));
+          const std::string_view propName(key, keyLen);
+          if (propName == "key") {
+            lua_pop(L, 1);
+            continue;
+          }
+          if (lua_isfunction(L, -1)) {
+            out.props.emplace(std::string(propName), registerUiHandler(L, read, path, propName));
+          } else if (propName == "glyph" && luaValueIsNode(L, -1)) {
+            ui::UiTreeNode nested;
+            std::string nestedPath(path);
+            nestedPath += '#';
+            nestedPath += propName;
+            if (readUiTreeNode(L, lua_absindex(L, -1), nested, depth + 1, read, nestedPath, 0)) {
+              out.props.emplace(std::string(propName), std::move(nested));
+            } else {
+              kLog.warn(
+                  "plugin {}: ui node '{}' prop '{}' has a malformed inline node", read.ownerId, out.type, propName
+              );
+            }
           } else {
-            kLog.warn("plugin {}: ui node '{}' prop '{}' has an unsupported value type", ownerId, out.type, key);
+            ui::UiTreeValue value;
+            if (readUiTreeValue(L, -1, out.type, propName, value, read, path, depth)) {
+              out.props.emplace(std::string(propName), std::move(value));
+            } else {
+              kLog.warn(
+                  "plugin {}: ui node '{}' prop '{}' has an unsupported value type", read.ownerId, out.type, propName
+              );
+            }
           }
         }
         lua_pop(L, 1);
@@ -471,27 +663,21 @@ namespace {
     }
     lua_pop(L, 1);
 
-    if (auto it = out.props.find("key"); it != out.props.end()) {
-      if (const auto* key = std::get_if<std::string>(&it->second)) {
-        out.key = *key;
-      }
-      out.props.erase(it);
-    }
-
     lua_getfield(L, node, "children");
     if (lua_istable(L, -1)) {
       const int children = lua_gettop(L);
       const int count = std::min(lua_objlen(L, children), kUiTreeMaxChildren);
       if (lua_objlen(L, children) > kUiTreeMaxChildren) {
         kLog.warn(
-            "plugin {}: ui node '{}' has more than {} children, extra dropped", ownerId, out.type, kUiTreeMaxChildren
+            "plugin {}: ui node '{}' has more than {} children, extra dropped", read.ownerId, out.type,
+            kUiTreeMaxChildren
         );
       }
       out.children.reserve(static_cast<std::size_t>(std::max(0, count)));
       for (int i = 1; i <= count; ++i) {
         lua_rawgeti(L, children, i);
         ui::UiTreeNode child;
-        if (readUiTreeNode(L, lua_gettop(L), child, depth + 1, ownerId)) {
+        if (readUiTreeNode(L, lua_gettop(L), child, depth + 1, read, path, i - 1)) {
           out.children.push_back(std::move(child));
         }
         lua_pop(L, 1);
@@ -502,7 +688,7 @@ namespace {
     return true;
   }
 
-  // render(tree) — replaces the entry's declarative control tree. Shared by
+  // render(tree): replaces the entry's declarative control tree. Shared by
   // barWidget.render, desktopWidget.render, and panel.render.
   int luau_ui_render(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
@@ -510,14 +696,23 @@ namespace {
     if (context == nullptr) {
       return 0;
     }
+    // Function-valued props are registered into a fresh table that becomes the
+    // live one only once the whole tree has read back cleanly.
+    lua_newtable(L);
+    const UiTreeRead read{.ownerId = context->ownerId, .handlers = lua_gettop(L)};
     ui::UiTreeNode tree;
-    if (readUiTreeNode(L, 1, tree, 0, context->ownerId)) {
+    if (readUiTreeNode(L, 1, tree, 0, read, {}, 0)) {
       context->patch.uiTree = std::move(tree);
+      lua_pushvalue(L, read.handlers);
+      lua_setglobal(L, scripting::kUiHandlerTable);
     }
+    lua_pop(L, 1);
     return 0;
   }
 
-  int luau_desktop_setWantsSecondTicks(lua_State* L) {
+  // setWantsSecondTicks(bool) / setNeedsFrameTick(bool): shared by
+  // desktopWidget.* and panel.*.
+  int luau_ui_setWantsSecondTicks(lua_State* L) {
     const bool wants = lua_toboolean(L, 1) != 0;
     if (auto* context = getContext(L)) {
       context->patch.wantsSecondTicks = wants;
@@ -525,7 +720,7 @@ namespace {
     return 0;
   }
 
-  int luau_desktop_setNeedsFrameTick(lua_State* L) {
+  int luau_ui_setNeedsFrameTick(lua_State* L) {
     const bool needs = lua_toboolean(L, 1) != 0;
     if (auto* context = getContext(L)) {
       context->patch.needsFrameTick = needs;
@@ -535,14 +730,24 @@ namespace {
 
   const luaL_Reg kDesktopWidgetLib[] = {
       {"render", luau_ui_render},
-      {"setWantsSecondTicks", luau_desktop_setWantsSecondTicks},
-      {"setNeedsFrameTick", luau_desktop_setNeedsFrameTick},
+      {"setWantsSecondTicks", luau_ui_setWantsSecondTicks},
+      {"setNeedsFrameTick", luau_ui_setNeedsFrameTick},
+      {"setVisible", luau_setVisible},
       {nullptr, nullptr},
   };
 
-  // ── panel.* — declarative UI tree for a [[panel]] entry ──
+  // layer.*: declarative UI tree for a [[layer]] entry. One runtime runs per output, and
+  // outputName() names the output this instance draws on.
+  const luaL_Reg kLayerLib[] = {
+      {"render", luau_ui_render},
+      {"setNeedsFrameTick", luau_ui_setNeedsFrameTick},
+      {"outputName", luau_outputName},
+      {nullptr, nullptr},
+  };
 
-  // panel.close() — request the host close this panel.
+  // ── panel.*: declarative UI tree for a [[panel]] entry ──
+
+  // panel.close(): request the host close this panel.
   int luau_panel_close(lua_State* L) {
     if (auto* context = getContext(L)) {
       context->patch.requestClose = true;
@@ -550,21 +755,198 @@ namespace {
     return 0;
   }
 
-  int luau_panel_setWantsSecondTicks(lua_State* L) {
-    const bool wants = lua_toboolean(L, 1) != 0;
-    if (auto* context = getContext(L)) {
-      context->patch.wantsSecondTicks = wants;
+  constexpr int kContextMenuMaxItems = 64;
+  constexpr int kContextMenuMaxVisible = 30;
+  constexpr std::size_t kContextMenuMaxIdBytes = 128;
+  constexpr std::size_t kContextMenuMaxLabelBytes = 512;
+  constexpr std::size_t kContextMenuMaxCallbackBytes = 128;
+
+  std::string requiredExactStringField(
+      lua_State* L, int tableIndex, const char* field, std::size_t maxBytes, std::string_view description
+  ) {
+    lua_getfield(L, tableIndex, field);
+    if (lua_type(L, -1) != LUA_TSTRING) {
+      luaL_error(
+          L, "panel.openContextMenu: %.*s must be a string", static_cast<int>(description.size()), description.data()
+      );
     }
-    return 0;
+    std::size_t len = 0;
+    const char* value = lua_tolstring(L, -1, &len);
+    if (len == 0 || len > maxBytes) {
+      luaL_error(
+          L, "panel.openContextMenu: %.*s must contain 1..%zu bytes", static_cast<int>(description.size()),
+          description.data(), maxBytes
+      );
+    }
+    std::string out(value, len);
+    lua_pop(L, 1);
+    return out;
+  }
+
+  int luau_panel_openContextMenu(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    scripting::ScriptContextMenuRequest request;
+    request.onActivate = requiredExactStringField(L, 1, "onActivate", kContextMenuMaxCallbackBytes, "onActivate");
+
+    lua_getfield(L, 1, "maxVisible");
+    if (!lua_isnil(L, -1)) {
+      const double value = luaL_checknumber(L, -1);
+      if (!std::isfinite(value)
+          || std::trunc(value) != value
+          || value < 1.0
+          || value > static_cast<double>(kContextMenuMaxVisible)) {
+        luaL_error(L, "panel.openContextMenu: maxVisible must be an integer between 1 and %d", kContextMenuMaxVisible);
+      }
+      const int integer = static_cast<int>(value);
+      request.maxVisible = static_cast<std::size_t>(integer);
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "context");
+    switch (lua_type(L, -1)) {
+    case LUA_TNIL:
+      break;
+    case LUA_TBOOLEAN:
+      request.context = lua_toboolean(L, -1) != 0;
+      break;
+    case LUA_TNUMBER:
+      request.context = lua_tonumber(L, -1);
+      break;
+    case LUA_TSTRING: {
+      std::size_t len = 0;
+      const char* value = lua_tolstring(L, -1, &len);
+      request.context = std::string(value, len);
+      break;
+    }
+    default:
+      luaL_error(L, "panel.openContextMenu: context must be a string, number, boolean, or nil");
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "items");
+    if (!lua_istable(L, -1)) {
+      luaL_error(L, "panel.openContextMenu: items must be an array");
+    }
+    const int itemTable = lua_gettop(L);
+    const int itemCount = lua_objlen(L, itemTable);
+    if (itemCount < 1 || itemCount > kContextMenuMaxItems) {
+      luaL_error(L, "panel.openContextMenu: items must contain 1..%d entries", kContextMenuMaxItems);
+    }
+
+    std::set<std::string, std::less<>> ids;
+    bool hasActionableItem = false;
+    request.items.reserve(static_cast<std::size_t>(itemCount));
+    for (int i = 1; i <= itemCount; ++i) {
+      lua_rawgeti(L, itemTable, i);
+      if (!lua_istable(L, -1)) {
+        luaL_error(L, "panel.openContextMenu: items[%d] must be a table", i);
+      }
+      const int itemIndex = lua_gettop(L);
+      scripting::ScriptContextMenuItem item;
+
+      lua_getfield(L, itemIndex, "kind");
+      if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TSTRING) {
+          luaL_error(L, "panel.openContextMenu: items[%d].kind must be a string", i);
+        }
+        const std::string_view kind = lua_tostring(L, -1);
+        if (kind == "item") {
+          item.kind = scripting::ScriptContextMenuItemKind::Action;
+        } else if (kind == "separator") {
+          item.kind = scripting::ScriptContextMenuItemKind::Separator;
+          item.enabled = false;
+        } else if (kind == "header") {
+          item.kind = scripting::ScriptContextMenuItemKind::Header;
+          item.enabled = false;
+        } else {
+          luaL_error(L, "panel.openContextMenu: items[%d].kind must be 'item', 'separator', or 'header'", i);
+        }
+      }
+      lua_pop(L, 1);
+
+      if (item.kind == scripting::ScriptContextMenuItemKind::Action) {
+        item.id = requiredExactStringField(L, itemIndex, "id", kContextMenuMaxIdBytes, std::format("items[{}].id", i));
+        item.label = requiredExactStringField(
+            L, itemIndex, "label", kContextMenuMaxLabelBytes, std::format("items[{}].label", i)
+        );
+        if (!ids.insert(item.id).second) {
+          luaL_error(L, "panel.openContextMenu: duplicate item id '%s'", item.id.c_str());
+        }
+        lua_getfield(L, itemIndex, "enabled");
+        if (!lua_isnil(L, -1)) {
+          if (lua_type(L, -1) != LUA_TBOOLEAN) {
+            luaL_error(L, "panel.openContextMenu: items[%d].enabled must be a boolean", i);
+          }
+          item.enabled = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+        hasActionableItem = hasActionableItem || item.enabled;
+      } else if (item.kind == scripting::ScriptContextMenuItemKind::Header) {
+        item.label = requiredExactStringField(
+            L, itemIndex, "label", kContextMenuMaxLabelBytes, std::format("items[{}].label", i)
+        );
+      }
+      request.items.push_back(std::move(item));
+      lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    if (!hasActionableItem) {
+      luaL_error(L, "panel.openContextMenu: items must contain at least one enabled action");
+    }
+
+    auto* context = getContext(L);
+    if (context == nullptr
+        || !context->snapshot.pointerContext.has_value()
+        || context->snapshot.pointerContext->serial == 0) {
+      lua_pushboolean(L, 0);
+      return 1;
+    }
+    request.pointer = *context->snapshot.pointerContext;
+    context->contextMenuRequest = std::move(request);
+    lua_pushboolean(L, 1);
+    return 1;
   }
 
   const luaL_Reg kPanelLib[] = {
       {"render", luau_ui_render},
       {"close", luau_panel_close},
-      {"setWantsSecondTicks", luau_panel_setWantsSecondTicks},
+      {"openContextMenu", luau_panel_openContextMenu},
+      {"setWantsSecondTicks", luau_ui_setWantsSecondTicks},
+      {"setNeedsFrameTick", luau_ui_setNeedsFrameTick},
       {nullptr, nullptr},
   };
 
+  void pushTomlNode(lua_State* L, const toml::node& node) {
+    luaL_checkstack(L, 4, "noctalia.getSetting");
+    if (const auto* table = node.as_table()) {
+      lua_createtable(L, 0, static_cast<int>(table->size()));
+      for (const auto& [key, value] : *table) {
+        lua_pushlstring(L, key.str().data(), key.str().size());
+        pushTomlNode(L, value);
+        lua_settable(L, -3);
+      }
+    } else if (const auto* array = node.as_array()) {
+      lua_createtable(L, static_cast<int>(array->size()), 0);
+      int index = 1;
+      for (const auto& value : *array) {
+        pushTomlNode(L, value);
+        lua_rawseti(L, -2, index++);
+      }
+    } else if (const auto* str = node.as_string()) {
+      lua_pushlstring(L, str->get().data(), str->get().size());
+    } else if (const auto* integer = node.as_integer()) {
+      lua_pushnumber(L, static_cast<double>(integer->get()));
+    } else if (const auto* floating = node.as_floating_point()) {
+      lua_pushnumber(L, floating->get());
+    } else if (const auto* boolean = node.as_boolean()) {
+      lua_pushboolean(L, boolean->get() ? 1 : 0);
+    } else {
+      // config_export::serialize never emits TOML date/time values.
+      lua_pushnil(L);
+    }
+  }
 } // namespace
 
 namespace scripting {
@@ -587,19 +969,25 @@ namespace scripting {
     std::visit(
         [L](const auto& val) {
           using T = std::decay_t<decltype(val)>;
-          if constexpr (std::is_same_v<T, bool>)
+          if constexpr (std::is_same_v<T, bool>) {
             lua_pushboolean(L, val ? 1 : 0);
-          else if constexpr (std::is_same_v<T, std::int64_t>)
+          } else if constexpr (std::is_same_v<T, std::int64_t>) {
             lua_pushnumber(L, static_cast<double>(val));
-          else if constexpr (std::is_same_v<T, double>)
+          } else if constexpr (std::is_same_v<T, double>) {
             lua_pushnumber(L, val);
-          else if constexpr (std::is_same_v<T, std::string>)
+          } else if constexpr (std::is_same_v<T, std::string>) {
             lua_pushlstring(L, val.data(), val.size());
-          else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+          } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
             lua_createtable(L, static_cast<int>(val.size()), 0);
             for (size_t i = 0; i < val.size(); ++i) {
               lua_pushlstring(L, val[i].data(), val[i].size());
               lua_rawseti(L, -2, static_cast<int>(i + 1));
+            }
+          } else if constexpr (std::is_same_v<T, WidgetSettingStringMap>) {
+            lua_createtable(L, 0, static_cast<int>(val.size()));
+            for (const auto& [mapKey, value] : val) {
+              lua_pushlstring(L, value.data(), value.size());
+              lua_setfield(L, -2, mapKey.c_str());
             }
           } else {
             lua_pushnil(L);
@@ -607,6 +995,16 @@ namespace scripting {
         },
         it->second
     );
+    return 1;
+  }
+
+  int pushConfigSetting(lua_State* L, const toml::table& config, std::string_view path) {
+    const auto view = config.at_path(path);
+    if (!view.node()) {
+      lua_pushnil(L);
+      return 1;
+    }
+    pushTomlNode(L, *view.node());
     return 1;
   }
 
@@ -623,6 +1021,8 @@ namespace scripting {
     luaL_register(L, "desktopWidget", kDesktopWidgetLib);
     lua_pop(L, 1);
     luaL_register(L, "panel", kPanelLib);
+    lua_pop(L, 1);
+    luaL_register(L, "layer", kLayerLib);
     lua_pop(L, 1);
   }
 

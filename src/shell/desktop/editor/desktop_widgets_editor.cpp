@@ -11,24 +11,26 @@
 #include "render/backend/render_backend.h"
 #include "render/core/color.h"
 #include "render/core/shared_texture_cache.h"
-#include "render/core/texture_manager.h"
-#include "render/core/wallpaper_types.h"
 #include "render/render_context.h"
 #include "render/scene/input_area.h"
 #include "render/scene/node.h"
-#include "render/scene/wallpaper_node.h"
 #include "shell/desktop/desktop_widget_layout.h"
 #include "shell/desktop/desktop_widget_settings_registry.h"
 #include "shell/desktop/widgets/desktop_login_box_widget.h"
+#include "shell/dialogs/file_dialog.h"
 #include "shell/lockscreen/lockscreen_login_box.h"
+#include "shell/render/wallpaper_node.h"
+#include "shell/render/wallpaper_types.h"
 #include "shell/tooltip/tooltip_manager.h"
+#include "shell/wallpaper/wallpaper_geometry.h"
+#include "shell/wayland/layer_shell.h"
+#include "shell/wayland/layer_surface.h"
+#include "system/directory_scanner.h"
 #include "time/time_format.h"
 #include "ui/builders.h"
 #include "ui/controls/select_dropdown_popup.h"
-#include "ui/dialogs/file_dialog.h"
 #include "ui/palette.h"
 #include "ui/style.h"
-#include "wayland/layer_surface.h"
 #include "wayland/wayland_connection.h"
 #include "wayland/wayland_seat.h"
 
@@ -48,22 +50,23 @@
 
 namespace {
 
-  constexpr float kToolbarY = 68.0f;
-  constexpr float kSelectionStroke = 2.0f;
-  constexpr float kShadowExpand = 1.0f;
-  const Color kShadowColor = rgba(0.0f, 0.0f, 0.0f, 0.45f);
-  constexpr float kRotatePadding = 14.0f;
-  constexpr float kHandleSize = 14.0f;
-  constexpr float kDisabledWidgetOpacity = 0.25f;
-  constexpr float kRotationSnap = std::numbers::pi_v<float> / 12.0f;
-  constexpr float kSnapGuideThresholdMin = 6.0f;
-  constexpr float kSnapGuideThresholdMax = 18.0f;
-  constexpr float kCenterGuideThickness = 3.0f;
+  constexpr float kToolbarY = 68.0F;
+  constexpr float kSelectionStroke = 2.0F;
+  constexpr float kShadowExpand = 1.0F;
+  const ColorSpec kShadowColor = colorSpecFromRole(ColorRole::Shadow, 0.45F);
+  constexpr float kRotatePadding = 14.0F;
+  constexpr float kHandleSize = 14.0F;
+  constexpr float kDisabledWidgetOpacity = 0.25F;
+  constexpr float kRotationSnap = std::numbers::pi_v<float> / 12.0F;
+  constexpr float kSnapGuideThresholdMin = 6.0F;
+  constexpr float kSnapGuideThresholdMax = 18.0F;
+  constexpr float kCenterGuideThickness = 3.0F;
+  constexpr float kLassoClickSlop = 4.0F;
   constexpr std::size_t kScaleCornerCount = 4;
 
   struct CornerSigns {
-    float x = 1.0f;
-    float y = 1.0f;
+    float x = 1.0F;
+    float y = 1.0F;
   };
 
   float snapToGrid(float value, std::int32_t cellSize, float origin) {
@@ -75,7 +78,7 @@ namespace {
   }
 
   float snapGuideThreshold(std::int32_t cellSize) {
-    return std::clamp(static_cast<float>(cellSize) * 0.75f, kSnapGuideThresholdMin, kSnapGuideThresholdMax);
+    return std::clamp(static_cast<float>(cellSize) * 0.75F, kSnapGuideThresholdMin, kSnapGuideThresholdMax);
   }
 
   float snapLineToTargets(
@@ -104,7 +107,7 @@ namespace {
       return center;
     }
 
-    const float halfExtent = extent * 0.5f;
+    const float halfExtent = extent * 0.5F;
     const float left = center - halfExtent;
     const float right = center + halfExtent;
     const float leftOffset = snapLineToTargets(left, cellSize, origin, guideLines, guideThreshold) - left;
@@ -123,10 +126,10 @@ namespace {
 
   float normalizeAngle(float radians) {
     while (radians > std::numbers::pi_v<float>) {
-      radians -= 2.0f * std::numbers::pi_v<float>;
+      radians -= 2.0F * std::numbers::pi_v<float>;
     }
     while (radians < -std::numbers::pi_v<float>) {
-      radians += 2.0f * std::numbers::pi_v<float>;
+      radians += 2.0F * std::numbers::pi_v<float>;
     }
     return radians;
   }
@@ -151,14 +154,14 @@ namespace {
   CornerSigns cornerSigns(std::size_t cornerIndex) {
     switch (cornerIndex) {
     case 0:
-      return {-1.0f, -1.0f};
+      return {-1.0F, -1.0F};
     case 1:
-      return {1.0f, -1.0f};
+      return {1.0F, -1.0F};
     case 2:
-      return {-1.0f, 1.0f};
+      return {-1.0F, 1.0F};
     case 3:
     default:
-      return {1.0f, 1.0f};
+      return {1.0F, 1.0F};
     }
   }
 
@@ -170,7 +173,7 @@ namespace {
 
   Color lockscreenWallpaperFillColor(const WallpaperConfig& config) {
     if (!config.fillColor) {
-      return rgba(0.0f, 0.0f, 0.0f, 1.0f);
+      return rgba(0.0F, 0.0F, 0.0F, 1.0F);
     }
     return resolveColorSpec(*config.fillColor);
   }
@@ -242,25 +245,26 @@ void DesktopWidgetsEditor::setExitRequestedCallback(std::function<void()> callba
   m_exitRequestedCallback = std::move(callback);
 }
 
+void DesktopWidgetsEditor::resetModifierState() {
+  m_shiftHeld = false;
+  m_ctrlHeld = false;
+  m_altHeld = false;
+}
+
 void DesktopWidgetsEditor::open(const DesktopWidgetsEditorSnapshot& snapshot) {
   m_snapshot = snapshot;
   if (m_profile.showLockscreenLoginPreview && m_wayland != nullptr) {
-    lockscreen_login_box::ensureWidgets(m_snapshot.widgets, *m_wayland);
+    lockscreen_login_box::ensureWidgets(m_snapshot.widgets, m_wayland->outputs());
   }
   m_open = true;
   clearSelection();
   m_widgetClipboard.clear();
   m_pasteCount = 0;
   m_drag = {};
-  m_shiftHeld = false;
-  m_leftShiftHeld = false;
-  m_rightShiftHeld = false;
-  m_ctrlHeld = false;
-  m_leftCtrlHeld = false;
-  m_rightCtrlHeld = false;
-  m_altHeld = false;
-  m_leftAltHeld = false;
-  m_rightAltHeld = false;
+  resetModifierState();
+  if (m_wayland != nullptr) {
+    onKeyboardModifiers(m_wayland->keyboardModifiers());
+  }
   m_inspectorOpen = false;
   syncSurfaces();
   requestLayout();
@@ -278,15 +282,7 @@ DesktopWidgetsEditorSnapshot DesktopWidgetsEditor::close() {
   clearSelection();
   m_widgetClipboard.clear();
   m_pasteCount = 0;
-  m_shiftHeld = false;
-  m_leftShiftHeld = false;
-  m_rightShiftHeld = false;
-  m_ctrlHeld = false;
-  m_leftCtrlHeld = false;
-  m_rightCtrlHeld = false;
-  m_altHeld = false;
-  m_leftAltHeld = false;
-  m_rightAltHeld = false;
+  resetModifierState();
   m_open = false;
   return m_snapshot;
 }
@@ -339,7 +335,7 @@ void DesktopWidgetsEditor::handleWidgetPress(const std::string& id) {
   }
 
   if (selectionChanged) {
-    DeferredCall::callLater([this]() { requestLayout(); });
+    DeferredCall::callLater([this] { requestLayout(); });
   }
   startDrag(DragMode::Move, id, false);
 }
@@ -347,7 +343,7 @@ void DesktopWidgetsEditor::handleWidgetPress(const std::string& id) {
 bool DesktopWidgetsEditor::isOpen() const noexcept { return m_open; }
 
 float DesktopWidgetsEditor::widgetContentScale() const {
-  const float baseUiScale = m_config != nullptr ? m_config->config().accessibility.uiScale : 1.0f;
+  const float baseUiScale = m_config != nullptr ? m_config->config().accessibility.uiScale : 1.0F;
   return desktop_widgets::widgetContentScale(baseUiScale);
 }
 
@@ -418,10 +414,11 @@ void DesktopWidgetsEditor::createSurface(const WaylandOutput& output) {
       return;
     }
     m_renderContext->makeCurrent(rawOverlay->surface->renderTarget());
+    Renderer& renderer = rawOverlay->surface->renderTarget().renderer();
     for (auto& [id, view] : rawOverlay->views) {
       (void)id;
       if (view.widget != nullptr && view.widget->needsFrameTick()) {
-        view.widget->onFrameTick(deltaMs, *m_renderContext);
+        view.widget->onFrameTick(deltaMs, renderer);
       }
     }
   });
@@ -450,7 +447,7 @@ DesktopWidgetsEditor::overlayPopupParentContext(const OverlaySurface& surface) c
 
   return LayerPopupParentContext{
       .surface = surface.surface->wlSurface(),
-      .layerSurface = layerSurface,
+      .attach = LayerShell::popupAttach(layerSurface),
       .output = surface.output,
       .width = width,
       .height = height,
@@ -555,7 +552,12 @@ std::string DesktopWidgetsEditor::effectiveOutputName(const DesktopWidgetState& 
     return state.outputName;
   }
   if (const WaylandOutput* output = desktop_widgets::resolveStateOutput(*m_wayland, state); output != nullptr) {
-    return desktop_widgets::outputKey(*output);
+    std::string outputName = desktop_widgets::outputKey(*output);
+    if (lockscreen_login_box::isLoginBoxWidget(state)
+        && lockscreen_login_box::findForOutput(m_snapshot.widgets, m_wayland->outputs(), outputName) != &state) {
+      return {};
+    }
+    return outputName;
   }
   return {};
 }
@@ -570,6 +572,7 @@ void DesktopWidgetsEditor::prepareFrame(OverlaySurface& surface, bool needsUpdat
   }
 
   m_renderContext->makeCurrent(surface.surface->renderTarget());
+  Renderer& renderer = surface.surface->renderTarget().renderer();
 
   if (surface.sceneRoot == nullptr || surface.sceneRebuildRequested) {
     rebuildScene(surface);
@@ -580,7 +583,7 @@ void DesktopWidgetsEditor::prepareFrame(OverlaySurface& surface, bool needsUpdat
     for (auto& [id, view] : surface.views) {
       (void)id;
       if (view.widget != nullptr) {
-        view.widget->update(*m_renderContext);
+        view.widget->update(renderer);
       }
     }
   }
@@ -594,14 +597,14 @@ void DesktopWidgetsEditor::prepareFrame(OverlaySurface& surface, bool needsUpdat
       if (view.widget == nullptr || view.transformNode == nullptr) {
         continue;
       }
-      // During a scale drag, re-fit only the dragged widget; the others don't change, and skipping
-      // them keeps the per-frame relayout cheap.
-      if (m_drag.mode == DragMode::Scale && id != m_drag.widgetId) {
+      // During a scale drag, re-fit the dragged widget and any group co-members whose
+      // boxes are also changing. Skip unrelated widgets to keep the per-frame cost down.
+      if (m_drag.mode == DragMode::Scale && id != m_drag.widgetId && !m_drag.groupInitialStates.contains(id)) {
         continue;
       }
-      view.widget->layout(*m_renderContext);
-      const float w = std::max(1.0f, view.widget->intrinsicWidth());
-      const float h = std::max(1.0f, view.widget->intrinsicHeight());
+      view.widget->layout(renderer);
+      const float w = std::max(1.0F, view.widget->intrinsicWidth());
+      const float h = std::max(1.0F, view.widget->intrinsicHeight());
       if (w == view.intrinsicWidth && h == view.intrinsicHeight) {
         continue;
       }
@@ -609,14 +612,14 @@ void DesktopWidgetsEditor::prepareFrame(OverlaySurface& surface, bool needsUpdat
       view.intrinsicHeight = h;
       view.transformNode->setFrameSize(w, h);
       if (const DesktopWidgetState* state = findWidgetState(id); state != nullptr) {
-        view.transformNode->setPosition(state->cx - w * 0.5f, state->cy - h * 0.5f);
+        view.transformNode->setPosition(state->cx - w * 0.5F, state->cy - h * 0.5F);
       }
       intrinsicsChanged = true;
     }
     if (intrinsicsChanged) {
       updateSelectionVisuals(surface);
     }
-    surface.sceneRoot->layout(*m_renderContext);
+    surface.sceneRoot->layout(renderer);
   }
 
   if (surface.wallpaperPreviewActive) {
@@ -632,6 +635,7 @@ void DesktopWidgetsEditor::prepareFrame(OverlaySurface& surface, bool needsUpdat
 }
 
 void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
+  Renderer& renderer = surface.surface->renderTarget().renderer();
   surface.views.clear();
   surface.secondarySelections.clear();
   surface.selectionFrameTransform = nullptr;
@@ -640,9 +644,10 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
   surface.rotateArea = nullptr;
   surface.scaleHandles.fill(nullptr);
   surface.scaleAreas.fill(nullptr);
+  surface.lassoBox = nullptr;
   surface.toolbar = nullptr;
 
-  auto root = std::make_unique<InputArea>();
+  auto root = ui::inputArea({});
   root->setEnabled(false);
   root->setAnimationManager(&surface.animations);
   if (m_renderContext != nullptr && m_wayland != nullptr) {
@@ -650,7 +655,9 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     if (m_config != nullptr) {
       surface.selectPopup->setShadowConfig(m_config->config().shell.shadow);
     }
-    surface.selectPopup->setParent(surface.surface->layerSurface(), surface.surface->wlSurface(), surface.output);
+    surface.selectPopup->setParent(
+        LayerShell::popupAttach(surface.surface->layerSurface()), surface.surface->wlSurface(), surface.output
+    );
     root->setPopupContext(surface.selectPopup.get());
   }
   root->setFrameSize(static_cast<float>(surface.surface->width()), static_cast<float>(surface.surface->height()));
@@ -670,41 +677,59 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     const auto& wpConfig = m_config->config().wallpaper;
     wallpaper->setFillMode(wpConfig.fillMode);
     wallpaper->setFillColor(lockscreenWallpaperFillColor(wpConfig));
-    wallpaper->setPosition(0.0f, 0.0f);
+    wallpaper->setPosition(0.0F, 0.0F);
     wallpaper->setFrameSize(root->width(), root->height());
     root->addChild(std::move(wallpaper));
   }
 
   auto dim = ui::box({
-      .fill = colorSpecFromRole(ColorRole::SurfaceVariant, 0.14f),
+      .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.14F),
   });
-  dim->setPosition(0.0f, 0.0f);
+  dim->setPosition(0.0F, 0.0F);
   dim->setFrameSize(root->width(), root->height());
   dim->setZIndex(0);
   root->addChild(std::move(dim));
 
-  auto backgroundArea = std::make_unique<InputArea>();
-  backgroundArea->setPosition(0.0f, 0.0f);
+  auto backgroundArea = ui::inputArea({});
+  backgroundArea->setPosition(0.0F, 0.0F);
   backgroundArea->setFrameSize(root->width(), root->height());
   backgroundArea->setZIndex(1);
-  backgroundArea->setOnClick([this](const InputArea::PointerData& data) {
-    if (data.button != BTN_LEFT || m_drag.mode != DragMode::None) {
+  backgroundArea->setOnPress([this, outputName = surface.outputName](const InputArea::PointerData& data) {
+    if (data.button != BTN_LEFT) {
       return;
     }
-    if (!m_selectedWidgetIds.empty()) {
-      clearSelection();
-      requestLayout();
+    if (data.pressed) {
+      if (m_drag.mode == DragMode::None) {
+        startLassoDrag(outputName);
+      }
+    } else if (m_drag.mode == DragMode::Lasso && m_drag.surfaceOutputName == outputName) {
+      finishDrag();
+    }
+  });
+  backgroundArea->setOnMotion([this, outputName = surface.outputName](const InputArea::PointerData& /*data*/) {
+    if (m_drag.mode == DragMode::Lasso && m_drag.surfaceOutputName == outputName) {
+      updateDrag();
     }
   });
   root->addChild(std::move(backgroundArea));
+
+  auto lassoBox = ui::box({
+      .fill = colorSpecFromRole(ColorRole::Primary, 0.12F),
+      .configure = [](Box& box) { box.setBorder(colorSpecFromRole(ColorRole::Primary), 1.0F); },
+  });
+  lassoBox->setHitTestVisible(false);
+  lassoBox->setVisible(false);
+  lassoBox->setZIndex(150);
+  surface.lassoBox = lassoBox.get();
+  root->addChild(std::move(lassoBox));
 
   if (m_snapshot.grid.visible && m_snapshot.grid.cellSize > 0) {
     const float width = root->width();
     const float height = root->height();
     const auto cell = static_cast<float>(m_snapshot.grid.cellSize);
     const std::int32_t majorInterval = std::max(1, m_snapshot.grid.majorInterval);
-    const float centerX = width * 0.5f;
-    const float centerY = height * 0.5f;
+    const float centerX = width * 0.5F;
+    const float centerY = height * 0.5F;
     const float firstX = centerX - std::floor(centerX / cell) * cell;
     const float firstY = centerY - std::floor(centerY / cell) * cell;
 
@@ -712,10 +737,10 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
       const int idx = std::abs(static_cast<int>(std::lround((x - centerX) / cell)));
       const bool major = (idx % majorInterval) == 0;
       auto line = ui::box({
-          .fill = colorSpecFromRole(major ? ColorRole::Primary : ColorRole::Outline, major ? 0.18f : 0.08f),
+          .fill = colorSpecFromRole(major ? ColorRole::Primary : ColorRole::OutlineVariant, major ? 0.18F : 0.08F),
       });
-      line->setPosition(x, 0.0f);
-      line->setFrameSize(1.0f, height);
+      line->setPosition(x, 0.0F);
+      line->setFrameSize(1.0F, height);
       line->setZIndex(2);
       root->addChild(std::move(line));
     }
@@ -724,10 +749,10 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
       const int idx = std::abs(static_cast<int>(std::lround((y - centerY) / cell)));
       const bool major = (idx % majorInterval) == 0;
       auto line = ui::box({
-          .fill = colorSpecFromRole(major ? ColorRole::Primary : ColorRole::Outline, major ? 0.18f : 0.08f),
+          .fill = colorSpecFromRole(major ? ColorRole::Primary : ColorRole::OutlineVariant, major ? 0.18F : 0.08F),
       });
-      line->setPosition(0.0f, y);
-      line->setFrameSize(width, 1.0f);
+      line->setPosition(0.0F, y);
+      line->setFrameSize(width, 1.0F);
       line->setZIndex(2);
       root->addChild(std::move(line));
     }
@@ -735,22 +760,22 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
 
   const float width = root->width();
   const float height = root->height();
-  const float centerX = width * 0.5f;
-  const float centerY = height * 0.5f;
-  const float centerGuideOffset = kCenterGuideThickness * 0.5f;
+  const float centerX = width * 0.5F;
+  const float centerY = height * 0.5F;
+  const float centerGuideOffset = kCenterGuideThickness * 0.5F;
 
   auto verticalGuide = ui::box({
-      .fill = colorSpecFromRole(ColorRole::Primary, 0.35f),
+      .fill = colorSpecFromRole(ColorRole::Primary, 0.35F),
   });
-  verticalGuide->setPosition(centerX - centerGuideOffset, 0.0f);
+  verticalGuide->setPosition(centerX - centerGuideOffset, 0.0F);
   verticalGuide->setFrameSize(kCenterGuideThickness, height);
   verticalGuide->setZIndex(3);
   root->addChild(std::move(verticalGuide));
 
   auto horizontalGuide = ui::box({
-      .fill = colorSpecFromRole(ColorRole::Primary, 0.35f),
+      .fill = colorSpecFromRole(ColorRole::Primary, 0.35F),
   });
-  horizontalGuide->setPosition(0.0f, centerY - centerGuideOffset);
+  horizontalGuide->setPosition(0.0F, centerY - centerGuideOffset);
   horizontalGuide->setFrameSize(width, kCenterGuideThickness);
   horizontalGuide->setZIndex(3);
   root->addChild(std::move(horizontalGuide));
@@ -767,7 +792,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
 
     if (lockscreen_login_box::isLoginBoxWidget(widgetState)) {
       if (auto* loginWidget = dynamic_cast<DesktopLoginBoxWidget*>(widget.get())) {
-        loginWidget->setScreenWidth(root->width());
+        loginWidget->setScreenMetrics(root->width(), root->height(), widgetState.cy);
       }
     }
 
@@ -779,53 +804,53 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     }
     widget->setAnimationManager(&surface.animations);
     auto* surfacePtr = &surface;
-    widget->setUpdateCallback([surfacePtr]() {
+    widget->setUpdateCallback([surfacePtr] {
       if (surfacePtr->surface != nullptr) {
         surfacePtr->surface->requestUpdateOnly();
       }
     });
-    widget->setLayoutCallback([surfacePtr]() {
+    widget->setLayoutCallback([surfacePtr] {
       if (surfacePtr->surface != nullptr) {
         surfacePtr->surface->requestUpdate();
       }
     });
-    widget->setRedrawCallback([surfacePtr]() {
+    widget->setRedrawCallback([surfacePtr] {
       if (surfacePtr->surface != nullptr) {
         surfacePtr->surface->requestRedraw();
       }
     });
-    widget->setFrameTickRequestCallback([surfacePtr]() {
+    widget->setFrameTickRequestCallback([surfacePtr] {
       if (surfacePtr->surface != nullptr) {
         surfacePtr->surface->requestFrameTick();
       }
     });
     widget->setBox(widgetState.boxWidth, widgetState.boxHeight);
-    widget->update(*m_renderContext);
-    widget->layout(*m_renderContext);
+    widget->update(renderer);
+    widget->layout(renderer);
     if ((widgetState.type == "audio_visualizer" || widgetState.type == "fancy_audio_visualizer")
         && surface.surface != nullptr) {
       surface.surface->requestFrameTick();
     }
 
     EditorWidgetView view;
-    view.intrinsicWidth = std::max(1.0f, widget->intrinsicWidth());
-    view.intrinsicHeight = std::max(1.0f, widget->intrinsicHeight());
+    view.intrinsicWidth = std::max(1.0F, widget->intrinsicWidth());
+    view.intrinsicHeight = std::max(1.0F, widget->intrinsicHeight());
 
-    auto bodyArea = std::make_unique<InputArea>();
+    auto bodyArea = ui::inputArea({});
     view.bodyArea = bodyArea.get();
     view.transformNode = view.bodyArea;
     view.transformNode->setFrameSize(view.intrinsicWidth, view.intrinsicHeight);
     view.transformNode->setPosition(
-        widgetState.cx - view.intrinsicWidth * 0.5f, widgetState.cy - view.intrinsicHeight * 0.5f
+        widgetState.cx - view.intrinsicWidth * 0.5F, widgetState.cy - view.intrinsicHeight * 0.5F
     );
     view.transformNode->setRotation(widgetState.rotationRad);
     {
-      float flipScaleX = 1.0f;
-      float flipScaleY = 1.0f;
+      float flipScaleX = 1.0F;
+      float flipScaleY = 1.0F;
       desktop_widgets::widgetNodeScale(widgetState, flipScaleX, flipScaleY);
       view.transformNode->setScale(flipScaleX, flipScaleY);
     }
-    view.transformNode->setOpacity(widgetState.enabled ? 1.0f : kDisabledWidgetOpacity);
+    view.transformNode->setOpacity(widgetState.enabled ? 1.0F : kDisabledWidgetOpacity);
     view.transformNode->setZIndex(lockscreen_login_box::isLoginBoxWidget(widgetState) ? 3 : 4);
     if (isWidgetSelected(widgetState.id) && widgetState.id != m_selectedWidgetId) {
       view.transformNode->setZIndex(100);
@@ -845,7 +870,10 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
         updateDrag();
       }
     });
-    view.transformNode->addChild(widget->releaseRoot());
+    auto widgetRoot = widget->releaseRoot();
+    widgetRoot->setHitTestVisible(false);
+    widgetRoot->setExcludeSubtreeFromTabOrder(true);
+    view.transformNode->addChild(std::move(widgetRoot));
 
     root->addChild(std::move(bodyArea));
     view.widget = std::move(widget);
@@ -867,7 +895,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     SecondarySelectionVisual visual;
     visual.widgetId = selectedId;
 
-    auto borderTransform = std::make_unique<Node>();
+    auto borderTransform = ui::node({});
     borderTransform->setZIndex(102);
     borderTransform->setHitTestVisible(false);
     visual.transform = borderTransform.get();
@@ -875,7 +903,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     auto borderShadow = ui::box({
         .fill = clearColorSpec(),
         .radius = Style::scaledRadiusMd() + kShadowExpand,
-        .configure = [](Box& box) { box.setBorder(kShadowColor, kSelectionStroke + kShadowExpand * 2.0f); },
+        .configure = [](Box& box) { box.setBorder(kShadowColor, kSelectionStroke + kShadowExpand * 2.0F); },
     });
     borderShadow->setZIndex(0);
     visual.borderShadow = borderShadow.get();
@@ -883,7 +911,8 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
 
     auto border = ui::box({
         .fill = clearColorSpec(),
-        .radius = Style::scaledRadiusMd(),
+        .styleRadius = Style::radiusMd,
+        .styleRadiusScale = 1.0F,
         .configure = [](Box& box) { box.setBorder(colorSpecFromRole(ColorRole::Primary), kSelectionStroke); },
     });
     border->setZIndex(1);
@@ -899,7 +928,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
   if (selectedIt != surface.views.end()) {
     selectedIt->second.bodyArea->setZIndex(101);
 
-    auto selectionFrameTransform = std::make_unique<Node>();
+    auto selectionFrameTransform = ui::node({});
     selectionFrameTransform->setZIndex(100);
     surface.selectionFrameTransform = selectionFrameTransform.get();
 
@@ -907,7 +936,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
       auto ringShadow = ui::box({
           .fill = clearColorSpec(),
           .radius = Style::scaledRadiusMd() + kRotatePadding + kShadowExpand,
-          .configure = [](Box& box) { box.setBorder(kShadowColor, 1.0f + kShadowExpand * 2.0f); },
+          .configure = [](Box& box) { box.setBorder(kShadowColor, 1.0F + kShadowExpand * 2.0F); },
       });
       surface.rotationRingShadow = ringShadow.get();
       surface.selectionFrameTransform->addChild(std::move(ringShadow));
@@ -915,13 +944,13 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
       auto ring = ui::box({
           .fill = clearColorSpec(),
           .radius = Style::scaledRadiusMd() + kRotatePadding,
-          .configure = [](Box& box) { box.setBorder(colorSpecFromRole(ColorRole::Primary), 1.0f); },
+          .configure = [](Box& box) { box.setBorder(colorSpecFromRole(ColorRole::Primary), 1.0F); },
       });
       ring->setZIndex(1);
       surface.rotationRing = ring.get();
       surface.selectionFrameTransform->addChild(std::move(ring));
 
-      auto rotateArea = std::make_unique<InputArea>();
+      auto rotateArea = ui::inputArea({});
       rotateArea->setZIndex(1);
       rotateArea->setOnPress([this, id = m_selectedWidgetId](const InputArea::PointerData& data) {
         if (data.button != BTN_LEFT) {
@@ -944,7 +973,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
 
     root->addChild(std::move(selectionFrameTransform));
 
-    auto selectionBorderTransform = std::make_unique<Node>();
+    auto selectionBorderTransform = ui::node({});
     selectionBorderTransform->setZIndex(102);
     selectionBorderTransform->setHitTestVisible(false);
     surface.selectionBorderTransform = selectionBorderTransform.get();
@@ -952,14 +981,15 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     auto selectionBorderShadow = ui::box({
         .fill = clearColorSpec(),
         .radius = Style::scaledRadiusMd() + kShadowExpand,
-        .configure = [](Box& box) { box.setBorder(kShadowColor, kSelectionStroke + kShadowExpand * 2.0f); },
+        .configure = [](Box& box) { box.setBorder(kShadowColor, kSelectionStroke + kShadowExpand * 2.0F); },
     });
     surface.selectionBorderShadow = selectionBorderShadow.get();
     selectionBorderTransform->addChild(std::move(selectionBorderShadow));
 
     auto selectionBorder = ui::box({
         .fill = clearColorSpec(),
-        .radius = Style::scaledRadiusMd(),
+        .styleRadius = Style::radiusMd,
+        .styleRadiusScale = 1.0F,
         .configure = [](Box& box) { box.setBorder(colorSpecFromRole(ColorRole::Primary), kSelectionStroke); },
     });
     selectionBorder->setZIndex(1);
@@ -981,13 +1011,14 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
 
       auto scaleHandle = ui::box({
           .fill = colorSpecFromRole(ColorRole::Primary),
-          .radius = Style::scaledRadiusSm(),
+          .styleRadius = Style::radiusSm,
+          .styleRadiusScale = 1.0F,
       });
       scaleHandle->setZIndex(104);
       surface.scaleHandles[i] = scaleHandle.get();
       root->addChild(std::move(scaleHandle));
 
-      auto scaleArea = std::make_unique<InputArea>();
+      auto scaleArea = ui::inputArea({});
       scaleArea->setZIndex(105);
       scaleArea->setOnPress([this, id = m_selectedWidgetId, corner](const InputArea::PointerData& data) {
         if (data.button != BTN_LEFT) {
@@ -1013,7 +1044,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     updateSelectionVisuals(surface);
   }
 
-  auto toolbarHandleArea = std::make_unique<InputArea>();
+  auto toolbarHandleArea = ui::inputArea({});
   toolbarHandleArea->setParticipatesInLayout(false);
   toolbarHandleArea->setZIndex(1);
   toolbarHandleArea->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE);
@@ -1085,9 +1116,9 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                       .configure =
                           [](Flex& flex) {
                             flex.setPadding(Style::spaceSm, Style::spaceMd);
-                            flex.setFill(colorSpecFromRole(ColorRole::Surface, 0.94f));
-                            flex.setBorder(colorSpecFromRole(ColorRole::Outline), Style::borderWidth);
-                            flex.setRadius(Style::scaledRadiusXl());
+                            flex.setFill(colorSpecFromRole(ColorRole::Surface, 0.94F));
+                            flex.setBorder(colorSpecFromRole(ColorRole::OutlineVariant), Style::borderWidth);
+                            flex.setStyleRadius(Style::radiusXl);
                             flex.setZIndex(200);
                           },
                   },
@@ -1098,16 +1129,17 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                           .gap = Style::spaceXs,
                           .paddingV = Style::spaceXs,
                           .paddingH = Style::spaceSm,
-                          .fill = colorSpecFromRole(ColorRole::SurfaceVariant, 0.85f),
-                          .radius = Style::scaledRadiusLg(),
+                          .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.85F),
+                          .styleRadius = Style::radiusLg,
+                          .styleRadiusScale = 1.0F,
                           .minHeight = Style::controlHeightSm,
                       },
                       ui::glyph({
                           .glyph = "menu-2",
-                          .glyphSize = 14.0f,
+                          .glyphSize = 14.0F,
                       }),
                       ui::label({
-                          .text = i18n::tr("desktop-widgets.editor.title"),
+                          .text = i18n::tr(m_profile.titleKey),
                           .fontSize = Style::fontSizeBody,
                           .fontWeight = FontWeight::Bold,
                       }),
@@ -1124,15 +1156,15 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                               m_addWidgetType = options[index].value;
                             }
                           },
-                      .configure = [](Select& select) { select.setMinWidth(200.0f); },
+                      .configure = [](Select& select) { select.setMinWidth(200.0F); },
                   }),
                   ui::button({
                       .glyph = "plus",
                       .variant = ButtonVariant::Primary,
                       .tooltip = i18n::tr("desktop-widgets.editor.actions.add"),
                       .onClick =
-                          [this, outputName = surface.outputName]() {
-                            deferEditorMutation([this, outputName]() { addWidget(outputName, m_addWidgetType); });
+                          [this, outputName = surface.outputName] {
+                            deferEditorMutation([this, outputName] { addWidget(outputName, m_addWidgetType); });
                           },
                   }),
                   ui::button({
@@ -1140,21 +1172,21 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                       .enabled = canCloneSelected,
                       .variant = ButtonVariant::Default,
                       .tooltip = i18n::tr("desktop-widgets.editor.actions.clone"),
-                      .onClick = [this]() { deferEditorMutation([this]() { cloneSelectedWidgets(); }); },
+                      .onClick = [this] { deferEditorMutation([this] { cloneSelectedWidgets(); }); },
                   }),
                   ui::button({
                       .glyph = "stack-back",
                       .enabled = canSendSelectedToBack,
                       .variant = ButtonVariant::Default,
                       .tooltip = i18n::tr("desktop-widgets.editor.actions.stack-back"),
-                      .onClick = [this]() { deferEditorMutation([this]() { sendSelectedWidgetToBack(); }); },
+                      .onClick = [this] { deferEditorMutation([this] { sendSelectedWidgetToBack(); }); },
                   }),
                   ui::button({
                       .glyph = "stack-front",
                       .enabled = canBringSelectedToFront,
                       .variant = ButtonVariant::Default,
                       .tooltip = i18n::tr("desktop-widgets.editor.actions.stack-front"),
-                      .onClick = [this]() { deferEditorMutation([this]() { bringSelectedWidgetToFront(); }); },
+                      .onClick = [this] { deferEditorMutation([this] { bringSelectedWidgetToFront(); }); },
                   }),
                   ui::button({
                       .glyph = "flip-vertical",
@@ -1162,7 +1194,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                       .selected = selectedFlipX,
                       .variant = ButtonVariant::Default,
                       .tooltip = i18n::tr("desktop-widgets.editor.actions.flip-horizontal"),
-                      .onClick = [this]() { deferEditorMutation([this]() { flipSelectedWidgetHorizontal(); }); },
+                      .onClick = [this] { deferEditorMutation([this] { flipSelectedWidgetHorizontal(); }); },
                   }),
                   ui::button({
                       .glyph = "flip-horizontal",
@@ -1170,30 +1202,32 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                       .selected = selectedFlipY,
                       .variant = ButtonVariant::Default,
                       .tooltip = i18n::tr("desktop-widgets.editor.actions.flip-vertical"),
-                      .onClick = [this]() { deferEditorMutation([this]() { flipSelectedWidgetVertical(); }); },
+                      .onClick = [this] { deferEditorMutation([this] { flipSelectedWidgetVertical(); }); },
                   }),
-                  ui::button({
-                      .glyph = "settings",
-                      .enabled = hasSelectedWidget,
-                      .selected = m_inspectorOpen,
-                      .variant = ButtonVariant::Default,
-                      .tooltip = i18n::tr("desktop-widgets.editor.actions.settings"),
-                      .onClick =
-                          [this]() {
-                            deferEditorMutation([this]() {
-                              m_inspectorOpen = !m_inspectorOpen;
-                              requestLayout();
-                            });
-                          },
-                  }),
-                  [&]() -> std::unique_ptr<Node> {
+                  ui::button(
+                      {
+                          .glyph = "settings",
+                          .enabled = hasSelectedWidget,
+                          .selected = m_inspectorOpen,
+                          .variant = ButtonVariant::Default,
+                          .tooltip = i18n::tr("desktop-widgets.editor.actions.settings"),
+                          .onClick =
+                              [this] {
+                                deferEditorMutation([this] {
+                                  m_inspectorOpen = !m_inspectorOpen;
+                                  requestLayout();
+                                });
+                              },
+                      }
+                  ),
+                  [&] -> std::unique_ptr<Node> {
                     bool canToggleVisibility = hasSelectedWidget;
                     if (hasSelectedWidget
                         && lockscreen_login_box::isLoginBoxWidget(*selectedWidgetIt)
                         && selectedWidgetIt->enabled) {
                       int enabledCount = 0;
                       for (const auto& w : m_snapshot.widgets) {
-                        if (lockscreen_login_box::isLoginBoxWidget(w) && w.enabled) {
+                        if (lockscreen_login_box::isLoginBoxWidget(w) && w.enabled && !effectiveOutputName(w).empty()) {
                           enabledCount++;
                         }
                       }
@@ -1208,7 +1242,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                         .variant = ButtonVariant::Default,
                         .tooltip = selectedWidgetEnabled ? i18n::tr("desktop-widgets.editor.actions.hide")
                                                          : i18n::tr("desktop-widgets.editor.actions.show"),
-                        .onClick = [this]() { deferEditorMutation([this]() { toggleSelectedWidgetEnabled(); }); },
+                        .onClick = [this] { deferEditorMutation([this] { toggleSelectedWidgetEnabled(); }); },
                     });
                   }(),
                   ui::button(
@@ -1217,7 +1251,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                           .enabled = hasSelectedWidget && !selectedIsLoginBox,
                           .variant = ButtonVariant::Destructive,
                           .tooltip = i18n::tr("desktop-widgets.editor.actions.trash"),
-                          .onClick = [this]() { deferEditorMutation([this]() { removeSelectedWidget(); }); },
+                          .onClick = [this] { deferEditorMutation([this] { removeSelectedWidget(); }); },
                       }
                   ),
                   ui::separator(
@@ -1229,14 +1263,13 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                   ),
                   ui::button(
                       {
-                          .text = m_snapshot.grid.visible ? i18n::tr("desktop-widgets.editor.state.grid-on")
-                                                          : i18n::tr("desktop-widgets.editor.state.grid-off"),
+                          .text = i18n::tr("desktop-widgets.editor.state.grid"),
                           .controlHeight = Style::controlHeightSm,
                           .selected = m_snapshot.grid.visible,
                           .variant = ButtonVariant::Default,
                           .onClick =
-                              [this]() {
-                                deferEditorMutation([this]() {
+                              [this] {
+                                deferEditorMutation([this] {
                                   m_snapshot.grid.visible = !m_snapshot.grid.visible;
                                   requestLayout();
                                 });
@@ -1250,7 +1283,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                           .controlHeight = Style::controlHeightSm,
                           .onSelectionChanged =
                               [this](std::size_t /*index*/, std::string_view text) {
-                                deferEditorMutation([this, value = std::string(text)]() {
+                                deferEditorMutation([this, value = std::string(text)] {
                                   try {
                                     m_snapshot.grid.cellSize = std::stoi(value);
                                     requestLayout();
@@ -1264,18 +1297,18 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
                       .text = i18n::tr("desktop-widgets.editor.actions.done"),
                       .controlHeight = Style::controlHeightSm,
                       .variant = ButtonVariant::Secondary,
-                      .onClick = [this]() { requestExit(); },
+                      .onClick = [this] { requestExit(); },
                   })
               );
 
   surface.toolbar = toolbarPtr;
   root->addChild(std::move(toolbar));
-  toolbarPtr->layout(*m_renderContext);
-  toolbarHandleAreaPtr->setPosition(0.0f, 0.0f);
+  toolbarPtr->layout(renderer);
+  toolbarHandleAreaPtr->setPosition(0.0F, 0.0F);
   toolbarHandleAreaPtr->setFrameSize(toolbarHandlePtr->width(), toolbarHandlePtr->height());
 
   if (!surface.toolbarPositionInitialized) {
-    surface.toolbarX = std::round((root->width() - toolbarPtr->width()) * 0.5f);
+    surface.toolbarX = std::round((root->width() - toolbarPtr->width()) * 0.5F);
     surface.toolbarY = kToolbarY;
     surface.toolbarPositionInitialized = true;
   }
@@ -1311,8 +1344,8 @@ void DesktopWidgetsEditor::updateSelectionVisuals(OverlaySurface& surface) {
 
     const float width = viewIt->second.intrinsicWidth;
     const float height = viewIt->second.intrinsicHeight;
-    const float left = state->cx - width * 0.5f;
-    const float top = state->cy - height * 0.5f;
+    const float left = state->cx - width * 0.5F;
+    const float top = state->cy - height * 0.5F;
 
     secondary.transform->setFrameSize(width, height);
     secondary.transform->setPosition(left, top);
@@ -1320,9 +1353,9 @@ void DesktopWidgetsEditor::updateSelectionVisuals(OverlaySurface& surface) {
 
     if (secondary.borderShadow != nullptr) {
       secondary.borderShadow->setPosition(-kShadowExpand, -kShadowExpand);
-      secondary.borderShadow->setFrameSize(width + kShadowExpand * 2.0f, height + kShadowExpand * 2.0f);
+      secondary.borderShadow->setFrameSize(width + kShadowExpand * 2.0F, height + kShadowExpand * 2.0F);
     }
-    secondary.border->setPosition(0.0f, 0.0f);
+    secondary.border->setPosition(0.0F, 0.0F);
     secondary.border->setFrameSize(width, height);
   }
 
@@ -1341,16 +1374,14 @@ void DesktopWidgetsEditor::updateSelectionVisuals(OverlaySurface& surface) {
       return;
     }
   }
-  if (!selectedIsLoginBox) {
-    if (surface.rotationRing == nullptr || surface.rotateArea == nullptr) {
-      return;
-    }
+  if (!selectedIsLoginBox && (surface.rotationRing == nullptr || surface.rotateArea == nullptr)) {
+    return;
   }
 
   const float width = selectedIt->second.intrinsicWidth;
   const float height = selectedIt->second.intrinsicHeight;
-  const float left = state->cx - width * 0.5f;
-  const float top = state->cy - height * 0.5f;
+  const float left = state->cx - width * 0.5F;
+  const float top = state->cy - height * 0.5F;
 
   surface.selectionFrameTransform->setFrameSize(width, height);
   surface.selectionFrameTransform->setPosition(left, top);
@@ -1364,40 +1395,40 @@ void DesktopWidgetsEditor::updateSelectionVisuals(OverlaySurface& surface) {
     const float ringPadExp = kRotatePadding + kShadowExpand;
     if (surface.rotationRingShadow != nullptr) {
       surface.rotationRingShadow->setPosition(-ringPadExp, -ringPadExp);
-      surface.rotationRingShadow->setFrameSize(width + ringPadExp * 2.0f, height + ringPadExp * 2.0f);
+      surface.rotationRingShadow->setFrameSize(width + ringPadExp * 2.0F, height + ringPadExp * 2.0F);
     }
 
     surface.rotationRing->setPosition(-kRotatePadding, -kRotatePadding);
-    surface.rotationRing->setFrameSize(width + kRotatePadding * 2.0f, height + kRotatePadding * 2.0f);
+    surface.rotationRing->setFrameSize(width + kRotatePadding * 2.0F, height + kRotatePadding * 2.0F);
 
     surface.rotateArea->setPosition(-kRotatePadding, -kRotatePadding);
-    surface.rotateArea->setFrameSize(width + kRotatePadding * 2.0f, height + kRotatePadding * 2.0f);
+    surface.rotateArea->setFrameSize(width + kRotatePadding * 2.0F, height + kRotatePadding * 2.0F);
   }
 
   if (surface.selectionBorderShadow != nullptr) {
     surface.selectionBorderShadow->setPosition(-kShadowExpand, -kShadowExpand);
-    surface.selectionBorderShadow->setFrameSize(width + kShadowExpand * 2.0f, height + kShadowExpand * 2.0f);
+    surface.selectionBorderShadow->setFrameSize(width + kShadowExpand * 2.0F, height + kShadowExpand * 2.0F);
   }
 
-  surface.selectionBorder->setPosition(0.0f, 0.0f);
+  surface.selectionBorder->setPosition(0.0F, 0.0F);
   surface.selectionBorder->setFrameSize(width, height);
 
   for (std::size_t i = 0; i < kScaleCornerCount; ++i) {
     const CornerSigns signs = cornerSigns(i);
     const auto [cornerX, cornerY] =
-        rotatedCorner(state->cx, state->cy, width * 0.5f * signs.x, height * 0.5f * signs.y, state->rotationRad);
+        rotatedCorner(state->cx, state->cy, width * 0.5F * signs.x, height * 0.5F * signs.y, state->rotationRad);
 
-    const float shadowSize = kHandleSize + kShadowExpand * 2.0f;
+    const float shadowSize = kHandleSize + kShadowExpand * 2.0F;
     if (surface.scaleHandleShadows[i] != nullptr) {
-      surface.scaleHandleShadows[i]->setPosition(cornerX - shadowSize * 0.5f, cornerY - shadowSize * 0.5f);
+      surface.scaleHandleShadows[i]->setPosition(cornerX - shadowSize * 0.5F, cornerY - shadowSize * 0.5F);
       surface.scaleHandleShadows[i]->setFrameSize(shadowSize, shadowSize);
     }
 
-    surface.scaleHandles[i]->setPosition(cornerX - kHandleSize * 0.5f, cornerY - kHandleSize * 0.5f);
+    surface.scaleHandles[i]->setPosition(cornerX - kHandleSize * 0.5F, cornerY - kHandleSize * 0.5F);
     surface.scaleHandles[i]->setFrameSize(kHandleSize, kHandleSize);
 
     surface.scaleAreas[i]->setPosition(cornerX - kHandleSize, cornerY - kHandleSize);
-    surface.scaleAreas[i]->setFrameSize(kHandleSize * 1.5f, kHandleSize * 1.5f);
+    surface.scaleAreas[i]->setFrameSize(kHandleSize * 1.5F, kHandleSize * 1.5F);
   }
 }
 
@@ -1408,33 +1439,48 @@ void DesktopWidgetsEditor::applyViewState(
     return;
   }
 
-  if (refreshContent) {
-    if (lockscreen_login_box::isLoginBoxWidget(state)) {
-      if (auto* loginWidget = dynamic_cast<DesktopLoginBoxWidget*>(view.widget.get())) {
-        if (OverlaySurface* surface = findSurfaceForWidget(state.id);
-            surface != nullptr && surface->surface != nullptr) {
-          loginWidget->setScreenWidth(static_cast<float>(surface->surface->width()));
-        }
-      }
+  const bool loginBox = lockscreen_login_box::isLoginBoxWidget(state);
+  OverlaySurface* surface = nullptr;
+  Renderer* renderer = nullptr;
+  if (refreshContent || loginBox) {
+    surface = findSurfaceForWidget(state.id);
+    if (surface == nullptr || surface->surface == nullptr) {
+      return;
     }
+    m_renderContext->makeCurrent(surface->surface->renderTarget());
+    renderer = &surface->surface->renderTarget().renderer();
+  }
+
+  if (loginBox) {
+    if (auto* loginWidget = dynamic_cast<DesktopLoginBoxWidget*>(view.widget.get())) {
+      loginWidget->setScreenMetrics(
+          static_cast<float>(surface->surface->width()), static_cast<float>(surface->surface->height()), state.cy
+      );
+    }
+  }
+
+  if (refreshContent) {
     view.widget->setContentScale(widgetContentScale());
     view.widget->setBox(state.boxWidth, state.boxHeight);
-    view.widget->update(*m_renderContext);
-    view.widget->layout(*m_renderContext);
-    view.intrinsicWidth = std::max(1.0f, view.widget->intrinsicWidth());
-    view.intrinsicHeight = std::max(1.0f, view.widget->intrinsicHeight());
+    view.widget->update(*renderer);
+    view.widget->layout(*renderer);
+    view.intrinsicWidth = std::max(1.0F, view.widget->intrinsicWidth());
+    view.intrinsicHeight = std::max(1.0F, view.widget->intrinsicHeight());
+  } else if (loginBox) {
+    // Unlock-hint ghost flips above/below when the panel nears the top edge.
+    view.widget->layout(*renderer);
   }
 
   view.transformNode->setFrameSize(view.intrinsicWidth, view.intrinsicHeight);
-  view.transformNode->setPosition(state.cx - view.intrinsicWidth * 0.5f, state.cy - view.intrinsicHeight * 0.5f);
+  view.transformNode->setPosition(state.cx - view.intrinsicWidth * 0.5F, state.cy - view.intrinsicHeight * 0.5F);
   view.transformNode->setRotation(state.rotationRad);
   {
-    float flipScaleX = 1.0f;
-    float flipScaleY = 1.0f;
+    float flipScaleX = 1.0F;
+    float flipScaleY = 1.0F;
     desktop_widgets::widgetNodeScale(state, flipScaleX, flipScaleY);
     view.transformNode->setScale(flipScaleX, flipScaleY);
   }
-  view.transformNode->setOpacity(state.enabled ? 1.0f : kDisabledWidgetOpacity);
+  view.transformNode->setOpacity(state.enabled ? 1.0F : kDisabledWidgetOpacity);
 }
 
 void DesktopWidgetsEditor::updateViewTransforms(const std::string* relayoutWidgetId) {
@@ -1451,38 +1497,38 @@ void DesktopWidgetsEditor::updateViewTransforms(const std::string* relayoutWidge
 }
 
 void DesktopWidgetsEditor::applyScaleDragPreview(const DesktopWidgetState& state) {
-  EditorWidgetView* view = findView(m_drag.widgetId);
+  EditorWidgetView* view = findView(state.id);
   if (view == nullptr || view->widget == nullptr || view->transformNode == nullptr) {
     return;
   }
 
-  view->intrinsicWidth = std::max(1.0f, state.boxWidth);
-  view->intrinsicHeight = std::max(1.0f, state.boxHeight);
+  view->intrinsicWidth = std::max(1.0F, state.boxWidth);
+  view->intrinsicHeight = std::max(1.0F, state.boxHeight);
 
   // Handles and the tile follow the cursor immediately; the content re-fits via a real layout in
   // prepareFrame, coalesced to one per frame from the pointer-move stream.
   view->widget->setBox(state.boxWidth, state.boxHeight);
 
-  float flipScaleX = 1.0f;
-  float flipScaleY = 1.0f;
+  float flipScaleX = 1.0F;
+  float flipScaleY = 1.0F;
   desktop_widgets::widgetNodeScale(state, flipScaleX, flipScaleY);
 
   view->transformNode->setFrameSize(view->intrinsicWidth, view->intrinsicHeight);
-  view->transformNode->setPosition(state.cx - view->intrinsicWidth * 0.5f, state.cy - view->intrinsicHeight * 0.5f);
+  view->transformNode->setPosition(state.cx - view->intrinsicWidth * 0.5F, state.cy - view->intrinsicHeight * 0.5F);
   view->transformNode->setRotation(state.rotationRad);
   view->transformNode->setScale(flipScaleX, flipScaleY);
-  view->transformNode->setOpacity(state.enabled ? 1.0f : kDisabledWidgetOpacity);
+  view->transformNode->setOpacity(state.enabled ? 1.0F : kDisabledWidgetOpacity);
 
-  OverlaySurface* dragSurface = findSurfaceForWidget(m_drag.widgetId);
+  OverlaySurface* previewSurface = findSurfaceForWidget(state.id);
   for (auto& surface : m_surfaces) {
     updateSelectionVisuals(*surface);
   }
 
-  // Request a plain relayout of the dragged surface (re-fit content) — NOT the editor's
+  // Request a plain relayout of the resized surface (re-fit content) — NOT the editor's
   // requestLayout(), which rebuilds the whole scene every frame and would destroy the captured
   // resize-handle node, dropping the pointer grab mid-drag.
-  if (dragSurface != nullptr && dragSurface->surface != nullptr) {
-    dragSurface->surface->requestLayout();
+  if (previewSurface != nullptr && previewSurface->surface != nullptr) {
+    previewSurface->surface->requestLayout();
   }
 }
 
@@ -1491,14 +1537,14 @@ void DesktopWidgetsEditor::addWidget(const std::string& outputName, const std::s
     return;
   }
 
-  float centerX = 320.0f;
-  float centerY = 240.0f;
+  float centerX = 320.0F;
+  float centerY = 240.0F;
   if (const WaylandOutput* output = desktop_widgets::resolveEffectiveOutput(*m_wayland, outputName);
       output != nullptr) {
     const int logicalWidth = output->effectiveLogicalWidth();
     const int logicalHeight = output->effectiveLogicalHeight();
-    centerX = static_cast<float>(std::max(1, logicalWidth)) * 0.5f;
-    centerY = static_cast<float>(std::max(1, logicalHeight)) * 0.5f;
+    centerX = static_cast<float>(std::max(1, logicalWidth)) * 0.5F;
+    centerY = static_cast<float>(std::max(1, logicalHeight)) * 0.5F;
   }
 
   DesktopWidgetState widget;
@@ -1508,9 +1554,9 @@ void DesktopWidgetsEditor::addWidget(const std::string& outputName, const std::s
   widget.cx = centerX;
   widget.cy = centerY;
   // box 0 = auto-fit content's natural size; the user resizes from there.
-  widget.boxWidth = 0.0f;
-  widget.boxHeight = 0.0f;
-  widget.rotationRad = 0.0f;
+  widget.boxWidth = 0.0F;
+  widget.boxHeight = 0.0F;
+  widget.rotationRad = 0.0F;
   if (widget.type == "audio_visualizer") {
     widget.settings.emplace("bands", static_cast<std::int64_t>(32));
     widget.settings.emplace("show_when_idle", true);
@@ -1536,9 +1582,9 @@ void DesktopWidgetsEditor::addWidget(const std::string& outputName, const std::s
     FileDialogOptions options;
     options.mode = FileDialogMode::Open;
     options.title = i18n::tr("desktop-widgets.editor.dialogs.select-sticker-image");
-    options.extensions = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"};
+    options.extensions = DirectoryScanner::imageExtensionFilter(true);
     if (!FileDialog::open(std::move(options), [this, widgetId](std::optional<std::filesystem::path> result) {
-          deferEditorMutation([this, widgetId, result = std::move(result)]() {
+          deferEditorMutation([this, widgetId, result = std::move(result)] {
             auto* state = findWidgetState(widgetId);
             if (state == nullptr) {
               return;
@@ -1596,7 +1642,7 @@ void DesktopWidgetsEditor::toggleSelectedWidgetEnabled() {
   if (lockscreen_login_box::isLoginBoxWidget(*state) && state->enabled) {
     int enabledCount = 0;
     for (const auto& w : m_snapshot.widgets) {
-      if (lockscreen_login_box::isLoginBoxWidget(w) && w.enabled) {
+      if (lockscreen_login_box::isLoginBoxWidget(w) && w.enabled && !effectiveOutputName(w).empty()) {
         enabledCount++;
       }
     }
@@ -1679,7 +1725,7 @@ float DesktopWidgetsEditor::duplicateOffset() const {
   if (shouldSnap() && m_snapshot.grid.cellSize > 0) {
     return static_cast<float>(m_snapshot.grid.cellSize);
   }
-  return 24.0f;
+  return 24.0F;
 }
 
 std::vector<DesktopWidgetState> DesktopWidgetsEditor::selectedWidgetTemplates() const {
@@ -1710,14 +1756,14 @@ std::vector<std::string> DesktopWidgetsEditor::insertWidgetCopies(
 
     DesktopWidgetState copy = templateState;
     copy.id = nextWidgetId();
-    if (!targetOutputName.empty()) {
+    if (!targetOutputName.empty() && effectiveOutputName(copy) != targetOutputName) {
       copy.outputName = targetOutputName;
     }
     copy.cx += offsetX;
     copy.cy += offsetY;
 
-    const float intrinsicWidth = copy.boxWidth > 0.0f ? copy.boxWidth : 96.0f;
-    const float intrinsicHeight = copy.boxHeight > 0.0f ? copy.boxHeight : 96.0f;
+    const float intrinsicWidth = copy.boxWidth > 0.0F ? copy.boxWidth : 96.0F;
+    const float intrinsicHeight = copy.boxHeight > 0.0F ? copy.boxHeight : 96.0F;
     desktop_widgets::clampStateToOutput(*m_wayland, copy, intrinsicWidth, intrinsicHeight);
 
     insertedIds.push_back(copy.id);
@@ -1799,10 +1845,10 @@ void DesktopWidgetsEditor::clampToolbarPosition(OverlaySurface& surface, float t
     return;
   }
 
-  const float maxX = std::max(0.0f, static_cast<float>(surface.surface->width()) - toolbarWidth);
-  const float maxY = std::max(0.0f, static_cast<float>(surface.surface->height()) - toolbarHeight);
-  surface.toolbarX = std::clamp(surface.toolbarX, 0.0f, maxX);
-  surface.toolbarY = std::clamp(surface.toolbarY, 0.0f, maxY);
+  const float maxX = std::max(0.0F, static_cast<float>(surface.surface->width()) - toolbarWidth);
+  const float maxY = std::max(0.0F, static_cast<float>(surface.surface->height()) - toolbarHeight);
+  surface.toolbarX = std::clamp(surface.toolbarX, 0.0F, maxX);
+  surface.toolbarY = std::clamp(surface.toolbarY, 0.0F, maxY);
 }
 
 void DesktopWidgetsEditor::startInspectorDrag(const std::string& outputName) {
@@ -1827,16 +1873,16 @@ void DesktopWidgetsEditor::clampInspectorPosition(
     return;
   }
 
-  const float maxX = std::max(0.0f, static_cast<float>(surface.surface->width()) - inspectorWidth);
-  const float maxY = std::max(0.0f, static_cast<float>(surface.surface->height()) - inspectorHeight);
-  surface.inspectorX = std::clamp(surface.inspectorX, 0.0f, maxX);
-  surface.inspectorY = std::clamp(surface.inspectorY, 0.0f, maxY);
+  const float maxX = std::max(0.0F, static_cast<float>(surface.surface->width()) - inspectorWidth);
+  const float maxY = std::max(0.0F, static_cast<float>(surface.surface->height()) - inspectorHeight);
+  surface.inspectorX = std::clamp(surface.inspectorX, 0.0F, maxX);
+  surface.inspectorY = std::clamp(surface.inspectorY, 0.0F, maxY);
 }
 
 // buildInspector and applySettingChange are in desktop_widgets_editor_settings.cpp
 
 void DesktopWidgetsEditor::deferEditorMutation(std::function<void()> action) {
-  DeferredCall::callLater([this, action = std::move(action)]() mutable {
+  DeferredCall::callLater([this, action = std::move(action)] mutable {
     if (m_open) {
       action();
     }
@@ -1847,11 +1893,127 @@ void DesktopWidgetsEditor::requestExit() {
   if (!m_exitRequestedCallback) {
     return;
   }
-  DeferredCall::callLater([this]() {
+  DeferredCall::callLater([this] {
     if (m_open && m_exitRequestedCallback) {
       m_exitRequestedCallback();
     }
   });
+}
+
+void DesktopWidgetsEditor::populateGroupInitialStates(const std::string& anchorWidgetId) {
+  m_drag.groupInitialStates.clear();
+  if (m_selectedWidgetIds.size() <= 1 || !isWidgetSelected(anchorWidgetId)) {
+    return;
+  }
+  const DesktopWidgetState* anchorState = findWidgetState(anchorWidgetId);
+  if (anchorState == nullptr) {
+    return;
+  }
+  const std::string anchorOutput = effectiveOutputName(*anchorState);
+  for (const std::string& selectedId : m_selectedWidgetIds) {
+    if (selectedId == anchorWidgetId) {
+      continue;
+    }
+    const DesktopWidgetState* otherState = findWidgetState(selectedId);
+    if (otherState == nullptr || lockscreen_login_box::isLoginBoxWidget(*otherState)) {
+      continue;
+    }
+    if (effectiveOutputName(*otherState) != anchorOutput) {
+      continue;
+    }
+    EditorWidgetView* otherView = findView(selectedId);
+    m_drag.groupInitialStates.emplace(
+        selectedId,
+        GroupMemberInitial{
+            .state = *otherState,
+            .intrinsicWidth = otherView != nullptr ? otherView->intrinsicWidth : std::max(1.0F, otherState->boxWidth),
+            .intrinsicHeight =
+                otherView != nullptr ? otherView->intrinsicHeight : std::max(1.0F, otherState->boxHeight),
+        }
+    );
+  }
+}
+
+void DesktopWidgetsEditor::startLassoDrag(const std::string& outputName) {
+  m_drag = {};
+  m_drag.mode = DragMode::Lasso;
+  m_drag.surfaceOutputName = outputName;
+  m_drag.startSceneX = m_currentEventSceneX;
+  m_drag.startSceneY = m_currentEventSceneY;
+  m_drag.lassoAdditive = m_ctrlHeld;
+  if (OverlaySurface* surface = findSurface(outputName); surface != nullptr) {
+    updateLassoVisual(*surface);
+    if (surface->surface != nullptr) {
+      surface->surface->requestRedraw();
+    }
+  }
+}
+
+void DesktopWidgetsEditor::updateLassoVisual(OverlaySurface& surface) {
+  if (surface.lassoBox == nullptr || m_drag.mode != DragMode::Lasso) {
+    return;
+  }
+  const float left = std::min(m_drag.startSceneX, m_currentEventSceneX);
+  const float top = std::min(m_drag.startSceneY, m_currentEventSceneY);
+  const float width = std::abs(m_currentEventSceneX - m_drag.startSceneX);
+  const float height = std::abs(m_currentEventSceneY - m_drag.startSceneY);
+  surface.lassoBox->setVisible(width >= 1.0F || height >= 1.0F);
+  surface.lassoBox->setPosition(left, top);
+  surface.lassoBox->setFrameSize(std::max(1.0F, width), std::max(1.0F, height));
+}
+
+void DesktopWidgetsEditor::finishLassoSelection() {
+  OverlaySurface* surface = findSurface(m_drag.surfaceOutputName);
+  if (surface != nullptr && surface->lassoBox != nullptr) {
+    surface->lassoBox->setVisible(false);
+  }
+
+  const float dx = m_currentEventSceneX - m_drag.startSceneX;
+  const float dy = m_currentEventSceneY - m_drag.startSceneY;
+  const bool isClick = std::abs(dx) < kLassoClickSlop && std::abs(dy) < kLassoClickSlop;
+
+  if (isClick) {
+    if (!m_drag.lassoAdditive) {
+      clearSelection();
+      requestLayout();
+    }
+    return;
+  }
+
+  if (surface == nullptr) {
+    return;
+  }
+
+  const float left = std::min(m_drag.startSceneX, m_currentEventSceneX);
+  const float top = std::min(m_drag.startSceneY, m_currentEventSceneY);
+  const float right = std::max(m_drag.startSceneX, m_currentEventSceneX);
+  const float bottom = std::max(m_drag.startSceneY, m_currentEventSceneY);
+
+  if (!m_drag.lassoAdditive) {
+    clearSelection();
+  }
+
+  for (const auto& [id, view] : surface->views) {
+    const DesktopWidgetState* state = findWidgetState(id);
+    if (state == nullptr || lockscreen_login_box::isLoginBoxWidget(*state)) {
+      continue;
+    }
+    if (effectiveOutputName(*state) != m_drag.surfaceOutputName) {
+      continue;
+    }
+    const WidgetTransformBounds bounds = computeWidgetTransformBounds(
+        state->cx, state->cy, view.intrinsicWidth, view.intrinsicHeight, 1.0F, state->rotationRad
+    );
+    const float widgetRight = bounds.left + bounds.aabbWidth;
+    const float widgetBottom = bounds.top + bounds.aabbHeight;
+    if (bounds.left >= right || widgetRight <= left || bounds.top >= bottom || widgetBottom <= top) {
+      continue;
+    }
+    m_selectedWidgetIds.insert(id);
+    m_selectedWidgetId = id;
+  }
+
+  requestLayout();
 }
 
 void DesktopWidgetsEditor::startDrag(
@@ -1879,6 +2041,7 @@ void DesktopWidgetsEditor::startDrag(
   m_drag.intrinsicHeight = view->intrinsicHeight;
   m_drag.scaleCorner = scaleCorner;
   m_drag.rebuildOnFinish = rebuildOnFinish;
+  m_drag.lassoAdditive = false;
   if (OverlaySurface* surface = findSurfaceForWidget(widgetId); surface != nullptr) {
     m_drag.surfaceOutputName = surface->outputName;
   }
@@ -1888,22 +2051,10 @@ void DesktopWidgetsEditor::startDrag(
     m_drag.movePointerOffsetY = state->cy - m_drag.startSceneY;
   }
 
-  m_drag.groupInitialStates.clear();
-  if (mode == DragMode::Move && m_selectedWidgetIds.size() > 1 && isWidgetSelected(widgetId)) {
-    const std::string anchorOutput = effectiveOutputName(*state);
-    for (const std::string& selectedId : m_selectedWidgetIds) {
-      if (selectedId == widgetId) {
-        continue;
-      }
-      const DesktopWidgetState* otherState = findWidgetState(selectedId);
-      if (otherState == nullptr || lockscreen_login_box::isLoginBoxWidget(*otherState)) {
-        continue;
-      }
-      if (effectiveOutputName(*otherState) != anchorOutput) {
-        continue;
-      }
-      m_drag.groupInitialStates.emplace(selectedId, *otherState);
-    }
+  if (mode == DragMode::Move || mode == DragMode::Rotate || mode == DragMode::Scale) {
+    populateGroupInitialStates(widgetId);
+  } else {
+    m_drag.groupInitialStates.clear();
   }
 
   if (mode == DragMode::Scale && view->widget != nullptr && m_renderContext != nullptr) {
@@ -1949,15 +2100,27 @@ void DesktopWidgetsEditor::updateDrag() {
     return;
   }
 
+  if (m_drag.mode == DragMode::Lasso) {
+    OverlaySurface* surface = findSurface(m_drag.surfaceOutputName);
+    if (surface == nullptr) {
+      return;
+    }
+    updateLassoVisual(*surface);
+    if (surface->surface != nullptr) {
+      surface->surface->requestRedraw();
+    }
+    return;
+  }
+
   DesktopWidgetState* state = findWidgetState(m_drag.widgetId);
   if (state == nullptr) {
     return;
   }
 
-  float gridOriginX = 0.0f;
-  float gridOriginY = 0.0f;
-  float outputWidth = 0.0f;
-  float outputHeight = 0.0f;
+  float gridOriginX = 0.0F;
+  float gridOriginY = 0.0F;
+  float outputWidth = 0.0F;
+  float outputHeight = 0.0F;
   std::vector<float> snapLinesX;
   std::vector<float> snapLinesY;
 
@@ -1987,10 +2150,10 @@ void DesktopWidgetsEditor::updateDrag() {
   if (dragSurface != nullptr && dragSurface->surface != nullptr) {
     outputWidth = static_cast<float>(dragSurface->surface->width());
     outputHeight = static_cast<float>(dragSurface->surface->height());
-    gridOriginX = outputWidth * 0.5f;
-    gridOriginY = outputHeight * 0.5f;
-    snapLinesX = {0.0f, gridOriginX, outputWidth};
-    snapLinesY = {0.0f, gridOriginY, outputHeight};
+    gridOriginX = outputWidth * 0.5F;
+    gridOriginY = outputHeight * 0.5F;
+    snapLinesX = {0.0F, gridOriginX, outputWidth};
+    snapLinesY = {0.0F, gridOriginY, outputHeight};
 
     for (const auto& [id, view] : dragSurface->views) {
       if (id == m_drag.widgetId || m_drag.groupInitialStates.contains(id) || m_selectedWidgetIds.contains(id)) {
@@ -2001,7 +2164,7 @@ void DesktopWidgetsEditor::updateDrag() {
         continue;
       }
       const WidgetTransformBounds bounds = computeWidgetTransformBounds(
-          otherState->cx, otherState->cy, view.intrinsicWidth, view.intrinsicHeight, 1.0f, otherState->rotationRad
+          otherState->cx, otherState->cy, view.intrinsicWidth, view.intrinsicHeight, 1.0F, otherState->rotationRad
       );
       snapLinesX.push_back(bounds.left);
       snapLinesX.push_back(otherState->cx);
@@ -2017,13 +2180,13 @@ void DesktopWidgetsEditor::updateDrag() {
   if (m_drag.mode == DragMode::Move) {
     state->cx = dragSceneX + m_drag.movePointerOffsetX;
     state->cy = dragSceneY + m_drag.movePointerOffsetY;
-    if (!m_drag.surfaceOutputName.empty()) {
+    if (!m_drag.surfaceOutputName.empty() && effectiveOutputName(*state) != m_drag.surfaceOutputName) {
       outputAssignmentChanged = outputAssignmentChanged || (state->outputName != m_drag.surfaceOutputName);
       state->outputName = m_drag.surfaceOutputName;
     }
     if (shouldSnap()) {
       const WidgetTransformBounds bounds = computeWidgetTransformBounds(
-          state->cx, state->cy, m_drag.intrinsicWidth, m_drag.intrinsicHeight, 1.0f, state->rotationRad
+          state->cx, state->cy, m_drag.intrinsicWidth, m_drag.intrinsicHeight, 1.0F, state->rotationRad
       );
       state->cx = snapBoundsAxisToTargets(
           state->cx, bounds.aabbWidth, m_snapshot.grid.cellSize, gridOriginX, snapLinesX, guideThreshold
@@ -2042,14 +2205,14 @@ void DesktopWidgetsEditor::updateDrag() {
 
     const float deltaX = state->cx - m_drag.initialState.cx;
     const float deltaY = state->cy - m_drag.initialState.cy;
-    for (const auto& [groupId, initialState] : m_drag.groupInitialStates) {
+    for (const auto& [groupId, initial] : m_drag.groupInitialStates) {
       DesktopWidgetState* groupState = findWidgetState(groupId);
       if (groupState == nullptr) {
         continue;
       }
-      groupState->cx = initialState.cx + deltaX;
-      groupState->cy = initialState.cy + deltaY;
-      if (!m_drag.surfaceOutputName.empty()) {
+      groupState->cx = initial.state.cx + deltaX;
+      groupState->cy = initial.state.cy + deltaY;
+      if (!m_drag.surfaceOutputName.empty() && effectiveOutputName(*groupState) != m_drag.surfaceOutputName) {
         outputAssignmentChanged = outputAssignmentChanged || (groupState->outputName != m_drag.surfaceOutputName);
         groupState->outputName = m_drag.surfaceOutputName;
       }
@@ -2071,6 +2234,26 @@ void DesktopWidgetsEditor::updateDrag() {
       rotation = std::round(rotation / kRotationSnap) * kRotationSnap;
     }
     state->rotationRad = rotation;
+
+    const float deltaRotation = rotation - m_drag.initialState.rotationRad;
+    const float cosD = std::cos(deltaRotation);
+    const float sinD = std::sin(deltaRotation);
+    const float pivotX = m_drag.initialState.cx;
+    const float pivotY = m_drag.initialState.cy;
+    for (const auto& [groupId, initial] : m_drag.groupInitialStates) {
+      DesktopWidgetState* groupState = findWidgetState(groupId);
+      if (groupState == nullptr) {
+        continue;
+      }
+      groupState->rotationRad = normalizeAngle(initial.state.rotationRad + deltaRotation);
+      const float vx = initial.state.cx - pivotX;
+      const float vy = initial.state.cy - pivotY;
+      groupState->cx = pivotX + vx * cosD - vy * sinD;
+      groupState->cy = pivotY + vx * sinD + vy * cosD;
+      if (m_wayland != nullptr) {
+        desktop_widgets::clampStateToOutput(*m_wayland, *groupState, initial.intrinsicWidth, initial.intrinsicHeight);
+      }
+    }
   } else if (m_drag.mode == DragMode::Scale) {
     // Resize the widget's box tile. The opposite corner stays fixed (Alt anchors the center).
     // Snapping quantizes the box width/height to whole grid cells; content re-fits the box.
@@ -2078,8 +2261,8 @@ void DesktopWidgetsEditor::updateDrag() {
     const float rot = m_drag.initialState.rotationRad;
     const float cosR = std::cos(rot);
     const float sinR = std::sin(rot);
-    const float halfW0 = std::max(0.5f, m_drag.intrinsicWidth * 0.5f);
-    const float halfH0 = std::max(0.5f, m_drag.intrinsicHeight * 0.5f);
+    const float halfW0 = std::max(0.5F, m_drag.intrinsicWidth * 0.5F);
+    const float halfH0 = std::max(0.5F, m_drag.intrinsicHeight * 0.5F);
 
     float anchorX = m_drag.initialState.cx;
     float anchorY = m_drag.initialState.cy;
@@ -2099,8 +2282,8 @@ void DesktopWidgetsEditor::updateDrag() {
     // Corner-anchored resize uses the signed projection along the corner's direction so dragging
     // past the fixed anchor clamps to the minimum size instead of flipping sign and growing again.
     // Center-anchored (Alt) resize grows symmetrically in either direction, so it uses the magnitude.
-    float boxW = m_altHeld ? std::abs(localX) * 2.0f : signs.x * localX;
-    float boxH = m_altHeld ? std::abs(localY) * 2.0f : signs.y * localY;
+    float boxW = m_altHeld ? std::abs(localX) * 2.0F : signs.x * localX;
+    float boxH = m_altHeld ? std::abs(localY) * 2.0F : signs.y * localY;
 
     const float cell = static_cast<float>(std::max(1, m_snapshot.grid.cellSize));
     boxW = std::max(cell, boxW);
@@ -2111,29 +2294,59 @@ void DesktopWidgetsEditor::updateDrag() {
     }
 
     if (lockscreen_login_box::isLoginBoxWidget(*state)) {
-      float screenWidth = 1920.0f;
+      float screenWidth = 1920.0F;
       if (OverlaySurface* surface = findSurfaceForWidget(m_drag.widgetId);
           surface != nullptr && surface->surface != nullptr) {
         screenWidth = static_cast<float>(surface->surface->width());
       }
-      lockscreen_login_box::clampPanelSize(screenWidth, boxW, boxH);
+      const lockscreen_login_box::LoginBoxStyle style = lockscreen_login_box::resolveStyle(state->settings);
+      lockscreen_login_box::clampPanelSize(
+          screenWidth, boxW, boxH, style.layout, style.showSessionButtons,
+          lockscreen_login_box::styleShowsInfoExtras(style)
+      );
+      // Login box height follows chrome; scale is width-oriented.
+      boxH = lockscreen_login_box::defaultPanelHeight(
+          style.layout, style.showSessionButtons, lockscreen_login_box::styleShowsInfoExtras(style)
+      );
     }
 
     if (!m_altHeld) {
-      const float centerLocalX = signs.x * boxW * 0.5f;
-      const float centerLocalY = signs.y * boxH * 0.5f;
+      const float centerLocalX = signs.x * boxW * 0.5F;
+      const float centerLocalY = signs.y * boxH * 0.5F;
       state->cx = anchorX + cosR * centerLocalX - sinR * centerLocalY;
       state->cy = anchorY + sinR * centerLocalX + cosR * centerLocalY;
     }
     state->boxWidth = boxW;
     state->boxHeight = boxH;
+
+    const float primaryW0 = std::max(1.0F, m_drag.intrinsicWidth);
+    const float primaryH0 = std::max(1.0F, m_drag.intrinsicHeight);
+    const float scaleX = boxW / primaryW0;
+    const float scaleY = boxH / primaryH0;
+    for (const auto& [groupId, initial] : m_drag.groupInitialStates) {
+      DesktopWidgetState* groupState = findWidgetState(groupId);
+      if (groupState == nullptr) {
+        continue;
+      }
+      const float memberW0 = std::max(1.0F, initial.intrinsicWidth);
+      const float memberH0 = std::max(1.0F, initial.intrinsicHeight);
+      groupState->boxWidth = std::max(cell, memberW0 * scaleX);
+      groupState->boxHeight = std::max(cell, memberH0 * scaleY);
+      groupState->cx = anchorX + (initial.state.cx - anchorX) * scaleX;
+      groupState->cy = anchorY + (initial.state.cy - anchorY) * scaleY;
+      if (m_wayland != nullptr) {
+        desktop_widgets::clampStateToOutput(
+            *m_wayland, *groupState, std::max(1.0F, groupState->boxWidth), std::max(1.0F, groupState->boxHeight)
+        );
+      }
+    }
   }
 
   float clampWidth = m_drag.intrinsicWidth;
   float clampHeight = m_drag.intrinsicHeight;
   if (m_drag.mode == DragMode::Scale) {
-    clampWidth = std::max(1.0f, state->boxWidth);
-    clampHeight = std::max(1.0f, state->boxHeight);
+    clampWidth = std::max(1.0F, state->boxWidth);
+    clampHeight = std::max(1.0F, state->boxHeight);
   }
 
   if (m_wayland != nullptr) {
@@ -2149,6 +2362,12 @@ void DesktopWidgetsEditor::updateDrag() {
   // re-fitted crisply once, on release, in finishDrag()); otherwise just reposition the views.
   if (m_drag.mode == DragMode::Scale) {
     applyScaleDragPreview(*state);
+    for (const auto& [groupId, initial] : m_drag.groupInitialStates) {
+      (void)initial;
+      if (DesktopWidgetState* groupState = findWidgetState(groupId); groupState != nullptr) {
+        applyScaleDragPreview(*groupState);
+      }
+    }
   } else {
     updateViewTransforms();
   }
@@ -2157,8 +2376,8 @@ void DesktopWidgetsEditor::updateDrag() {
   if (dragSurfaceForRedraw != nullptr && dragSurfaceForRedraw->surface != nullptr) {
     dragSurfaceForRedraw->surface->requestRedraw();
   }
-  for (const auto& [groupId, initialState] : m_drag.groupInitialStates) {
-    (void)initialState;
+  for (const auto& [groupId, initial] : m_drag.groupInitialStates) {
+    (void)initial;
     if (OverlaySurface* groupSurface = findSurfaceForWidget(groupId);
         groupSurface != nullptr && groupSurface->surface != nullptr && groupSurface != dragSurfaceForRedraw) {
       groupSurface->surface->requestRedraw();
@@ -2170,6 +2389,22 @@ void DesktopWidgetsEditor::finishDrag() {
   const DragMode mode = m_drag.mode;
   const std::string widgetId = m_drag.widgetId;
   const bool rebuildOnFinish = m_drag.rebuildOnFinish;
+  const auto groupIds = [&] {
+    std::vector<std::string> ids;
+    ids.reserve(m_drag.groupInitialStates.size());
+    for (const auto& [id, initial] : m_drag.groupInitialStates) {
+      (void)initial;
+      ids.push_back(id);
+    }
+    return ids;
+  }();
+
+  if (mode == DragMode::Lasso) {
+    finishLassoSelection();
+    m_drag = {};
+    return;
+  }
+
   m_drag = {};
 
   if (mode == DragMode::Scale && !widgetId.empty()) {
@@ -2181,6 +2416,13 @@ void DesktopWidgetsEditor::finishDrag() {
     if (DesktopWidgetState* state = findWidgetState(widgetId); state != nullptr) {
       if (EditorWidgetView* view = findView(widgetId); view != nullptr) {
         applyViewState(*view, *state, true);
+      }
+    }
+    for (const std::string& groupId : groupIds) {
+      if (DesktopWidgetState* groupState = findWidgetState(groupId); groupState != nullptr) {
+        if (EditorWidgetView* groupView = findView(groupId); groupView != nullptr) {
+          applyViewState(*groupView, *groupState, true);
+        }
       }
     }
     updateViewTransforms();
@@ -2248,7 +2490,8 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Button:
     surface->inputDispatcher.pointerButton(
-        static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
+        event.time, event.touch
     );
     if (!event.pressed && m_drag.mode != DragMode::None && event.button == BTN_LEFT) {
       finishDrag();
@@ -2273,69 +2516,51 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
   return true;
 }
 
-void DesktopWidgetsEditor::onKeyboardEvent(const KeyboardEvent& event) {
+void DesktopWidgetsEditor::onKeyboardModifiers(std::uint32_t modifiers) {
   if (!m_open) {
     return;
   }
 
-  if (!event.preedit) {
-    const bool shiftFromMask = (event.modifiers & KeyMod::Shift) != 0;
-    if (event.sym == XKB_KEY_Shift_L) {
-      m_leftShiftHeld = event.pressed;
-    } else if (event.sym == XKB_KEY_Shift_R) {
-      m_rightShiftHeld = event.pressed;
-    }
+  m_shiftHeld = (modifiers & KeyMod::Shift) != 0;
+  m_ctrlHeld = (modifiers & KeyMod::Ctrl) != 0;
+  m_altHeld = (modifiers & KeyMod::Alt) != 0;
+}
 
-    // wl_keyboard.modifiers is delivered separately from key up/down, so the
-    // modifier bit on a Shift key event can lag by one transition. Track the
-    // physical Shift keys directly and only fall back to the mask when we have
-    // no concrete Shift key state yet.
-    m_shiftHeld = m_leftShiftHeld || m_rightShiftHeld;
-    if (!m_shiftHeld && event.sym != XKB_KEY_Shift_L && event.sym != XKB_KEY_Shift_R) {
-      m_shiftHeld = shiftFromMask;
-    }
-
-    const bool ctrlFromMask = (event.modifiers & KeyMod::Ctrl) != 0;
-    if (event.sym == XKB_KEY_Control_L) {
-      m_leftCtrlHeld = event.pressed;
-    } else if (event.sym == XKB_KEY_Control_R) {
-      m_rightCtrlHeld = event.pressed;
-    }
-    m_ctrlHeld = m_leftCtrlHeld || m_rightCtrlHeld;
-    if (!m_ctrlHeld && event.sym != XKB_KEY_Control_L && event.sym != XKB_KEY_Control_R) {
-      m_ctrlHeld = ctrlFromMask;
-    }
-
-    const bool altFromMask = (event.modifiers & KeyMod::Alt) != 0;
-    if (event.sym == XKB_KEY_Alt_L) {
-      m_leftAltHeld = event.pressed;
-    } else if (event.sym == XKB_KEY_Alt_R) {
-      m_rightAltHeld = event.pressed;
-    }
-    m_altHeld = m_leftAltHeld || m_rightAltHeld;
-    if (!m_altHeld && event.sym != XKB_KEY_Alt_L && event.sym != XKB_KEY_Alt_R) {
-      m_altHeld = altFromMask;
-    }
+bool DesktopWidgetsEditor::onKeyboardEvent(const KeyboardEvent& event) {
+  if (!m_open || m_wayland == nullptr) {
+    return false;
   }
 
-  for (auto& surface : m_surfaces) {
-    if (surface->selectPopup != nullptr && surface->selectPopup->isSelectDropdownOpen()) {
-      surface->selectPopup->onKeyboardEvent(event);
-      return;
-    }
+  wl_surface* keyboardSurface = m_wayland->lastKeyboardSurface();
+  if (keyboardSurface == nullptr) {
+    return false;
   }
 
-  InputArea* focused = nullptr;
-  for (auto& surface : m_surfaces) {
-    if (surface->pointerInside) {
-      surface->inputDispatcher.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);
-      focused = surface->inputDispatcher.focusedArea();
-      break;
+  OverlaySurface* keySurface = findSurface(keyboardSurface);
+  if (keySurface == nullptr) {
+    for (auto& surface : m_surfaces) {
+      if (surface->selectPopup != nullptr
+          && surface->selectPopup->isSelectDropdownOpen()
+          && surface->selectPopup->wlSurface() == keyboardSurface) {
+        keySurface = surface.get();
+        break;
+      }
     }
   }
+  if (keySurface == nullptr) {
+    return false;
+  }
+
+  if (keySurface->selectPopup != nullptr && keySurface->selectPopup->isSelectDropdownOpen()) {
+    keySurface->selectPopup->onKeyboardEvent(event);
+    return true;
+  }
+
+  keySurface->inputDispatcher.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);
+  InputArea* focused = keySurface->inputDispatcher.focusedArea();
 
   if (!event.pressed || event.preedit) {
-    return;
+    return true;
   }
 
   if (focused != nullptr) {
@@ -2344,17 +2569,17 @@ void DesktopWidgetsEditor::onKeyboardEvent(const KeyboardEvent& event) {
         surface->inputDispatcher.setFocus(nullptr);
       }
     }
-    return;
+    return true;
   }
 
   if (KeybindMatcher::matches(KeybindAction::Cancel, event.sym, event.modifiers)) {
     requestExit();
-    return;
+    return true;
   }
 
   if (KeySymbol::isBackspaceOrDelete(event.sym)) {
     removeSelectedWidget();
-    return;
+    return true;
   }
 
   if ((event.modifiers & KeyMod::Ctrl) != 0) {
@@ -2363,14 +2588,14 @@ void DesktopWidgetsEditor::onKeyboardEvent(const KeyboardEvent& event) {
         || event.utf32 == static_cast<std::uint32_t>('c')
         || event.utf32 == static_cast<std::uint32_t>('C')) {
       copySelectedWidgets();
-      return;
+      return true;
     }
     if (event.sym == XKB_KEY_v
         || event.sym == XKB_KEY_V
         || event.utf32 == static_cast<std::uint32_t>('v')
         || event.utf32 == static_cast<std::uint32_t>('V')) {
       pasteWidgets();
-      return;
+      return true;
     }
   }
 
@@ -2380,7 +2605,10 @@ void DesktopWidgetsEditor::onKeyboardEvent(const KeyboardEvent& event) {
       || event.utf32 == static_cast<std::uint32_t>('G')) {
     m_snapshot.grid.visible = !m_snapshot.grid.visible;
     requestLayout();
+    return true;
   }
+
+  return true;
 }
 
 void DesktopWidgetsEditor::onOutputChange() {
@@ -2414,22 +2642,11 @@ void DesktopWidgetsEditor::onSecondTick() {
 }
 
 void DesktopWidgetsEditor::releaseWallpaperPreview(OverlaySurface& surface) {
-  if (surface.wallpaperPreviewTexture.id == 0) {
-    surface.wallpaperPreviewLoadedPath.clear();
-    return;
-  }
-
-  const std::string& releasePath = surface.wallpaperPreviewLoadedPath;
-  if (m_textureCache != nullptr && m_textureCache->shared()) {
-    if (!releasePath.empty()) {
-      m_textureCache->release(surface.wallpaperPreviewTexture, releasePath);
-    }
-  } else if (m_renderContext != nullptr) {
-    m_renderContext->backend().makeCurrentNoSurface();
-    m_renderContext->textureManager().unload(surface.wallpaperPreviewTexture);
-  }
-  surface.wallpaperPreviewTexture = {};
+  surface.wallpaperPreviewLease.reset();
+  surface.wallpaperPreviewPendingLease.reset();
   surface.wallpaperPreviewLoadedPath.clear();
+  surface.wallpaperPreviewPendingPath.clear();
+  surface.wallpaperPreviewFailedPath.clear();
 }
 
 void DesktopWidgetsEditor::updateWallpaperPreview(OverlaySurface& surface) {
@@ -2443,7 +2660,7 @@ void DesktopWidgetsEditor::updateWallpaperPreview(OverlaySurface& surface) {
 
   const auto width = static_cast<float>(surface.surface->width());
   const auto height = static_cast<float>(surface.surface->height());
-  surface.wallpaperPreview->setPosition(0.0f, 0.0f);
+  surface.wallpaperPreview->setPosition(0.0F, 0.0F);
   surface.wallpaperPreview->setSize(width, height);
 
   const std::string& path = surface.wallpaperPreviewPath;
@@ -2451,47 +2668,65 @@ void DesktopWidgetsEditor::updateWallpaperPreview(OverlaySurface& surface) {
     return;
   }
 
-  Color color = rgba(0.0f, 0.0f, 0.0f, 1.0f);
+  Color color = rgba(0.0F, 0.0F, 0.0F, 1.0F);
   if (parseColorWallpaperPath(path, color)) {
-    if (surface.wallpaperPreviewTexture.id != 0) {
-      releaseWallpaperPreview(surface);
-    }
+    releaseWallpaperPreview(surface);
     surface.wallpaperPreview->setSources(
-        WallpaperSourceKind::Color, {}, color, WallpaperSourceKind::Image, {}, rgba(0.0f, 0.0f, 0.0f, 1.0f), 0.0f, 0.0f,
-        0.0f, 0.0f
+        WallpaperSourceKind::Color, {}, color, WallpaperSourceKind::Image, {}, rgba(0.0F, 0.0F, 0.0F, 1.0F), 0.0F, 0.0F,
+        0.0F, 0.0F
     );
-    surface.wallpaperPreview->setTransition(WallpaperTransition::Fade, 0.0f, TransitionParams{});
+    surface.wallpaperPreview->setTransition(WallpaperTransition::Fade, 0.0F, TransitionParams{});
     return;
   }
 
-  const bool needsReload = surface.wallpaperPreviewTexture.id == 0 || surface.wallpaperPreviewLoadedPath != path;
-  TextureHandle texture = surface.wallpaperPreviewTexture;
-  if (needsReload) {
-    if (m_textureCache != nullptr) {
-      texture = m_textureCache->acquire(path);
-      if (texture.id == 0 && !m_textureCache->shared()) {
-        m_renderContext->backend().makeCurrentNoSurface();
-        texture = m_renderContext->textureManager().loadFromFile(path, 0, true);
-      }
-    } else {
-      m_renderContext->backend().makeCurrentNoSurface();
-      texture = m_renderContext->textureManager().loadFromFile(path, 0, true);
+  TextureCoverage coverage;
+  if (m_wayland != nullptr) {
+    if (const WaylandOutput* output = desktop_widgets::findOutputByKey(*m_wayland, surface.outputName);
+        output != nullptr) {
+      coverage = wallpaperTextureCoverage(m_wayland->outputs(), output->name, surface.wallpaperPreview->fillMode());
+    }
+  }
+  surface.wallpaperPreviewLease.setCoverage(coverage);
+  surface.wallpaperPreviewPendingLease.setCoverage(coverage);
+
+  if (m_textureCache != nullptr
+      && path != surface.wallpaperPreviewLoadedPath
+      && path != surface.wallpaperPreviewPendingPath
+      && path != surface.wallpaperPreviewFailedPath) {
+    OverlaySurface* surfacePtr = &surface;
+    surface.wallpaperPreviewPendingLease = m_textureCache->acquire(
+        SharedTextureRequest{.path = path, .coverage = coverage}, &m_renderContext->backend(), [surfacePtr] {
+          if (surfacePtr->surface != nullptr) {
+            surfacePtr->surface->requestUpdate();
+          }
+        }
+    );
+    surface.wallpaperPreviewPendingPath = path;
+  }
+
+  if (!surface.wallpaperPreviewPendingLease.empty()) {
+    if (surface.wallpaperPreviewPendingLease.texture().id != 0) {
+      surface.wallpaperPreviewLease = std::move(surface.wallpaperPreviewPendingLease);
+      surface.wallpaperPreviewLoadedPath = std::move(surface.wallpaperPreviewPendingPath);
+      surface.wallpaperPreviewPendingPath.clear();
+    } else if (surface.wallpaperPreviewPendingLease.failed()) {
+      Logger(m_profile.logSection.data())
+          .warn("{} widgets editor: failed to load wallpaper preview {}", m_profile.logSection, path);
+      surface.wallpaperPreviewPendingLease.reset();
+      surface.wallpaperPreviewFailedPath = std::move(surface.wallpaperPreviewPendingPath);
+      surface.wallpaperPreviewPendingPath.clear();
     }
   }
 
+  const TextureHandle texture = surface.wallpaperPreviewLease.texture();
   if (texture.id == 0) {
     return;
   }
 
-  if (needsReload && surface.wallpaperPreviewTexture.id != 0 && surface.wallpaperPreviewLoadedPath != path) {
-    releaseWallpaperPreview(surface);
-  }
-  surface.wallpaperPreviewTexture = texture;
-  surface.wallpaperPreviewLoadedPath = path;
   surface.wallpaperPreview->setTextures(
-      texture.id, {}, static_cast<float>(texture.width), static_cast<float>(texture.height), 0.0f, 0.0f
+      texture.id, {}, static_cast<float>(texture.width), static_cast<float>(texture.height), 0.0F, 0.0F
   );
-  surface.wallpaperPreview->setTransition(WallpaperTransition::Fade, 0.0f, TransitionParams{});
+  surface.wallpaperPreview->setTransition(WallpaperTransition::Fade, 0.0F, TransitionParams{});
 }
 
 void DesktopWidgetsEditor::requestLayout() {

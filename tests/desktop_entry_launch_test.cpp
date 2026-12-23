@@ -1,4 +1,5 @@
 #include "system/desktop_entry_launch.h"
+#include "tests/test_check.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -9,35 +10,11 @@
 
 namespace {
 
-  bool expect(bool condition, const char* message) {
-    if (!condition) {
-      std::fprintf(stderr, "desktop_entry_launch_test: %s\n", message);
-    }
-    return condition;
-  }
-
-  bool expectArgs(
-      const std::optional<desktop_entry_launch::PreparedCommand>& command, const std::vector<std::string>& expected,
-      const char* message
+  void checkArgs(
+      const std::optional<desktop_entry_launch::PreparedCommand>& command, const std::vector<std::string>& expected
   ) {
-    if (!expect(command.has_value(), message)) {
-      return false;
-    }
-    if (command->args == expected) {
-      return true;
-    }
-
-    std::fprintf(stderr, "desktop_entry_launch_test: %s\n", message);
-    std::fprintf(stderr, "  expected:");
-    for (const auto& arg : expected) {
-      std::fprintf(stderr, " [%s]", arg.c_str());
-    }
-    std::fprintf(stderr, "\n  actual:");
-    for (const auto& arg : command->args) {
-      std::fprintf(stderr, " [%s]", arg.c_str());
-    }
-    std::fprintf(stderr, "\n");
-    return false;
+    TEST_CHECK(command.has_value());
+    TEST_CHECK(command->args == expected);
   }
 
   std::string makeExecutableFixture() {
@@ -76,30 +53,48 @@ namespace {
 } // namespace
 
 int main() {
-  bool ok = true;
+  checkArgs(desktop_entry_launch::prepareCommand("Telegram -- %U", false), {"Telegram", "--"});
 
-  ok = expectArgs(
-           desktop_entry_launch::prepareCommand("sample --name %% --file %f --url %U --keep", false),
-           {"sample", "--name", "%", "--file", "--url", "--keep"}, "field codes should be removed"
-       )
-      && ok;
+  checkArgs(
+      desktop_entry_launch::prepareCommand("sample --name %% --file %f --url %U --keep", false),
+      {"sample", "--name", "%", "--file", "--url", "--keep"}
+  );
 
-  ok = expectArgs(
-           desktop_entry_launch::prepareCommand("sample --title \"Hello World\" --single 'Two Words'", false),
-           {"sample", "--title", "Hello World", "--single", "Two Words"}, "quoted arguments should stay together"
-       )
-      && ok;
+  checkArgs(
+      desktop_entry_launch::prepareCommand("sample --title \"Hello World\" --single 'Two Words'", false),
+      {"sample", "--title", "Hello World", "--single", "Two Words"}
+  );
+
+  checkArgs(
+      desktop_entry_launch::prepareCommand(R"(/bin/sh -c "\\$SHELL -i -c scrcpy")", false),
+      {"/bin/sh", "-c", "$SHELL -i -c scrcpy"}
+  );
+
+  checkArgs(
+      desktop_entry_launch::prepareCommand("SAL_USE_VCLPLUGIN=gtk3 libreoffice --writer %U", false),
+      {"env", "SAL_USE_VCLPLUGIN=gtk3", "libreoffice", "--writer"}
+  );
+
+  checkArgs(
+      desktop_entry_launch::prepareCommand("FOO=\"a b\" _BAR1=2 sample --opt=value", false),
+      {"env", "FOO=a b", "_BAR1=2", "sample", "--opt=value"}
+  );
+
+  TEST_CHECK(!desktop_entry_launch::prepareCommand("FOO=bar", false).has_value());
 
   desktop_entry_launch::PrepareOptions terminalOptions;
   const std::string fakeTerminal = makeExecutableFixture();
   terminalOptions.terminalCandidates = {"missing-terminal-candidate", fakeTerminal};
-  ok = expectArgs(
-           desktop_entry_launch::prepareCommand("sample --flag", true, terminalOptions),
-           {fakeTerminal, "-e", "sh", "-lc", "sample --flag"},
-           "terminal candidates should use the first executable candidate"
-       )
-      && ok;
+  const auto fakeTerminalCommand = desktop_entry_launch::prepareCommand("sample --flag", true, terminalOptions);
   std::remove(fakeTerminal.c_str());
+  checkArgs(fakeTerminalCommand, {fakeTerminal, "-e", "sh", "-lc", "sample --flag"});
+
+  // Terminal candidates keep literal backslashes inside double quotes.
+  const std::string backslashTerminal = makeExecutableFixture();
+  terminalOptions.terminalCandidates = {backslashTerminal + R"( --title "a\\b")"};
+  const auto backslashCommand = desktop_entry_launch::prepareCommand("sample", true, terminalOptions);
+  std::remove(backslashTerminal.c_str());
+  checkArgs(backslashCommand, {backslashTerminal, "--title", R"(a\\b)", "-e", "sh", "-lc", "sample"});
 
   const char* oldPathRaw = std::getenv("PATH");
   const bool hadOldPath = oldPathRaw != nullptr;
@@ -110,12 +105,7 @@ int main() {
     setenv("PATH", (fakeTerminalDir + ":" + oldPath).c_str(), 1);
   }
   terminalOptions.terminalCandidates = {"gnome-terminal"};
-  ok = expectArgs(
-           desktop_entry_launch::prepareCommand("sample --flag", true, terminalOptions),
-           {"gnome-terminal", "--", "sh", "-lc", "sample --flag"},
-           "gnome-style terminals should use -- before the shell command"
-       )
-      && ok;
+  const auto gnomeTerminalCommand = desktop_entry_launch::prepareCommand("sample --flag", true, terminalOptions);
   if (hadOldPath) {
     setenv("PATH", oldPath.c_str(), 1);
   } else {
@@ -123,20 +113,28 @@ int main() {
   }
   std::remove(fakeGnomeTerminal.c_str());
   rmdir(fakeTerminalDir.c_str());
+  checkArgs(gnomeTerminalCommand, {"gnome-terminal", "--", "sh", "-lc", "sample --flag"});
 
   desktop_entry_launch::PrepareOptions noTerminalDiscovery;
   noTerminalDiscovery.useSystemTerminalDiscovery = false;
-  ok = expect(
-           !desktop_entry_launch::prepareCommand("sample --flag", true, noTerminalDiscovery).has_value(),
-           "terminal preparation should fail when discovery is disabled and no candidates are provided"
-       )
-      && ok;
+  TEST_CHECK(!desktop_entry_launch::prepareCommand("sample --flag", true, noTerminalDiscovery).has_value());
 
-  ok = expect(
-           !desktop_entry_launch::prepareCommand(" %f %U ", false).has_value(),
-           "field-code-only command should not prepare an empty argv"
-       )
-      && ok;
+  TEST_CHECK(!desktop_entry_launch::prepareCommand(" %f %U ", false).has_value());
 
-  return ok ? 0 : 1;
+  const std::vector<std::string> terminalArgs{"ghostty", "-e", "sh", "-lc", R"(echo "a b" 'c')"};
+  checkArgs(
+      desktop_entry_launch::wrapCommand("niri msg action spawn -- $CMD", terminalArgs),
+      {"niri", "msg", "action", "spawn", "--", "ghostty", "-e", "sh", "-lc", R"(echo "a b" 'c')"}
+  );
+  // Quoted placeholders hand the shell a string that re-parses to the same argv.
+  checkArgs(
+      desktop_entry_launch::wrapCommand(R"(sh -c "exec $CMD")", terminalArgs),
+      {"sh", "-c", R"(exec 'ghostty' '-e' 'sh' '-lc' 'echo "a b" '\''c'\''')"}
+  );
+  checkArgs(
+      desktop_entry_launch::wrapCommand("sh -c 'exec $CMD'", terminalArgs),
+      {"sh", "-c", R"(exec 'ghostty' '-e' 'sh' '-lc' 'echo "a b" '\''c'\''')"}
+  );
+
+  return 0;
 }

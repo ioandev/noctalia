@@ -13,37 +13,28 @@ class Label;
 class CustomButtonWidget : public Widget {
 public:
   struct Options {
-    std::string glyph;
+    std::string glyph = "heart";
+    std::string customImage;
+    bool customImageColorize = false;
     std::string label;
     std::string tooltip;
-    std::string command;
-    std::string rightCommand;
-    std::string middleCommand;
-    std::string scrollUpCommand;
-    std::string scrollDownCommand;
-    bool enableScroll = true;
-    WidgetCustomImage customImage;
+    GlyphPosition glyphPosition = GlyphPosition::Before;
+    bool peek = false;
+    int peekDelayMs = kBarRevealDelayMs;
   };
 
-  explicit CustomButtonWidget(Options options);
+  explicit CustomButtonWidget(const Options& options);
 
   void create() override;
-  [[nodiscard]] bool reservesMiddleClick() const noexcept override;
 
 private:
   void doLayout(Renderer& renderer, float containerWidth, float containerHeight) override;
-  void executeCommand(const std::string& command) const;
 
   std::string m_glyphName;
   std::string m_labelText;
   std::string m_tooltip;
-  std::string m_command;
-  std::string m_rightCommand;
-  std::string m_middleCommand;
-  std::string m_scrollUpCommand;
-  std::string m_scrollDownCommand;
-  bool m_enableScroll = true;
   WidgetCustomImage m_customImage;
+  GlyphPosition m_glyphPosition = GlyphPosition::Before;
   InputArea* m_area = nullptr;
   Glyph* m_glyph = nullptr;
   Image* m_image = nullptr;

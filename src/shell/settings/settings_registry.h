@@ -2,6 +2,8 @@
 
 #include "config/config_types.h"
 #include "core/input/key_chord.h"
+#include "theme/builtin_templates.h"
+#include "ui/controls/button.h"
 #include "ui/controls/color_swatch_preview.h"
 #include "ui/palette.h"
 
@@ -27,21 +29,25 @@ namespace settings {
     Wallpaper,
     Templates,
     Desktop,
+    LockScreen,
     Dock,
     Panels,
     Launcher,
     ControlCenter,
     Notifications,
     Osd,
+    Screenshot,
     Shell,
     Keybinds,
     Security,
     System,
     Services,
     Location,
+    Calendar,
     Power,
     Hooks,
     Niri,
+    Umbriel,
     Bar,
     Plugins,
   };
@@ -64,8 +70,18 @@ namespace settings {
     std::string value;
     std::string label;
     std::string description;
+    std::string group;
     ColorSwatchPreview preview = {};
     std::string tooltip;
+    std::string icon;
+  };
+
+  // A bindable IPC command for the gesture action picker. `argsSpec` is the registry's argument
+  // spec ("<id> [context]"), used for the argument field's placeholder and to decide whether the
+  // row needs one at all. It is deliberately not part of the option label.
+  struct GestureActionOption {
+    SelectOption option;
+    std::string argsSpec;
   };
 
   enum class SelectValueType : std::uint8_t {
@@ -78,9 +94,10 @@ namespace settings {
     std::vector<SelectOption> options;
     std::string selectedValue;
     bool clearOnEmpty = false;
-    bool segmented = false;                              // render as Segmented pill group instead of dropdown Select
+    bool allowEmptySelection = false; // empty selectedValue shows a cleared select (no matching option)
+    bool segmented = false;           // render as Segmented pill group instead of dropdown Select
     SelectValueType valueType = SelectValueType::String; // storage type for option values
-    float preferredWidth = 0.0f;                         // 0 = default settings dropdown width
+    float preferredWidth = 0.0F;                         // 0 = default settings dropdown width
     std::vector<std::string> linkedPath;                 // companion path for groupedCommit / override reset
     std::function<std::vector<std::pair<std::vector<std::string>, ConfigOverrideValue>>(
         std::string_view selectedValue, const std::vector<std::string>& primaryPath
@@ -93,18 +110,20 @@ namespace settings {
     std::string selectedValue;
     std::string placeholder;
     std::string emptyText;
-    float preferredHeight = 240.0f;
+    float preferredHeight = 240.0F;
+    // When set, replaces the default commit for the setting path.
+    std::function<void(const std::string&)> onSelect;
+    // Keep the picker open after a pick so options can be tried one after another.
+    bool keepOpenOnSelect = false;
   };
 
   struct SliderSetting {
     SliderSetting() = default;
-    template <
-        typename Value, typename MinValue, typename MaxValue, typename Step,
-        typename = std::enable_if_t<
-            std::is_arithmetic_v<Value>
-            && std::is_arithmetic_v<MinValue>
-            && std::is_arithmetic_v<MaxValue>
-            && std::is_arithmetic_v<Step>>>
+    template <typename Value, typename MinValue, typename MaxValue, typename Step>
+      requires(std::is_arithmetic_v<Value>
+               && std::is_arithmetic_v<MinValue>
+               && std::is_arithmetic_v<MaxValue>
+               && std::is_arithmetic_v<Step>)
     SliderSetting(Value valueIn, MinValue minValueIn, MaxValue maxValueIn, Step stepIn, bool integerValueIn)
         : value(static_cast<double>(valueIn)), minValue(static_cast<double>(minValueIn)),
           maxValue(static_cast<double>(maxValueIn)), step(static_cast<double>(stepIn)), integerValue(integerValueIn) {}
@@ -126,6 +145,9 @@ namespace settings {
     // to commit atomically alongside it. Use for cross-field constraints (e.g. linked sliders).
     std::function<std::vector<std::pair<std::vector<std::string>, ConfigOverrideValue>>(double committedValue)>
         linkedCommit;
+    // Optional: called with every value while the user adjusts the slider, before the single
+    // commit on release. Use to apply a cheap live preview of the setting.
+    std::function<void(double value)> preview;
   };
 
   /// Dual-thumb slider for a low/high pair on one axis. `entry.path` is the low (e.g. activity)
@@ -150,7 +172,7 @@ namespace settings {
   struct TextSetting {
     std::string value;
     std::string placeholder;
-    float width = 0.0f; // 0 = use default
+    float width = 0.0F; // 0 = use default
     TextSettingBrowseMode browseMode = TextSettingBrowseMode::None;
     /// When browseMode == OpenFile, optional filter (e.g. `{".wav", ".ogg"}`); empty allows any file.
     std::vector<std::string> browseFileExtensions;
@@ -185,11 +207,19 @@ namespace settings {
     std::string valueSuffix;
   };
 
+  /// Integer stepper with a trailing px / % unit toggle. Pixels commit as an integer, percentages as
+  /// an "N%" string. Switching units keeps the number, clamped to the new unit's range.
+  struct LengthSetting {
+    LengthSpec value;
+    int maxPixels = 100;
+    int maxPercent = 100;
+  };
+
   struct ListSetting {
     std::vector<std::string> items;
-    // When non-empty, the add UI presents a Select limited to these options (minus already-added values)
-    // instead of a free-form text input, and row labels resolve to the option's friendly label.
-    // Useful when the catalog of valid values is known.
+    // When non-empty, the add UI opens a searchable picker limited to these options (minus
+    // already-added values) instead of a free-form text input, and row labels resolve to the
+    // option's friendly label. Useful when the catalog of valid values is known.
     std::vector<SelectOption> suggestedOptions;
   };
 
@@ -231,7 +261,7 @@ namespace settings {
   };
 
   struct TemplateGridSetting {
-    std::vector<SelectOption> options;
+    std::vector<noctalia::theme::AvailableTemplate> options;
     std::vector<std::string> selectedValues;
     std::string emptyText;
   };
@@ -240,6 +270,7 @@ namespace settings {
     std::string label;
     std::function<void()> action;
     std::string glyph;
+    ButtonVariant variant = ButtonVariant::Default;
   };
 
   struct ColorSpecPickerSetting {
@@ -250,11 +281,20 @@ namespace settings {
     std::string noneLabel;
   };
 
+  // One bindable gesture. `configured` is the stored binding, empty when it inherits; `defaultAction`
+  // is what runs when it does, shown in the picker so "unset" never reads as "does nothing".
+  struct GestureActionSetting {
+    std::string gestureKey;
+    std::string configured;
+    std::string defaultAction;
+  };
+
   using SettingControl = std::variant<
       ToggleSetting, SelectSetting, SliderSetting, RangeSliderSetting, TextSetting, OptionalNumberSetting,
-      OptionalStepperSetting, StepperSetting, ListSetting, ShortcutListSetting, KeybindListSetting,
-      SessionPanelActionsSetting, IdleBehaviorsSetting, NotificationFiltersSetting, MultiSelectSetting,
-      TemplateGridSetting, ButtonSetting, ColorSpecPickerSetting, SearchPickerSetting>;
+      OptionalStepperSetting, StepperSetting, LengthSetting, ListSetting, StringMapSetting, ShortcutListSetting,
+      KeybindListSetting, SessionPanelActionsSetting, IdleBehaviorsSetting, NotificationFiltersSetting,
+      MultiSelectSetting, TemplateGridSetting, ButtonSetting, ColorSpecPickerSetting, SearchPickerSetting,
+      GestureActionSetting>;
 
   // Visibility predicate, evaluated against the same Config the registry was built from
   // (the registry rebuilds on every config change). Capture snapshot values or read the
@@ -277,11 +317,16 @@ namespace settings {
   struct RegistryEnvironment {
     bool niriBackdropSupported = false;             // hide niri backdrop entries when false
     bool niriOverviewTypeToLaunchSupported = false; // show niri-only type-to-launch integration
-    bool screencopySupported = false;               // lockscreen blurred desktop + screenshot features
-    bool ddcutilAvailable = false;                  // disable ddcutil toggle when ddcutil is not on PATH
-    bool gammaControlAvailable = false;             // hide night-light entries when gamma control is unavailable
-    bool greeterSyncAvailable = false;              // hide greeter appearance sync when greeter is not installed
-    std::vector<SelectOption> availableOutputs;     // monitor selectors available on this machine
+    bool umbrielOverviewTypeToLaunchSupported = false;
+    bool niriOverviewCloseOnLaunchSupported = false;
+    bool umbrielOverviewCloseOnLaunchSupported = false;
+    bool screencopySupported = false;           // lockscreen blurred desktop + screenshot features
+    bool backgroundEffectBlurSupported = false; // hide compositor blur toggles without ext-background-effect-v1
+    bool ddcutilAvailable = false;              // disable ddcutil toggle when ddcutil is not on PATH
+    bool systemdUserManaged = false;            // disable systemd app launching when the shell is not a user unit
+    bool gammaControlAvailable = false;         // hide night-light entries when gamma control is unavailable
+    bool greeterSyncAvailable = false;          // hide greeter appearance sync when greeter is not installed
+    std::vector<SelectOption> availableOutputs; // monitor selectors available on this machine
     bool batteryAvailable = false;
     bool systemBatteryAvailable = false;
     std::vector<SelectOption> batteryDeviceOptions;
@@ -291,28 +336,32 @@ namespace settings {
     std::vector<SelectOption> communityTemplates;
     std::vector<SelectOption> fontFamilies;
     std::string shellAvatarPath;
+    std::vector<std::string> keyboardLayoutNames;
   };
 
-  [[nodiscard]] const BarConfig* findBar(const Config& cfg, std::string_view name);
-  [[nodiscard]] const BarMonitorOverride* findMonitorOverride(const BarConfig& bar, std::string_view match);
-  [[nodiscard]] std::vector<std::string> barNames(const Config& cfg);
-  [[nodiscard]] std::vector<SettingEntry> buildSettingsRegistry(
+  const BarConfig* findBar(const Config& cfg, std::string_view name);
+  const BarMonitorOverride* findMonitorOverride(const BarConfig& bar, std::string_view match);
+  const DockMonitorOverride* findDockMonitorOverride(const DockConfig& dock, std::string_view tableName);
+  std::vector<std::string> barNames(const Config& cfg);
+  std::vector<SettingEntry> buildSettingsRegistry(
       const Config& cfg, const BarConfig* selectedBar, const BarMonitorOverride* selectedMonitorOverride = nullptr,
       const RegistryEnvironment& env = {}
   );
-  [[nodiscard]] std::string normalizedSettingQuery(std::string_view query);
-  [[nodiscard]] bool matchesNormalizedSettingQuery(const SettingEntry& entry, std::string_view normalizedQuery);
-  [[nodiscard]] bool matchesSettingQuery(const SettingEntry& entry, std::string_view query);
-  [[nodiscard]] bool isBarMonitorOverrideSettingPath(const std::vector<std::string>& path);
-  [[nodiscard]] bool settingEntryMatchesBarNavigation(
+  std::string normalizedSettingQuery(std::string_view query);
+  bool matchesNormalizedSettingQuery(const SettingEntry& entry, std::string_view normalizedQuery);
+  bool matchesSettingQuery(const SettingEntry& entry, std::string_view query);
+  bool isBarMonitorOverrideSettingPath(const std::vector<std::string>& path);
+  bool isDockMonitorOverrideSettingPath(const std::vector<std::string>& path);
+  bool settingEntryMatchesBarNavigation(
       const SettingEntry& entry, std::string_view selectedBarName, std::string_view selectedMonitorOverride
   );
-  [[nodiscard]] std::string barSettingContentSectionKey(const SettingEntry& entry);
-  [[nodiscard]] std::span<const SettingsSectionDescriptor> settingsSectionDescriptors();
-  [[nodiscard]] std::string_view settingsSectionId(SettingsSection section);
-  [[nodiscard]] std::string settingsSectionLabelKey(SettingsSection section);
-  [[nodiscard]] std::string_view sectionGlyph(SettingsSection section);
-  [[nodiscard]] std::optional<SettingsSection> settingsSectionFromId(std::string_view id);
+  bool settingEntryMatchesDockNavigation(const SettingEntry& entry, std::string_view selectedMonitorOverride);
+  std::string barSettingContentSectionKey(const SettingEntry& entry);
+  std::span<const SettingsSectionDescriptor> settingsSectionDescriptors();
+  std::string_view settingsSectionId(SettingsSection section);
+  std::string settingsSectionLabelKey(SettingsSection section);
+  std::string_view sectionGlyph(SettingsSection section);
+  std::optional<SettingsSection> settingsSectionFromId(std::string_view id);
 
   // Returns a permutation of [0, count) that coalesces items sharing a group key so a group renders
   // exactly once, regardless of the order items were declared in. The first-appearance order of group
@@ -321,8 +370,7 @@ namespace settings {
   // Both settings render passes emit a group header whenever an item's group differs from the previous
   // item's, so a stranded same-group item would otherwise produce a duplicate header. Route iteration
   // through this permutation to make group placement independent of declaration order.
-  template <typename KeyFn>
-  [[nodiscard]] std::vector<std::size_t> coalesceByGroupKey(std::size_t count, KeyFn&& keyFn) {
+  template <typename KeyFn> std::vector<std::size_t> coalesceByGroupKey(std::size_t count, KeyFn&& keyFn) {
     std::unordered_map<std::string, std::size_t> rankByKey;
     std::vector<std::size_t> rankOf(count);
     std::size_t nextRank = 0;

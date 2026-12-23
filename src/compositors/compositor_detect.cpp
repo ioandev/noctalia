@@ -9,7 +9,7 @@ namespace compositors {
 
   namespace {
 
-    [[nodiscard]] std::string buildEnvHint() {
+    std::string buildEnvHint() {
       constexpr const char* vars[] = {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"};
       std::string hint;
       for (const char* var : vars) {
@@ -25,16 +25,13 @@ namespace compositors {
       return hint;
     }
 
-    [[nodiscard]] CompositorKind detectImpl() {
+    CompositorKind detectImpl() {
       // Compositor-set env vars are the most reliable signal.
+      if (const char* v = std::getenv("UMBRIEL_SOCKET"); v != nullptr && v[0] != '\0') {
+        return CompositorKind::Umbriel;
+      }
       if (const char* v = std::getenv("LABWC_PID"); v != nullptr && v[0] != '\0') {
         return CompositorKind::Labwc;
-      }
-      if (const char* v = std::getenv("TRIAD_SOCKET"); v != nullptr && v[0] != '\0') {
-        return CompositorKind::Triad;
-      }
-      if (const char* v = std::getenv("RIVER_WM"); v != nullptr && StringUtils::containsInsensitive(v, "triad")) {
-        return CompositorKind::Triad;
       }
       if (const char* v = std::getenv("NIRI_SOCKET"); v != nullptr && v[0] != '\0') {
         return CompositorKind::Niri;
@@ -51,8 +48,8 @@ namespace compositors {
 
       // Fall back to the desktop env hint (covers dwl-style compositors that don't expose a socket var).
       const std::string hint = buildEnvHint();
-      if (StringUtils::containsInsensitive(hint, "triad")) {
-        return CompositorKind::Triad;
+      if (StringUtils::containsInsensitive(hint, "umbriel")) {
+        return CompositorKind::Umbriel;
       }
       if (StringUtils::containsInsensitive(hint, "niri")) {
         return CompositorKind::Niri;
@@ -87,8 +84,6 @@ namespace compositors {
 
   std::string_view name(CompositorKind kind) {
     switch (kind) {
-    case CompositorKind::Triad:
-      return "Triad";
     case CompositorKind::Niri:
       return "Niri";
     case CompositorKind::Hyprland:
@@ -103,10 +98,36 @@ namespace compositors {
       return "Labwc";
     case CompositorKind::Kde:
       return "KDE";
+    case CompositorKind::Umbriel:
+      return "Umbriel";
     case CompositorKind::Unknown:
       return "Unknown";
     }
     return "Unknown";
+  }
+
+  std::string_view id(CompositorKind kind) {
+    switch (kind) {
+    case CompositorKind::Niri:
+      return "niri";
+    case CompositorKind::Hyprland:
+      return "hyprland";
+    case CompositorKind::Sway:
+      return "sway";
+    case CompositorKind::Mango:
+      return "mango";
+    case CompositorKind::Dwl:
+      return "dwl";
+    case CompositorKind::Labwc:
+      return "labwc";
+    case CompositorKind::Kde:
+      return "kde";
+    case CompositorKind::Umbriel:
+      return "umbriel";
+    case CompositorKind::Unknown:
+      return "unknown";
+    }
+    return "unknown";
   }
 
   std::string_view envHint() {

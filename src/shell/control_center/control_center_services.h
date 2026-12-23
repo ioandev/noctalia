@@ -3,7 +3,6 @@
 #include "shell/control_center/shortcut_services.h"
 
 class AccountsService;
-class AsyncTextureCache;
 class BluetoothAgent;
 class BluetoothService;
 class BrightnessService;
@@ -13,11 +12,13 @@ class CompositorPlatform;
 class ConfigService;
 class DependencyService;
 class EasyEffectsService;
+class ExternalIpService;
 class FileWatcher;
 class HttpClient;
 class IdleInhibitor;
 class INetworkService;
 class IpcService;
+class ModemManagerService;
 class MprisService;
 class NetworkSecretAgent;
 class NotificationManager;
@@ -51,7 +52,9 @@ struct ControlCenterServices {
   UPowerService* upower = nullptr;
   PowerProfilesService* powerProfiles = nullptr;
   INetworkService* network = nullptr;
+  ModemManagerService* modem = nullptr;
   NetworkSecretAgent* networkSecrets = nullptr;
+  ExternalIpService* externalIp = nullptr;
   BluetoothService* bluetooth = nullptr;
   BluetoothAgent* bluetoothAgent = nullptr;
   BrightnessService* brightness = nullptr;
@@ -70,9 +73,8 @@ struct ControlCenterServices {
   ClipboardService* clipboard = nullptr;
   AccountsService* accounts = nullptr;
   ThumbnailService* thumbnails = nullptr;
-  AsyncTextureCache* asyncTextures = nullptr;
 
-  [[nodiscard]] ShortcutServices shortcutServices() const {
+  ShortcutServices shortcutServices() const {
     return {
         .network = network,
         .bluetooth = bluetooth,

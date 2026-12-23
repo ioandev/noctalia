@@ -4,8 +4,10 @@
 #include "core/deferred_call.h"
 #include "i18n/i18n.h"
 #include "render/render_context.h"
+#include "render/render_target.h"
 #include "render/scene/input_area.h"
 #include "render/scene/node.h"
+#include "shell/dialog_popup_settings.h"
 #include "shell/settings/widget_settings_registry.h"
 #include "ui/builders.h"
 #include "ui/style.h"
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -38,12 +41,11 @@ namespace settings {
 
     void sortSearchOptions(std::vector<SearchPickerOption>& options) {
       std::ranges::sort(options, [](const SearchPickerOption& a, const SearchPickerOption& b) {
-        const std::string aLabel = StringUtils::toLower(a.label);
-        const std::string bLabel = StringUtils::toLower(b.label);
-        if (aLabel == bLabel) {
+        const int result = std::strcoll(StringUtils::toLower(a.label).c_str(), StringUtils::toLower(b.label).c_str());
+        if (result == 0) {
           return a.value < b.value;
         }
-        return aLabel < bLabel;
+        return result < 0;
       });
     }
 
@@ -83,13 +85,10 @@ namespace settings {
       if (id.empty()) {
         return false;
       }
-      for (char c : id) {
+      return std::ranges::all_of(id, [&](char c) {
         const auto uc = static_cast<unsigned char>(c);
-        if (!std::isalnum(uc) && c != '_' && c != '-') {
-          return false;
-        }
-      }
-      return true;
+        return std::isalnum(uc) != 0 || c == '_' || c == '-';
+      });
     }
 
     std::string normalizedWidgetInstanceBase(std::string_view type) {
@@ -141,6 +140,7 @@ namespace settings {
           .offsetX = 0,
           .offsetY = 0,
           .serial = serial,
+          // One-shot pickers keep tray-like outside-click dismiss via xdg_popup grab.
           .grab = true,
       };
     }
@@ -150,7 +150,7 @@ namespace settings {
   WidgetAddPopup::~WidgetAddPopup() { destroyPopup(); }
 
   void WidgetAddPopup::initialize(WaylandConnection& wayland, ConfigService& config, RenderContext& renderContext) {
-    initializeBase(wayland, config, renderContext);
+    initializeBase(wayland, dialogPopupSettings(config), renderContext);
   }
 
   void WidgetAddPopup::setOnSelect(SelectCallback callback) { m_onSelect = std::move(callback); }
@@ -174,7 +174,7 @@ namespace settings {
           SearchPickerOption{
               .value = entry.value,
               .label = entry.label,
-              .description = entry.description,
+              .description = entry.value,
               .enabled = true,
               .icon = entry.icon,
           }
@@ -195,7 +195,7 @@ namespace settings {
             SearchPickerOption{
                 .value = entry.value,
                 .label = entry.label,
-                .description = i18n::tr("settings.entities.widget.picker.instance-description", "type", entry.value),
+                .description = entry.value,
                 .enabled = true,
                 .icon = entry.icon,
             }
@@ -215,7 +215,7 @@ namespace settings {
       close();
     }
 
-    m_scale = std::max(0.1f, request.scale);
+    m_scale = std::max(0.1F, request.scale);
     m_config = &request.config;
     m_normalOptions = std::move(normalOptions);
     m_instanceOptions = std::move(instanceOptions);
@@ -237,18 +237,6 @@ namespace settings {
   }
 
   void WidgetAddPopup::close() { destroyPopup(); }
-
-  bool WidgetAddPopup::isOpen() const noexcept { return DialogPopupHost::isOpen(); }
-
-  bool WidgetAddPopup::onPointerEvent(const PointerEvent& event) { return DialogPopupHost::onPointerEvent(event); }
-
-  void WidgetAddPopup::onKeyboardEvent(const KeyboardEvent& event) { DialogPopupHost::onKeyboardEvent(event); }
-
-  wl_surface* WidgetAddPopup::wlSurface() const noexcept { return DialogPopupHost::wlSurface(); }
-
-  void WidgetAddPopup::requestLayout() { DialogPopupHost::requestLayout(); }
-
-  void WidgetAddPopup::requestRedraw() { DialogPopupHost::requestRedraw(); }
 
   void WidgetAddPopup::refreshPickerOptions() {
     if (m_searchPicker == nullptr) {
@@ -327,7 +315,7 @@ namespace settings {
       m_onSelect(m_lanePath, id, m_createType, id, {});
     }
     const std::weak_ptr<void> aliveGuard = m_aliveGuard;
-    DeferredCall::callLater([this, aliveGuard]() {
+    DeferredCall::callLater([this, aliveGuard] {
       if (aliveGuard.expired()) {
         return;
       }
@@ -395,26 +383,29 @@ namespace settings {
       );
     }
 
-    header->addChild(
-        ui::button({
-            .glyph = "close",
-            .glyphSize = Style::fontSizeBody * m_scale,
-            .variant = ButtonVariant::Default,
-            .minWidth = Style::controlHeightSm * m_scale,
-            .minHeight = Style::controlHeightSm * m_scale,
-            .padding = Style::spaceXs * m_scale,
-            .radius = Style::scaledRadiusMd(m_scale),
-            .onClick = [this]() {
-              const std::weak_ptr<void> aliveGuard = m_aliveGuard;
-              DeferredCall::callLater([this, aliveGuard]() {
-                if (aliveGuard.expired()) {
-                  return;
-                }
-                close();
-              });
-            },
-        })
-    );
+    if (Style::closeButtonsEnabled()) {
+      header->addChild(
+          ui::button({
+              .glyph = "close",
+              .glyphSize = Style::fontSizeBody * m_scale,
+              .variant = ButtonVariant::Default,
+              .minWidth = Style::controlHeightSm * m_scale,
+              .minHeight = Style::controlHeightSm * m_scale,
+              .padding = Style::spaceXs * m_scale,
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = m_scale,
+              .onClick = [this] {
+                const std::weak_ptr<void> aliveGuard = m_aliveGuard;
+                DeferredCall::callLater([this, aliveGuard] {
+                  if (aliveGuard.expired()) {
+                    return;
+                  }
+                  close();
+                });
+              },
+          })
+      );
+    }
     root->addChild(std::move(header));
 
     root->addChild(
@@ -423,7 +414,7 @@ namespace settings {
             .placeholder = i18n::tr("settings.entities.widget.picker.placeholder"),
             .emptyText = i18n::tr("settings.entities.widget.picker.empty"),
             .options = m_normalOptions,
-            .flexGrow = 1.0f,
+            .flexGrow = 1.0F,
             .onActivated =
                 [this](const SearchPickerOption& option) {
                   if (option.value.empty()) {
@@ -444,7 +435,7 @@ namespace settings {
                       m_onSelect(m_lanePath, option.value, option.value, instanceId, {});
                     }
                     const std::weak_ptr<void> aliveGuard = m_aliveGuard;
-                    DeferredCall::callLater([this, aliveGuard]() {
+                    DeferredCall::callLater([this, aliveGuard] {
                       if (aliveGuard.expired()) {
                         return;
                       }
@@ -460,7 +451,7 @@ namespace settings {
                     m_onSelect(m_lanePath, option.value, {}, {}, {});
                   }
                   const std::weak_ptr<void> aliveGuard = m_aliveGuard;
-                  DeferredCall::callLater([this, aliveGuard]() {
+                  DeferredCall::callLater([this, aliveGuard] {
                     if (aliveGuard.expired()) {
                       return;
                     }
@@ -468,9 +459,9 @@ namespace settings {
                   });
                 },
             .onCancel =
-                [this]() {
+                [this] {
                   const std::weak_ptr<void> aliveGuard = m_aliveGuard;
-                  DeferredCall::callLater([this, aliveGuard]() {
+                  DeferredCall::callLater([this, aliveGuard] {
                     if (aliveGuard.expired()) {
                       return;
                     }
@@ -481,8 +472,8 @@ namespace settings {
                 [](SearchPicker& picker) {
                   picker.clearFill();
                   picker.clearBorder();
-                  picker.setRadius(0.0f);
-                  picker.setPadding(0.0f);
+                  picker.setRadius(0.0F);
+                  picker.setPadding(0.0F);
                 },
         })
     );
@@ -537,9 +528,10 @@ namespace settings {
                 .minHeight = Style::controlHeightSm * m_scale,
                 .paddingV = Style::spaceXs * m_scale,
                 .paddingH = Style::spaceSm * m_scale,
-                .radius = Style::scaledRadiusSm(m_scale),
+                .styleRadius = Style::radiusSm,
+                .styleRadiusScale = m_scale,
                 .onClick =
-                    [this]() {
+                    [this] {
                       m_createFormVisible = false;
                       m_createType.clear();
                       m_createLabel.clear();
@@ -556,8 +548,9 @@ namespace settings {
                 .minHeight = Style::controlHeightSm * m_scale,
                 .paddingV = Style::spaceXs * m_scale,
                 .paddingH = Style::spaceSm * m_scale,
-                .radius = Style::scaledRadiusSm(m_scale),
-                .onClick = [this]() { finishCreateFlow(); },
+                .styleRadius = Style::radiusSm,
+                .styleRadiusScale = m_scale,
+                .onClick = [this] { finishCreateFlow(); },
             })
         )
     );
@@ -574,7 +567,7 @@ namespace settings {
     }
 
     m_root->setSize(contentWidth, contentHeight);
-    m_root->layout(*renderContext());
+    m_root->layout(renderer());
   }
 
   std::string WidgetAddPopup::instanceFormTitle() const {
@@ -583,12 +576,12 @@ namespace settings {
   }
 
   std::pair<float, float> WidgetAddPopup::popupSize() const {
-    constexpr float kPickerWidth = 520.0f;
-    constexpr float kPickerHeight = 420.0f;
-    constexpr float kCreateMinWidth = 360.0f;
-    constexpr float kCreateHeight = 190.0f;
-    constexpr float kCreateMaxWidth = 640.0f;
-    constexpr float kParentMargin = 48.0f;
+    constexpr float kPickerWidth = 520.0F;
+    constexpr float kPickerHeight = 420.0F;
+    constexpr float kCreateMinWidth = 360.0F;
+    constexpr float kCreateHeight = 190.0F;
+    constexpr float kCreateMaxWidth = 640.0F;
+    constexpr float kParentMargin = 48.0F;
 
     if (!m_createFormVisible) {
       return {kPickerWidth * m_scale, kPickerHeight * m_scale};
@@ -597,11 +590,18 @@ namespace settings {
     float contentWidth = kCreateMinWidth * m_scale;
     if (m_renderContext != nullptr && !m_createLabel.empty()) {
       const float fontSize = Style::fontSizeBody * m_scale;
-      const TextMetrics titleMetrics = m_renderContext->measureText(instanceFormTitle(), fontSize, FontWeight::Bold);
+      float measureScale = 1.0F;
+      if (wayland() != nullptr && m_parent.output != nullptr) {
+        if (const WaylandOutput* out = wayland()->findOutputByWl(m_parent.output); out != nullptr) {
+          measureScale = out->configuredScale();
+        }
+      }
+      ScaledRenderer measureRenderer(*m_renderContext, measureScale, textScale());
+      const TextMetrics titleMetrics = measureRenderer.measureText(instanceFormTitle(), fontSize, {FontWeight::Bold});
       const float closeBtn = Style::controlHeightSm * m_scale;
       const float headerGap = Style::spaceSm * m_scale;
-      const float rootPadding = Style::spaceSm * m_scale * 2.0f;
-      const float sheetPadding = computePadding(m_scale) * 2.0f;
+      const float rootPadding = Style::spaceSm * m_scale * 2.0F;
+      const float sheetPadding = computePadding(m_scale) * 2.0F;
 
       const float measured = titleMetrics.width + headerGap + closeBtn + rootPadding + sheetPadding;
 
@@ -625,8 +625,8 @@ namespace settings {
 
     const auto [panelWidth, panelHeight] = popupSize();
     const auto cfg = centeredPopupConfig(
-        m_parent.width, m_parent.height, static_cast<std::uint32_t>(std::max(1.0f, panelWidth)),
-        static_cast<std::uint32_t>(std::max(1.0f, panelHeight)), m_parent.serial
+        m_parent.width, m_parent.height, static_cast<std::uint32_t>(std::max(1.0F, panelWidth)),
+        static_cast<std::uint32_t>(std::max(1.0F, panelHeight)), m_parent.serial
     );
 
     m_internalReopen = true;

@@ -4,14 +4,15 @@
 #include "dbus/tray/tray_service.h"
 #include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
+#include "shell/wayland/hyprland/focus_grab_service.h"
 #include "ui/controls/context_menu.h"
 #include "ui/controls/scroll_view.h"
 #include "ui/popup_chrome.h"
-#include "wayland/hyprland/focus_grab_service.h"
 #include "wayland/popup_surface.h"
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,7 @@ class WaylandConnection;
 struct KeyboardEvent;
 struct PointerEvent;
 struct wl_surface;
+struct zwlr_layer_surface_v1;
 
 class TrayMenu {
 public:
@@ -31,16 +33,22 @@ public:
   void initialize(WaylandConnection& wayland, ConfigService* config, TrayService* tray, RenderContext* renderContext);
   void onTrayChanged();
 
-  void toggleForItem(const std::string& itemId, float contentScale = 1.0f);
+  void toggleForItem(const std::string& itemId);
   void close();
   void onFontChanged();
   void onThemeChanged();
   void requestLayout();
-  [[nodiscard]] bool isOpen() const noexcept { return m_visible; }
+  void setClosedCallback(std::function<void()> callback);
+  bool isOpen() const noexcept { return m_visible; }
+  wl_output* output() const noexcept { return m_instance != nullptr ? m_instance->output : nullptr; }
+  // The surface the menu popup is anchored to (bar or tray drawer), captured when
+  // the menu opened and kept until it closes.
+  wl_surface* parentSurface() const noexcept { return m_parentWlSurface; }
+  bool ownsSurface(wl_surface* surface) const noexcept;
 
-  [[nodiscard]] bool onPointerEvent(const PointerEvent& event);
+  bool onPointerEvent(const PointerEvent& event);
   // Consumes keys while the menu is open (modal grab); Cancel closes it.
-  [[nodiscard]] bool onKeyboardEvent(const KeyboardEvent& event);
+  bool onKeyboardEvent(const KeyboardEvent& event);
 
 private:
   struct MenuInstance {
@@ -57,11 +65,10 @@ private:
 
   void refreshEntries();
   void scheduleEntryRetry(int attempt);
-  [[nodiscard]] uint32_t surfaceHeightPx() const;
-  [[nodiscard]] uint32_t submenuHeightPx(const std::vector<TrayMenuEntry>& submenuEntries) const;
-  [[nodiscard]] bool ownsSurface(wl_surface* surface) const;
-  [[nodiscard]] float contentScale() const noexcept;
-  [[nodiscard]] float menuWidth() const noexcept;
+  uint32_t surfaceHeightPx() const;
+  uint32_t submenuHeightPx(const std::vector<TrayMenuEntry>& submenuEntries) const;
+  float contentScale() const noexcept;
+  float menuWidth() const noexcept;
   void ensureSurface();
   void resizeMainSurfaceToEntries();
   void destroySurface();
@@ -69,14 +76,14 @@ private:
   void rebuildScenes();
   void prepareMainMenuFrame(MenuInstance& inst, bool needsUpdate, bool needsLayout);
   void buildScene(MenuInstance& inst, uint32_t width, uint32_t height);
-  void openSubmenu(std::int32_t parentEntryId, float rowCenterY);
   void openSubmenuAtLevel(std::size_t levelIndex, std::int32_t parentEntryId, float rowCenterY);
   void closeSubmenu();
   void closeSubmenusFrom(std::size_t levelIndex);
   void prepareSubmenuFrame(std::size_t levelIndex, MenuInstance& inst, bool needsUpdate, bool needsLayout);
   void buildSubmenuScene(std::size_t levelIndex, MenuInstance& inst, uint32_t width, uint32_t height);
-  [[nodiscard]] std::optional<TrayItemInfo> activeTrayItem() const;
-  [[nodiscard]] bool activeItemPinned() const;
+  void activateEntryDeferred(std::int32_t entryId);
+  std::optional<TrayItemInfo> activeTrayItem() const;
+  bool activeItemPinned() const;
   bool toggleActiveItemPinned();
 
   WaylandConnection* m_wayland = nullptr;
@@ -93,8 +100,9 @@ private:
   // focus, then restored to None on close.
   zwlr_layer_surface_v1* m_keyboardBarLayerSurface = nullptr;
   wl_surface* m_keyboardBarWlSurface = nullptr;
-  float m_contentScale = 1.0f;
+  wl_surface* m_parentWlSurface = nullptr;
   bool m_visible = false;
+  std::uint32_t m_lastButtonSerial = 0;
   std::string m_lastClosedItemId;
   std::chrono::steady_clock::time_point m_lastCloseTime;
 
@@ -102,7 +110,7 @@ private:
     std::vector<TrayMenuEntry> entries;
     std::int32_t parentEntryId = 0;
     std::int32_t pendingParentEntryId = 0;
-    float pendingRowCenterY = 0.0f;
+    float pendingRowCenterY = 0.0F;
     std::unique_ptr<MenuInstance> instance;
   };
   std::vector<SubmenuLevel> m_submenuLevels;
@@ -113,4 +121,5 @@ private:
   std::unique_ptr<FocusGrab> m_focusGrab;
 
   Timer m_retryTimer;
+  std::function<void()> m_closedCallback;
 };

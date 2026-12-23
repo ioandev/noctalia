@@ -1,5 +1,6 @@
 #include "system/weather_service.h"
 
+#include "app/xdg_paths.h"
 #include "config/config_service.h"
 #include "core/log.h"
 #include "i18n/i18n.h"
@@ -24,6 +25,8 @@ namespace {
   constexpr Logger kLog("weather");
   constexpr std::size_t kForecastDays = 7;
   constexpr std::size_t kForecastHours = kForecastDays * 24;
+  constexpr auto kInitialRetryDelay = std::chrono::seconds(30);
+  constexpr auto kMaximumRetryDelay = std::chrono::seconds(5 * 60);
 
   using Clock = std::chrono::system_clock;
 
@@ -128,6 +131,14 @@ namespace {
     return it->get<double>();
   }
 
+  std::optional<double> findNumber(const nlohmann::json& json, const char* key) {
+    const auto it = json.find(key);
+    if (it == json.end() || !it->is_number()) {
+      return std::nullopt;
+    }
+    return it->get<double>();
+  }
+
   std::int32_t readInt(const nlohmann::json& json, const char* key) {
     const auto it = json.find(key);
     if (it == json.end() || !it->is_number_integer()) {
@@ -186,6 +197,7 @@ namespace {
         {"is_day", units.isDay},
         {"weather_code", units.weatherCode},
         {"uv_index", units.uvIndex},
+        {"relative_humidity", units.relativeHumidity},
     };
   }
 
@@ -222,6 +234,7 @@ namespace {
     units.isDay = readString(json, "is_day");
     units.weatherCode = readString(json, "weather_code");
     units.uvIndex = readString(json, "uv_index");
+    units.relativeHumidity = readString(json, "relative_humidity");
     return units;
   }
 
@@ -255,7 +268,7 @@ WeatherService::WeatherService(ConfigService& configService, HttpClient& httpCli
 
 void WeatherService::initialize() {
   m_activeConfig = m_configService.config().weather;
-  m_configService.addReloadCallback([this]() { onConfigReload(); });
+  m_configService.addReloadCallback([this] { onConfigReload(); });
   loadCache();
   requestRefresh();
 }
@@ -355,7 +368,7 @@ double WeatherService::displayTemperature(double celsius) const noexcept {
 
 const char* WeatherService::displayTemperatureUnit() const noexcept { return useImperial() ? "\u00b0F" : "\u00b0C"; }
 
-std::string WeatherService::glyphForCode(std::int32_t code, bool isDay) {
+std::string_view WeatherService::glyphForCode(std::int32_t code, bool isDay) {
   if (code == 0) {
     return isDay ? "weather-sun" : "weather-moon";
   }
@@ -491,12 +504,19 @@ void WeatherService::notifyChanged() {
 }
 
 void WeatherService::startWeatherFetch() {
+  const auto cacheDir = xdg_paths::cacheDir();
+  if (!cacheDir) {
+    scheduleRetryAfterFailure();
+    return;
+  }
+
   std::error_code ec;
-  std::filesystem::create_directories(transportCacheDir(), ec);
-  const auto path = transportCacheDir() / "forecast.json";
+  std::filesystem::create_directories(*cacheDir, ec);
+  const auto path = *cacheDir / "forecast.json";
   const std::string url = std::format(
       "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}"
-      "&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day,uv_index"
+      "&current=temperature_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,weather_code,is_day,uv_index,"
+      "relative_humidity_2m"
       "&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,is_day,wind_speed_10m"
       "&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset"
       "&forecast_days={}&forecast_hours={}&timezone=auto",
@@ -567,6 +587,7 @@ void WeatherService::handleWeatherResponse(const std::filesystem::path& path, bo
       next.currentUnits.isDay = readString(*it, "is_day");
       next.currentUnits.weatherCode = readString(*it, "weather_code");
       next.currentUnits.uvIndex = readString(*it, "uv_index");
+      next.currentUnits.relativeHumidity = readString(*it, "relative_humidity_2m");
     }
     if (const auto it = json.find("daily_units"); it != json.end() && it->is_object()) {
       next.dailyUnits.time = readString(*it, "time");
@@ -588,11 +609,13 @@ void WeatherService::handleWeatherResponse(const std::filesystem::path& path, bo
     next.current.timeIso = readString(current, "time");
     next.current.intervalSeconds = readOptionalInt(current, "interval");
     next.current.temperatureC = readNumber(current, "temperature_2m");
+    next.current.apparentTemperatureC = findNumber(current, "apparent_temperature");
     next.current.windSpeedKmh = readOptionalNumber(current, "wind_speed_10m");
     next.current.windDirectionDeg = readOptionalInt(current, "wind_direction_10m");
     next.current.isDay = readBool(current, "is_day", true);
     next.current.weatherCode = readInt(current, "weather_code");
     next.current.uvIndex = readOptionalNumber(current, "uv_index");
+    next.current.relativeHumidityPercent = readOptionalInt(current, "relative_humidity_2m");
     next.fetchedAt = Clock::now();
 
     const std::size_t hourCount = std::min(
@@ -647,6 +670,7 @@ void WeatherService::handleWeatherResponse(const std::filesystem::path& path, bo
 
     m_snapshot = std::move(next);
     m_error.clear();
+    m_retryDelay = kInitialRetryDelay;
     m_nextRefreshAt = Clock::now() + std::chrono::minutes(std::max(5, m_activeConfig.refreshMinutes));
     saveCache();
     notifyChanged();
@@ -660,7 +684,8 @@ void WeatherService::handleWeatherResponse(const std::filesystem::path& path, bo
 
 void WeatherService::scheduleRetryAfterFailure() {
   m_refreshQueued = false;
-  m_nextRefreshAt = Clock::now() + std::chrono::minutes(std::max(5, m_activeConfig.refreshMinutes));
+  m_nextRefreshAt = Clock::now() + m_retryDelay;
+  m_retryDelay = std::min(m_retryDelay * 2, kMaximumRetryDelay);
 }
 
 bool WeatherService::coordinatesValid() const noexcept {
@@ -672,23 +697,20 @@ bool WeatherService::coordinatesValid() const noexcept {
       && m_resolvedLongitude <= 180.0;
 }
 
-std::filesystem::path WeatherService::transportCacheDir() { return std::filesystem::path("/tmp") / "noctalia-weather"; }
-
-std::filesystem::path WeatherService::stateCacheFilePath() {
-  if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && xdg[0] != '\0') {
-    return std::filesystem::path(xdg) / "noctalia" / "weather.json";
-  }
-  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
-    return std::filesystem::path(home) / ".cache" / "noctalia" / "weather.json";
-  }
-  return std::filesystem::path("/tmp") / "noctalia-weather-cache.json";
+std::optional<std::filesystem::path> WeatherService::stateCacheFilePath() {
+  return xdg_paths::cacheDir().transform([](const auto& path) { return path / "weather.json"; });
 }
 
-std::string WeatherService::formatCoordinate(double value) { return std::format("{:.4f}", value); }
+std::string WeatherService::formatCoordinate(double value) { return std::format("{:.4F}", value); }
 
 void WeatherService::loadCache() {
   clearState();
-  const auto path = stateCacheFilePath();
+  const auto opath = stateCacheFilePath();
+  if (!opath) {
+    return;
+  }
+
+  const auto& path = *opath;
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
     return;
@@ -726,11 +748,13 @@ void WeatherService::loadCache() {
       m_snapshot.current.timeIso = readString(*it, "time_iso");
       m_snapshot.current.intervalSeconds = readOptionalInt(*it, "interval_seconds");
       m_snapshot.current.temperatureC = readOptionalNumber(*it, "temperature_c");
+      m_snapshot.current.apparentTemperatureC = findNumber(*it, "apparent_temperature_c");
       m_snapshot.current.windSpeedKmh = readOptionalNumber(*it, "wind_speed_kmh");
       m_snapshot.current.windDirectionDeg = readOptionalInt(*it, "wind_direction_deg");
       m_snapshot.current.isDay = readBool(*it, "is_day", true);
       m_snapshot.current.weatherCode = readOptionalInt(*it, "weather_code");
       m_snapshot.current.uvIndex = readOptionalNumber(*it, "uv_index");
+      m_snapshot.current.relativeHumidityPercent = readOptionalInt(*it, "relative_humidity_percent");
     }
     if (const auto it = snapshot.find("forecast_hours"); it != snapshot.end() && it->is_array()) {
       m_snapshot.forecastHours.clear();
@@ -791,7 +815,13 @@ void WeatherService::saveCache() const {
     return;
   }
 
-  const auto path = stateCacheFilePath();
+  const auto opath = stateCacheFilePath();
+  if (!opath) {
+    return;
+  }
+
+  const auto& path = *opath;
+
   std::error_code ec;
   std::filesystem::create_directories(path.parent_path(), ec);
 
@@ -816,11 +846,16 @@ void WeatherService::saveCache() const {
                 {"time_iso", m_snapshot.current.timeIso},
                 {"interval_seconds", m_snapshot.current.intervalSeconds},
                 {"temperature_c", m_snapshot.current.temperatureC},
+                {"apparent_temperature_c",
+                 m_snapshot.current.apparentTemperatureC.has_value()
+                     ? nlohmann::json(*m_snapshot.current.apparentTemperatureC)
+                     : nlohmann::json()},
                 {"wind_speed_kmh", m_snapshot.current.windSpeedKmh},
                 {"wind_direction_deg", m_snapshot.current.windDirectionDeg},
                 {"is_day", m_snapshot.current.isDay},
                 {"weather_code", m_snapshot.current.weatherCode},
                 {"uv_index", m_snapshot.current.uvIndex},
+                {"relative_humidity_percent", m_snapshot.current.relativeHumidityPercent},
             }},
            {"forecast_hours", nlohmann::json::array()},
            {"forecast_days", nlohmann::json::array()},

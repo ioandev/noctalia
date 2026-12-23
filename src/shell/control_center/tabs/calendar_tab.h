@@ -1,12 +1,15 @@
 #pragma once
 
+#include "core/timer_manager.h"
 #include "render/animation/animation_manager.h"
+#include "shell/calendar/calendar_view.h"
 #include "shell/control_center/tab.h"
 
 #include <limits>
 
 class Button;
 class CalendarService;
+class CompositorPlatform;
 class ConfigService;
 class InputArea;
 class Label;
@@ -14,7 +17,9 @@ class ScrollView;
 
 class CalendarTab : public Tab {
 public:
-  explicit CalendarTab(ConfigService* config = nullptr, CalendarService* calendar = nullptr);
+  explicit CalendarTab(
+      ConfigService* config = nullptr, CalendarService* calendar = nullptr, CompositorPlatform* platform = nullptr
+  );
 
   std::unique_ptr<Flex> create() override;
   std::unique_ptr<Flex> createHeaderActions() override;
@@ -36,6 +41,7 @@ private:
 
   ConfigService* m_config = nullptr;
   CalendarService* m_calendar = nullptr;
+  CompositorPlatform* m_platform = nullptr;
   bool m_changeCallbackRegistered = false;
   bool m_eventsDirty = false;
   Flex* m_rootLayout = nullptr;
@@ -55,12 +61,13 @@ private:
   Flex* m_eventsCard = nullptr;
   Label* m_eventsTitle = nullptr;
   ScrollView* m_eventsScroll = nullptr;
+  calendar_view::EventListState m_eventListState;
   int m_selectedYear = std::numeric_limits<int>::min();
   int m_selectedMonth = -1;
   int m_selectedDay = -1;
   int m_monthOffset = 0;
-  float m_lastInnerWidth = -1.0f;
-  float m_lastInnerHeight = -1.0f;
+  float m_lastInnerWidth = -1.0F;
+  float m_lastInnerHeight = -1.0F;
   int m_lastDisplayYear = std::numeric_limits<int>::min();
   int m_lastDisplayMonth = -1;
   int m_lastCurrentYear = std::numeric_limits<int>::min();
@@ -71,4 +78,7 @@ private:
   bool m_startMonthSlideIn = false;
   AnimationManager::Id m_monthSlideAnimId = 0;
   bool m_showEventsCard = true;
+  bool m_showWeekNumbers = false;
+  bool m_showEventsLocation = false;
+  Timer m_eventFadeTimer;
 };

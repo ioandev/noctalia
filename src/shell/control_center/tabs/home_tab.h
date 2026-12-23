@@ -1,7 +1,8 @@
 #pragma once
 
+#include "config/config_types.h"
 #include "core/timer_manager.h"
-#include "render/core/thumbnail_service.h"
+#include "render/codecs/thumbnail_service.h"
 #include "shell/control_center/control_center_services.h"
 #include "shell/control_center/shortcut_services.h"
 #include "shell/control_center/tab.h"
@@ -15,9 +16,7 @@
 #include <vector>
 
 class AccountsService;
-class AsyncTextureCache;
 class Button;
-class Box;
 class CompositorPlatform;
 class HttpClient;
 class IpcService;
@@ -36,6 +35,7 @@ namespace scripting {
 }
 
 struct ShortcutPad {
+  // Survives HomeTab::onClose(); button/glyph/label are nulled with the scene.
   std::unique_ptr<Shortcut> shortcut;
   Button* button = nullptr;
   Glyph* glyph = nullptr;
@@ -49,7 +49,6 @@ public:
 
   std::unique_ptr<Flex> create() override;
   std::unique_ptr<Flex> createHeaderActions() override;
-  void onFrameTick(float deltaMs) override;
   void setActive(bool active) override;
   void onClose() override;
 
@@ -57,6 +56,13 @@ private:
   void doLayout(Renderer& renderer, float contentWidth, float bodyHeight) override;
   void doUpdate(Renderer& renderer) override;
   void layoutWallpaperBackground(Renderer& renderer);
+  // The card fill is only the backdrop for an absent wallpaper: while one covers the card it is
+  // cleared, so the card's rounded edge is the wallpaper's own and nothing shows around it.
+  void syncUserCardFill();
+  // Only the topmost ready wallpaper layer draws. Two stacked rounded images would each
+  // antialias the same edge, hardening it; the placeholder steps aside once the crisp layer is
+  // fully faded in.
+  void syncWallpaperLayerVisibility();
   // Adds a card overlay for pointer and/or keyboard activation.
   struct CardOverlayOptions {
     bool keyboardFocus = true;
@@ -73,6 +79,8 @@ private:
   void warnOnOversizedAvatarSource(const std::string& path);
   void syncScaledFonts();
   void syncShortcuts();
+  void syncHeaderActions();
+  void syncAvatarChrome();
   bool resizeMediaArtToCard();
   void onPanelCardOpacityChanged(float opacity) override;
 
@@ -83,7 +91,6 @@ private:
   AccountsService* m_accounts = nullptr;
   Wallpaper* m_wallpaper = nullptr;
   ThumbnailService* m_thumbnails = nullptr;
-  AsyncTextureCache* m_asyncTextures = nullptr;
   ShortcutServices m_services;
   bool m_active = false;
 
@@ -96,14 +103,17 @@ private:
   Flex* m_userMain = nullptr;
   InputArea* m_userAvatarArea = nullptr;
   Image* m_userAvatar = nullptr;
+  bool m_avatarBorderShown = true;
 
   Label* m_timeLabel = nullptr;
   Label* m_dateLabel = nullptr;
+  Flex* m_weatherRow = nullptr;
   Glyph* m_weatherGlyph = nullptr;
   Label* m_weatherLine = nullptr;
   Label* m_userHost = nullptr;
   Label* m_userUptime = nullptr;
   Label* m_userVersion = nullptr;
+  Label* m_userCompositor = nullptr;
   Button* m_settingsButton = nullptr;
   Button* m_sessionButton = nullptr;
   InputArea* m_userCardKeyboardArea = nullptr;
@@ -118,16 +128,18 @@ private:
   // card-sized thumbnail and crossfades in over it once decoded.
   Image* m_wallpaperPlaceholder = nullptr;
   Image* m_wallpaperBg = nullptr;
-  Box* m_wallpaperGradient = nullptr;
   std::string m_loadedWallpaperPath;
   int m_loadedWallpaperSize = 0;
   std::string m_crispWorkingPath;
   int m_crispWorkingSize = 0;
   bool m_crispShown = false;
   bool m_crispNeedsFade = false;
+  bool m_crispOpaque = false;
+  bool m_placeholderReady = false;
   std::uint32_t m_wallpaperCrispAnimId = 0;
   ThumbnailService::Subscription m_thumbnailPendingSub;
   Signal<>::ScopedConnection m_wallpaperChangedConn;
+  Signal<>::ScopedConnection m_radiusChangedConn;
 
   Label* m_mediaTrack = nullptr;
   Label* m_mediaArtist = nullptr;
@@ -148,7 +160,13 @@ private:
   std::chrono::steady_clock::time_point m_nextRealtimeUpdateAt;
   std::chrono::steady_clock::time_point m_lastRealtimeMprisPollAt;
   Timer m_progressTimer;
+  // Keeps the home tab clock ticking while the panel is open and idle; the clock
+  // otherwise only refreshes when an unrelated service forces a redraw.
+  Timer m_clockTimer;
 
   GridView* m_shortcutsGrid = nullptr;
   std::vector<ShortcutPad> m_shortcutPads;
+  // Plugin config as of the last shortcut grid build. A plugin shortcut seeds its Luau
+  // runtime at construction, so a change here must block instance reuse.
+  PluginsConfig m_lastPlugins;
 };

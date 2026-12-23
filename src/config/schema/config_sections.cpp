@@ -37,6 +37,7 @@ namespace noctalia::config::schema {
       static const std::vector<SectionSpec> table = [] {
         std::vector<SectionSpec> t;
 
+        t.push_back(makeSection("storage", &Config::storage, storageSchema()));
         t.push_back(makeSection("shell", &Config::shell, shellSchema()));
         t.push_back(makeSection("accessibility", &Config::accessibility, accessibilitySchema()));
 
@@ -59,6 +60,7 @@ namespace noctalia::config::schema {
         t.push_back(makeSection("audio", &Config::audio, audioSchema()));
         t.push_back(makeSection("brightness", &Config::brightness, brightnessSchema()));
         t.push_back(makeSection("battery", &Config::battery, batterySchema()));
+        t.push_back(makeSection("bluetooth", &Config::bluetooth, bluetoothSchema()));
         t.push_back(makeSection("nightlight", &Config::nightlight, nightlightSchema()));
         t.push_back(makeSection("location", &Config::location, locationSchema()));
         t.push_back(makeSection("idle", &Config::idle, idleSchema()));

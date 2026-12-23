@@ -1,13 +1,15 @@
 #include "shell/control_center/tabs/screen_time_tab.h"
 
+#include "config/config_service.h"
 #include "i18n/i18n.h"
 #include "render/animation/animation.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"
 #include "render/core/renderer.h"
 #include "render/scene/input_area.h"
+#include "render/scene/tooltip_content.h"
+#include "shell/app_icon_colorization_settings.h"
 #include "shell/panel/panel_manager.h"
-#include "shell/tooltip/tooltip_content.h"
 #include "system/app_identity.h"
 #include "system/desktop_entry.h"
 #include "system/icon_resolver.h"
@@ -15,6 +17,7 @@
 #include "system/screen_time_service.h"
 #include "time/time_format.h"
 #include "ui/builders.h"
+#include "ui/controls/image.h"
 #include "ui/controls/scroll_view.h"
 #include "ui/palette.h"
 #include "ui/style.h"
@@ -30,16 +33,21 @@ using namespace control_center;
 
 namespace {
 
-  constexpr float kChartHeight = 132.0f;
-  constexpr float kBarGap = 2.0f;
-  constexpr float kAppIconSize = 28.0f;
-  constexpr float kUsageBarHeight = 4.0f;
-  constexpr float kLegendSwatch = 6.0f;
-  constexpr float kUsageDurationFontScale = 0.85f;
+  constexpr float kChartHeight = 132.0F;
+  constexpr float kBarGap = 2.0F;
+  constexpr float kAppIconSize = 28.0F;
+  constexpr float kUsageBarHeight = 4.0F;
+  constexpr float kLegendSwatch = 6.0F;
+  constexpr float kUsageDurationFontScale = 0.85F;
 
-  IconResolver g_iconResolver;
+  // App icons for the usage list. Must stay function-local: at TU scope its
+  // icon-theme walk runs before main(), on every CLI invocation.
+  IconResolver& screenTimeIconResolver() {
+    static IconResolver resolver;
+    return resolver;
+  }
 
-  [[nodiscard]] std::string snapshotKey(int rangeDays, const ScreenTimeSnapshot& snapshot) {
+  std::string snapshotKey(int rangeDays, const ScreenTimeSnapshot& snapshot) {
     std::string key = std::to_string(rangeDays) + '|' + std::to_string(snapshot.total.count());
     key += snapshot.hourlyBuckets ? "|h" : "|d";
     for (const auto& bucket : snapshot.buckets) {
@@ -79,34 +87,32 @@ namespace {
     return ptr;
   }
 
-  [[nodiscard]] float usageDurationFontSize(float scale) {
-    return Style::fontSizeMini * scale * kUsageDurationFontScale;
-  }
+  float usageDurationFontSize(float scale) { return Style::fontSizeMini * scale * kUsageDurationFontScale; }
 
-  [[nodiscard]] std::vector<TooltipRow> appUsageTooltip(const std::string& displayName, std::chrono::seconds duration) {
+  std::vector<TooltipRow> appUsageTooltip(const std::string& displayName, std::chrono::seconds duration) {
     return {{displayName, formatDuration(duration)}};
   }
 
-  [[nodiscard]] std::uint32_t hashAppKey(std::string_view appKey) {
+  std::uint32_t hashAppKey(std::string_view appKey) {
     std::uint32_t hash = 2166136261U;
-    for (const unsigned char byte : appKey) {
-      hash ^= byte;
+    for (const char ch : appKey) {
+      hash ^= static_cast<unsigned char>(ch);
       hash *= 16777619U;
     }
     return hash;
   }
 
-  [[nodiscard]] Color appSeriesColor(std::string_view appKey) {
+  Color appSeriesColor(std::string_view appKey) {
     const Color primary = colorForRole(ColorRole::Primary);
-    float baseH = 0.0f;
-    float baseS = 0.0f;
-    float baseV = 0.0f;
+    float baseH = 0.0F;
+    float baseS = 0.0F;
+    float baseV = 0.0F;
     rgbToHsv(primary, baseH, baseS, baseV);
 
-    const float hashT = static_cast<float>(hashAppKey(appKey) % 1000U) / 1000.0f;
-    const float hue = baseH + hashT * 0.72f;
-    const float sat = std::clamp(baseS * (0.82f + hashT * 0.22f), 0.38f, 0.82f);
-    const float val = std::clamp(baseV * (0.86f + (1.0f - hashT) * 0.14f), 0.52f, 0.90f);
+    const float hashT = static_cast<float>(hashAppKey(appKey) % 1000U) / 1000.0F;
+    const float hue = baseH + hashT * 0.72F;
+    const float sat = std::clamp(baseS * (0.82F + hashT * 0.22F), 0.38F, 0.82F);
+    const float val = std::clamp(baseV * (0.86F + (1.0F - hashT) * 0.14F), 0.52F, 0.90F);
     return hsv(hue, sat, val);
   }
 
@@ -121,7 +127,11 @@ namespace {
 
 } // namespace
 
-ScreenTimeTab::ScreenTimeTab(ScreenTimeService* screenTime) : m_screenTime(screenTime) {}
+ScreenTimeTab::ScreenTimeTab(ScreenTimeService* screenTime, ConfigService* config)
+    : m_screenTime(screenTime), m_config(config) {
+  m_appIconColorizeConn =
+      shellAppIconColorizationChanged().connect([] { PanelManager::instance().requestUpdateOnly(); });
+}
 
 std::unique_ptr<Flex> ScreenTimeTab::create() {
   const float scale = contentScale();
@@ -134,6 +144,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
   });
 
   m_rangeDays = 1;
+  m_detailDayKey.clear();
   tab->addChild(
       ui::segmented({
           .out = &m_rangePicker,
@@ -144,23 +155,51 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
                   {.label = i18n::tr("control-center.screen-time.range.14-days")},
               },
           .selectedIndex = 0,
-          .fontSize = Style::fontSizeCaption * scale,
+          .fontSize = Style::fontSizeCaption,
           .scale = scale,
           .surfaceOpacity = panelCardOpacity(),
           .equalSegmentWidths = true,
           .onChange = [this](std::size_t idx) {
             static constexpr int kRanges[] = {1, 3, 14};
             const int nextRange = kRanges[std::min(idx, std::size_t{2})];
+            m_detailDayKey.clear();
             m_lastSnapshotKey.clear();
             beginRangeSlideOut(nextRange);
           },
       })
   );
 
+  tab->addChild(
+      ui::row(
+          {
+              .out = &m_detailBar,
+              .align = FlexAlign::Center,
+              .justify = FlexJustify::Start,
+              .gap = Style::spaceSm * scale,
+              .fillWidth = true,
+              .visible = false,
+          },
+          ui::button({
+              .out = &m_detailBackButton,
+              .text = i18n::tr("control-center.screen-time.back"),
+              .variant = ButtonVariant::Outline,
+              .onClick = [this] { clearDayDetail(); },
+          }),
+          ui::label({
+              .out = &m_detailTitle,
+              .fontSize = Style::fontSizeBody * scale,
+              .fontWeight = FontWeight::Medium,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+              .flexGrow = 1.0F,
+          })
+      )
+  );
+
   auto scroll = ui::scrollView({
       .out = &m_scroll,
+      .contentScale = scale,
       .scrollbarVisible = true,
-      .flexGrow = 1.0f,
+      .flexGrow = 1.0F,
       .configure = [](ScrollView& scrollView) {
         scrollView.clearFill();
         scrollView.clearBorder();
@@ -175,9 +214,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
   auto usageCard = ui::column({
       .out = &m_usageCard,
       .gap = Style::spaceMd * scale,
-      .configure = [scale, opacity = panelCardOpacity(), borders = panelBordersEnabled()](Flex& card) {
-        applySectionCardStyle(card, scale, opacity, borders);
-      },
+      .configure = [scale, opacity = panelCardOpacity()](Flex& card) { applySectionCardStyle(card, scale, opacity); },
   });
 
   usageCard->addChild(
@@ -193,7 +230,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
   usageCard->addChild(
       ui::label({
           .out = &m_totalLabel,
-          .fontSize = Style::fontSizeHeader * 1.6f * scale,
+          .fontSize = Style::fontSizeHeader * 1.6F * scale,
           .fontWeight = FontWeight::Bold,
           .color = colorSpecFromRole(ColorRole::OnSurface),
       })
@@ -217,19 +254,20 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
       .fillWidth = true,
   });
 
-  for (auto& bucketColumn : m_bucketColumns) {
+  for (std::size_t bucketIndex = 0; bucketIndex < m_bucketColumns.size(); ++bucketIndex) {
+    auto& bucketColumn = m_bucketColumns[bucketIndex];
     auto plotColumn = ui::column({
         .out = &bucketColumn.plotColumn,
         .align = FlexAlign::Stretch,
         .justify = FlexJustify::End,
-        .flexGrow = 1.0f,
+        .flexGrow = 1.0F,
         .visible = false,
     });
 
     plotColumn->addChild(
         ui::box({
             .fill = clearColorSpec(),
-            .width = 1.0f,
+            .width = 1.0F,
             .height = kChartHeight * scale,
         })
     );
@@ -237,19 +275,20 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
     plotColumn->addChild(
         ui::box({
             .out = &bucketColumn.track,
-            .fill = colorSpecFromRole(ColorRole::SurfaceVariant),
+            .fill = colorSpecFromRole(ColorRole::SurfaceContainer),
             .participatesInLayout = false,
             .configure = [](Box& box) { box.setZIndex(-1); },
         })
     );
 
     for (std::size_t series = 0; series < kMaxChartSeries; ++series) {
-      auto hitArea = std::make_unique<InputArea>();
+      auto hitArea = ui::inputArea({});
       hitArea->setParticipatesInLayout(false);
       hitArea->setVisible(false);
+      hitArea->setOnClick([this, bucketIndex](const InputArea::PointerData&) { openDayDetail(bucketIndex); });
 
       auto segment = ui::box({
-          .radius = 0.0f,
+          .radius = 0.0F,
           .visible = false,
           .participatesInLayout = false,
       });
@@ -264,23 +303,46 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
         {.out = &bucketColumn.labelCell,
          .align = FlexAlign::Center,
          .justify = FlexJustify::Center,
-         .flexGrow = 1.0f,
+         .flexGrow = 1.0F,
          .visible = false,
-         .configure = [scale](Flex& cell) { cell.setMinHeight(Style::fontSizeMini * scale * 2.25f); }},
+         .configure = [scale](Flex& cell) { cell.setMinHeight(Style::fontSizeMini * scale * 2.25F); }},
         ui::label({
             .out = &bucketColumn.label,
             .fontSize = Style::fontSizeMini * scale,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-            .flexGrow = 1.0f,
+            .flexGrow = 1.0F,
             .visible = false,
-            .configure = [this](Label& label) {
+            .configure = [](Label& label) {
               label.setTextAlign(TextAlign::Center);
-              const auto requestHoverRedraw = [this]() { PanelManager::instance().requestRedraw(); };
-              label.setOnEnter([requestHoverRedraw](const InputArea::PointerData&) { requestHoverRedraw(); });
-              label.setOnLeave(requestHoverRedraw);
+              // Full-cell InputArea overlay owns hover/click/tooltip hits.
+              label.setHitTestVisible(false);
             },
         })
     );
+    auto labelHit = ui::inputArea({
+        .out = &bucketColumn.labelHit,
+        .visible = false,
+        .participatesInLayout = false,
+        .onEnter =
+            [this, bucketIndex](const InputArea::PointerData&) {
+              if (m_rangeDays <= 1 || !m_detailDayKey.empty()) {
+                return;
+              }
+              if (Label* dayLabel = m_bucketColumns[bucketIndex].label; dayLabel != nullptr) {
+                dayLabel->setColor(colorSpecFromRole(ColorRole::Primary));
+              }
+              PanelManager::instance().requestRedraw();
+            },
+        .onLeave =
+            [this, bucketIndex] {
+              if (Label* dayLabel = m_bucketColumns[bucketIndex].label; dayLabel != nullptr) {
+                dayLabel->setColor(colorSpecFromRole(ColorRole::OnSurfaceVariant));
+              }
+              PanelManager::instance().requestRedraw();
+            },
+        .onClick = [this, bucketIndex](const InputArea::PointerData&) { openDayDetail(bucketIndex); },
+    });
+    labelCell->addChild(std::move(labelHit));
     chartLabelRow->addChild(std::move(labelCell));
   }
   usageCard->addChild(std::move(chartPlotRow));
@@ -320,7 +382,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
           .out = &m_appRows[i].cell,
           .align = FlexAlign::Stretch,
           .fillWidth = true,
-          .flexGrow = 1.0f,
+          .flexGrow = 1.0F,
           .visible = false,
       });
 
@@ -334,7 +396,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
       row->addChild(
           ui::box({
               .out = &m_appRows[i].chartSwatch,
-              .radius = kLegendSwatch * scale * 0.5f,
+              .radius = kLegendSwatch * scale * 0.5F,
               .width = kLegendSwatch * scale,
               .height = kLegendSwatch * scale,
               .visible = false,
@@ -350,16 +412,26 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
           ui::image({
               .out = &m_appRows[i].icon,
               .fit = ImageFit::Cover,
-              .radius = Style::scaledRadiusMd(scale),
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
               .width = kAppIconSize * scale,
               .height = kAppIconSize * scale,
               .visible = false,
               .participatesInLayout = false,
+              .configure =
+                  [widgets = &m_appRows[i]](Image& image) {
+                    image.setAsyncReadyCallback([widgets] {
+                      const bool failed = widgets->icon->loadState() == ImageLoadState::Failed;
+                      widgets->icon->setVisible(!failed);
+                      widgets->iconFallback->setVisible(failed);
+                      PanelManager::instance().requestRedraw();
+                    });
+                  },
           }),
           ui::glyph({
               .out = &m_appRows[i].iconFallback,
               .glyph = "app-window",
-              .glyphSize = kAppIconSize * 0.55f * scale,
+              .glyphSize = kAppIconSize * 0.55F * scale,
               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
               .participatesInLayout = false,
           })
@@ -369,7 +441,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
 
       row->addChild(
           ui::column(
-              {.align = FlexAlign::Stretch, .gap = Style::spaceXs * scale, .flexGrow = 1.0f},
+              {.align = FlexAlign::Stretch, .gap = Style::spaceXs * scale, .flexGrow = 1.0F},
               ui::row(
                   {.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .fillWidth = true},
                   ui::label({
@@ -377,7 +449,7 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
                       .fontSize = Style::fontSizeBody * scale,
                       .color = colorSpecFromRole(ColorRole::OnSurface),
                       .maxLines = 1,
-                      .flexGrow = 1.0f,
+                      .flexGrow = 1.0F,
                   }),
                   ui::label({
                       .out = &m_appRows[i].duration,
@@ -391,15 +463,17 @@ std::unique_ptr<Flex> ScreenTimeTab::create() {
                   {.out = &m_appRows[i].barHost, .align = FlexAlign::Center, .minHeight = kUsageBarHeight * scale},
                   ui::box({
                       .out = &m_appRows[i].barTrack,
-                      .fill = colorSpecFromRole(ColorRole::SurfaceVariant),
-                      .radius = Style::scaledRadiusSm(scale),
+                      .fill = colorSpecFromRole(ColorRole::SurfaceContainer),
+                      .styleRadius = Style::radiusSm,
+                      .styleRadiusScale = scale,
                       .participatesInLayout = false,
                       .configure = [](Box& box) { box.setZIndex(-1); },
                   }),
                   ui::box({
                       .out = &m_appRows[i].barFill,
-                      .radius = Style::scaledRadiusSm(scale),
-                      .width = 0.0f,
+                      .styleRadius = Style::radiusSm,
+                      .styleRadiusScale = scale,
+                      .width = 0.0F,
                       .height = kUsageBarHeight * scale,
                   })
               )
@@ -444,7 +518,7 @@ void ScreenTimeTab::cancelRangeSlide() {
   m_startRangeSlideIn = false;
   if (wasAnimating && m_scroll != nullptr) {
     m_scroll->setPosition(m_scrollBaseX, m_scrollBaseY);
-    m_scroll->setOpacity(1.0f);
+    m_scroll->setOpacity(1.0F);
   }
 }
 
@@ -454,7 +528,7 @@ void ScreenTimeTab::applyRangeSlide(float progress, bool slidingIn) {
   }
 
   const float travel = m_root->width();
-  if (travel <= 0.0f) {
+  if (travel <= 0.0F) {
     return;
   }
 
@@ -462,19 +536,20 @@ void ScreenTimeTab::applyRangeSlide(float progress, bool slidingIn) {
   const float baseX = m_scrollBaseX;
   const float baseY = m_scrollBaseY;
   if (slidingIn) {
-    m_scroll->setPosition(baseX + direction * travel * (1.0f - progress), baseY);
-    m_scroll->setOpacity(0.7f + 0.3f * progress);
+    m_scroll->setPosition(baseX + direction * travel * (1.0F - progress), baseY);
+    m_scroll->setOpacity(0.7F + 0.3F * progress);
   } else {
     m_scroll->setPosition(baseX - direction * travel * progress, baseY);
-    m_scroll->setOpacity(1.0f - 0.3f * progress);
+    m_scroll->setOpacity(1.0F - 0.3F * progress);
   }
 }
 
 void ScreenTimeTab::beginRangeSlideOut(int nextRangeDays) {
-  if (nextRangeDays == m_rangeDays) {
+  if (nextRangeDays == m_rangeDays && m_detailDayKey.empty()) {
     return;
   }
 
+  m_detailDayKey.clear();
   cancelRangeSlide();
 
   AnimationManager* animations = m_root != nullptr ? m_root->animationManager() : nullptr;
@@ -491,12 +566,12 @@ void ScreenTimeTab::beginRangeSlideOut(int nextRangeDays) {
 
   PanelManager::instance().requestFrameTick();
   m_rangeSlideAnimId = animations->animate(
-      0.0f, 1.0f, static_cast<float>(Style::animFast), Easing::EaseOutCubic,
+      0.0F, 1.0F, static_cast<float>(Style::animFast), Easing::EaseOutCubic,
       [this](float progress) {
         applyRangeSlide(progress, false);
         PanelManager::instance().requestRedraw();
       },
-      [this]() {
+      [this] {
         m_rangeSlideAnimId = 0;
         m_rangeDays = m_pendingRangeDays;
         m_startRangeSlideIn = true;
@@ -512,19 +587,19 @@ void ScreenTimeTab::beginRangeSlideIn() {
     return;
   }
 
-  applyRangeSlide(0.0f, true);
+  applyRangeSlide(0.0F, true);
   PanelManager::instance().requestFrameTick();
   m_rangeSlideAnimId = animations->animate(
-      0.0f, 1.0f, static_cast<float>(Style::animFast), Easing::EaseOutCubic,
+      0.0F, 1.0F, static_cast<float>(Style::animFast), Easing::EaseOutCubic,
       [this](float progress) {
         applyRangeSlide(progress, true);
         PanelManager::instance().requestRedraw();
       },
-      [this]() {
+      [this] {
         m_rangeSlideAnimId = 0;
         if (m_scroll != nullptr) {
           m_scroll->setPosition(m_scrollBaseX, m_scrollBaseY);
-          m_scroll->setOpacity(1.0f);
+          m_scroll->setOpacity(1.0F);
         }
       },
       m_root
@@ -532,9 +607,13 @@ void ScreenTimeTab::beginRangeSlideIn() {
 }
 
 void ScreenTimeTab::onClose() {
+  cancelRangeSlide();
   m_root = nullptr;
   m_scroll = nullptr;
   m_usageCard = nullptr;
+  m_detailBar = nullptr;
+  m_detailTitle = nullptr;
+  m_detailBackButton = nullptr;
   m_disabledLabel = nullptr;
   m_rangePicker = nullptr;
   m_chartPlotRow = nullptr;
@@ -546,6 +625,8 @@ void ScreenTimeTab::onClose() {
   m_bucketColumns = {};
   m_appRows = {};
   m_appGridRows = {};
+  m_bucketDayKeys.clear();
+  m_detailDayKey.clear();
   m_lastSnapshotKey.clear();
   m_rangeDays = 1;
   m_paletteConn = {};
@@ -561,12 +642,16 @@ void ScreenTimeTab::setActive(bool active) {
 
 void ScreenTimeTab::syncEnabledUi() {
   const bool enabled = m_screenTime != nullptr && m_screenTime->enabled();
+  const bool inDetail = !m_detailDayKey.empty();
   if (m_disabledLabel != nullptr) {
     m_disabledLabel->setVisible(!enabled);
   }
   const bool showUsage = enabled;
   if (m_rangePicker != nullptr) {
-    m_rangePicker->setVisible(showUsage);
+    m_rangePicker->setVisible(showUsage && !inDetail);
+  }
+  if (m_detailBar != nullptr) {
+    m_detailBar->setVisible(showUsage && inDetail);
   }
   if (m_totalLabel != nullptr) {
     m_totalLabel->setVisible(showUsage);
@@ -615,6 +700,15 @@ void ScreenTimeTab::doUpdate(Renderer& renderer) {
   if (!m_active) {
     return;
   }
+  const auto tint = m_config != nullptr ? effectiveShellAppIconColorizationTint(
+                                              m_config->config().shell, m_config->config().shell.screenTimeColorizeIcons
+                                          )
+                                        : std::nullopt;
+  for (auto& row : m_appRows) {
+    if (row.icon != nullptr) {
+      row.icon->setAppIconColorization(tint);
+    }
+  }
 
   const bool slidingOut = m_rangeSlideAnimId != 0 && !m_startRangeSlideIn;
   if (slidingOut) {
@@ -622,7 +716,7 @@ void ScreenTimeTab::doUpdate(Renderer& renderer) {
   }
 
   syncContent(renderer);
-  bindAppNameMaxWidths(renderer, m_root != nullptr ? m_root->width() : 0.0f);
+  bindAppNameMaxWidths(renderer, m_root != nullptr ? m_root->width() : 0.0F);
   if (m_root != nullptr) {
     m_root->layout(renderer);
   }
@@ -632,22 +726,25 @@ void ScreenTimeTab::doUpdate(Renderer& renderer) {
 }
 
 void ScreenTimeTab::bindAppNameMaxWidths(Renderer& renderer, float gridWidth) {
-  if (gridWidth <= 0.0f) {
+  if (gridWidth <= 0.0F) {
     return;
   }
 
   const float scale = contentScale();
   const float columnGap = Style::spaceSm * scale;
-  const float cellWidth = std::max(1.0f, (gridWidth - columnGap) * 0.5f);
+  const float cellWidth = std::max(1.0F, (gridWidth - columnGap) * 0.5F);
   const float rowGap = Style::spaceSm * scale;
-  const float leadingWidth = kLegendSwatch * scale + kAppIconSize * scale + rowGap * 2.0f;
-  const float textColumnWidth = std::max(1.0f, cellWidth - leadingWidth);
+  const float leadingWidth = kLegendSwatch * scale + kAppIconSize * scale + rowGap * 2.0F;
+  const float textColumnWidth = std::max(1.0F, cellWidth - leadingWidth);
 
-  float maxDurationWidth = 0.0f;
+  float maxDurationWidth = 0.0F;
   for (const auto& widgets : m_appRows) {
     if (widgets.duration == nullptr || widgets.row == nullptr || !widgets.row->visible()) {
       continue;
     }
+    // Drop the previous column lock so measure reflects the current duration text.
+    // Otherwise a long 14-day string keeps min-width after switching back to Today.
+    widgets.duration->setMinWidth(0.0F);
     widgets.duration->measure(renderer);
     maxDurationWidth = std::max(maxDurationWidth, widgets.duration->width());
   }
@@ -659,14 +756,14 @@ void ScreenTimeTab::bindAppNameMaxWidths(Renderer& renderer, float gridWidth) {
     }
 
     if (widgets.duration != nullptr) {
-      if (maxDurationWidth > 0.0f) {
+      if (maxDurationWidth > 0.0F) {
         widgets.duration->setMinWidth(maxDurationWidth);
       } else {
-        widgets.duration->setMinWidth(0.0f);
+        widgets.duration->setMinWidth(0.0F);
       }
     }
 
-    const float nameMax = std::max(1.0f, textColumnWidth - maxDurationWidth - rowGap);
+    const float nameMax = std::max(1.0F, textColumnWidth - maxDurationWidth - rowGap);
     widgets.name->setMaxWidth(nameMax);
   }
 }
@@ -682,13 +779,20 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
     return;
   }
 
-  ScreenTimeSnapshot snapshot = m_screenTime->snapshot(m_rangeDays);
+  ScreenTimeSnapshot snapshot =
+      !m_detailDayKey.empty() ? m_screenTime->snapshotForDay(m_detailDayKey) : m_screenTime->snapshot(m_rangeDays);
   assignSnapshotColors(snapshot);
-  const std::string key = snapshotKey(m_rangeDays, snapshot);
+  m_bucketDayKeys = snapshot.bucketDayKeys;
+  const std::string key = snapshotKey(m_rangeDays, snapshot) + '|' + m_detailDayKey;
   if (key == m_lastSnapshotKey) {
     return;
   }
   m_lastSnapshotKey = key;
+
+  syncEnabledUi();
+  if (m_detailTitle != nullptr) {
+    m_detailTitle->setText(m_detailDayKey.empty() ? std::string{} : ScreenTimeService::dayDisplayName(m_detailDayKey));
+  }
 
   m_totalLabel->setText(formatDuration(snapshot.total));
 
@@ -718,22 +822,28 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
     if (columnWidgets.plotColumn != nullptr) {
       columnWidgets.plotColumn->setVisible(bucketActive);
       if (bucketActive) {
-        columnWidgets.plotColumn->setFlexGrow(1.0f);
+        columnWidgets.plotColumn->setFlexGrow(1.0F);
       }
     }
     if (columnWidgets.labelCell != nullptr) {
       columnWidgets.labelCell->setVisible(bucketActive);
       if (bucketActive) {
-        columnWidgets.labelCell->setFlexGrow(1.0f);
+        columnWidgets.labelCell->setFlexGrow(1.0F);
       }
+    }
+    if (columnWidgets.labelHit != nullptr && !bucketActive) {
+      columnWidgets.labelHit->setVisible(false);
+      columnWidgets.labelHit->clearTooltip();
     }
 
     if (columnWidgets.label != nullptr) {
       if (!bucketActive) {
         columnWidgets.label->setVisible(false);
-        columnWidgets.label->clearTooltip();
       } else if (snapshot.hourlyBuckets) {
-        columnWidgets.label->clearTooltip();
+        if (columnWidgets.labelHit != nullptr) {
+          columnWidgets.labelHit->clearTooltip();
+          columnWidgets.labelHit->setVisible(false);
+        }
         const int hour = static_cast<int>(bucket);
         if (hour == 0) {
           columnWidgets.label->setText(i18n::tr("control-center.screen-time.hour-0"));
@@ -754,10 +864,18 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
         columnWidgets.label->setText(snapshot.bucketLabels[bucket]);
         columnWidgets.label->setVisible(true);
         const auto dayTotal = bucket < snapshot.buckets.size() ? snapshot.buckets[bucket] : std::chrono::seconds{0};
-        columnWidgets.label->setTooltip(appUsageTooltip(snapshot.bucketLabels[bucket], dayTotal));
+        auto tip = appUsageTooltip(snapshot.bucketLabels[bucket], dayTotal);
+        tip.push_back({.key = i18n::tr("control-center.screen-time.view-day"), .value = {}});
+        if (columnWidgets.labelHit != nullptr) {
+          columnWidgets.labelHit->setTooltip(std::move(tip));
+          columnWidgets.labelHit->setVisible(true);
+        }
       } else {
         columnWidgets.label->setVisible(false);
-        columnWidgets.label->clearTooltip();
+        if (columnWidgets.labelHit != nullptr) {
+          columnWidgets.labelHit->setVisible(false);
+          columnWidgets.labelHit->clearTooltip();
+        }
       }
       columnWidgets.label->setFontSize(Style::fontSizeMini * scale);
     }
@@ -771,7 +889,7 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
         if (columnWidgets.segments[seriesIdx] != nullptr) {
           columnWidgets.segments[seriesIdx]->setVisible(false);
         }
-        columnWidgets.segmentHeights[seriesIdx] = 0.0f;
+        columnWidgets.segmentHeights[seriesIdx] = 0.0F;
       }
       continue;
     }
@@ -787,7 +905,7 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
     }
     const float columnHeight = peakChartBucketSeconds > 0
         ? chartHeight * static_cast<float>(bucketChartTotal.count()) / static_cast<float>(peakChartBucketSeconds)
-        : 0.0f;
+        : 0.0F;
 
     for (std::size_t seriesIdx = 0; seriesIdx < kMaxChartSeries; ++seriesIdx) {
       Box* segment = columnWidgets.segments[seriesIdx];
@@ -801,7 +919,7 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
           hitArea->clearTooltip();
         }
         segment->setVisible(false);
-        columnWidgets.segmentHeights[seriesIdx] = 0.0f;
+        columnWidgets.segmentHeights[seriesIdx] = 0.0F;
         continue;
       }
 
@@ -813,7 +931,7 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
           hitArea->clearTooltip();
         }
         segment->setVisible(false);
-        columnWidgets.segmentHeights[seriesIdx] = 0.0f;
+        columnWidgets.segmentHeights[seriesIdx] = 0.0F;
         continue;
       }
 
@@ -821,7 +939,7 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
           columnHeight * static_cast<float>(seriesSeconds.count()) / static_cast<float>(bucketChartTotal.count());
       segment->setFill(series.chartColor);
       segment->setVisible(true);
-      columnWidgets.segmentHeights[seriesIdx] = std::max(2.0f, segmentHeight);
+      columnWidgets.segmentHeights[seriesIdx] = std::max(2.0F, segmentHeight);
       if (hitArea != nullptr) {
         hitArea->setVisible(true);
         hitArea->setTooltip(appUsageTooltip(series.displayName, seriesSeconds));
@@ -876,7 +994,7 @@ void ScreenTimeTab::syncContent(Renderer& renderer) {
     if (widgets.barFill != nullptr) {
       widgets.barFill->setFill(app.chartColor);
       widgets.barFillRatio =
-          topTotal.count() > 0 ? static_cast<float>(app.total.count()) / static_cast<float>(topTotal.count()) : 0.0f;
+          topTotal.count() > 0 ? static_cast<float>(app.total.count()) / static_cast<float>(topTotal.count()) : 0.0F;
     }
 
     updateIconForRow(renderer, widgets, app.appKey, scale);
@@ -915,25 +1033,25 @@ void ScreenTimeTab::layoutChart(Renderer& renderer) {
   }
 
   float rowWidth = m_chartPlotRow->width();
-  if (rowWidth <= 0.0f && m_usageCard != nullptr) {
+  if (rowWidth <= 0.0F && m_usageCard != nullptr) {
     rowWidth = m_usageCard->width();
   }
-  auto columnWidth = activeBuckets > 0 && rowWidth > 0.0f
+  auto columnWidth = activeBuckets > 0 && rowWidth > 0.0F
       ? (rowWidth - barGap * static_cast<float>(activeBuckets - 1)) / static_cast<float>(activeBuckets)
-      : 0.0f;
+      : 0.0F;
 
-  if (columnWidth <= 0.0f && activeBuckets > 0 && m_usageCard != nullptr) {
+  if (columnWidth <= 0.0F && activeBuckets > 0 && m_usageCard != nullptr) {
     m_usageCard->layout(renderer);
     rowWidth = m_chartPlotRow->width();
-    if (rowWidth <= 0.0f) {
+    if (rowWidth <= 0.0F) {
       rowWidth = m_usageCard->width();
     }
-    columnWidth = activeBuckets > 0 && rowWidth > 0.0f
+    columnWidth = activeBuckets > 0 && rowWidth > 0.0F
         ? (rowWidth - barGap * static_cast<float>(activeBuckets - 1)) / static_cast<float>(activeBuckets)
-        : 0.0f;
+        : 0.0F;
   }
 
-  if (columnWidth > 0.0f) {
+  if (columnWidth > 0.0F) {
     for (auto& columnWidgets : m_bucketColumns) {
       if (columnWidgets.plotColumn != nullptr && columnWidgets.plotColumn->visible()) {
         columnWidgets.plotColumn->setMinWidth(columnWidth);
@@ -950,17 +1068,23 @@ void ScreenTimeTab::layoutChart(Renderer& renderer) {
     m_chartLabelRow->layout(renderer);
   }
   for (auto& columnWidgets : m_bucketColumns) {
+    if (columnWidgets.labelCell != nullptr && columnWidgets.labelCell->visible() && columnWidgets.labelHit != nullptr) {
+      columnWidgets.labelHit->setPosition(0.0F, 0.0F);
+      columnWidgets.labelHit->setSize(
+          std::max(1.0F, columnWidgets.labelCell->width()), std::max(1.0F, columnWidgets.labelCell->height())
+      );
+    }
     if (columnWidgets.plotColumn == nullptr || !columnWidgets.plotColumn->visible()) {
       continue;
     }
     columnWidgets.plotColumn->layout(renderer);
     const float resolvedColumnWidth =
-        columnWidth > 0.0f ? columnWidth : std::max(1.0f, columnWidgets.plotColumn->width());
+        columnWidth > 0.0F ? columnWidth : std::max(1.0F, columnWidgets.plotColumn->width());
     const float plotHeight = std::max(chartHeight, columnWidgets.plotColumn->height());
 
     if (columnWidgets.track != nullptr) {
       columnWidgets.track->setVisible(true);
-      columnWidgets.track->setPosition(0.0f, plotHeight - chartHeight);
+      columnWidgets.track->setPosition(0.0F, plotHeight - chartHeight);
       columnWidgets.track->setSize(resolvedColumnWidth, chartHeight);
     }
 
@@ -969,22 +1093,27 @@ void ScreenTimeTab::layoutChart(Renderer& renderer) {
       Box* segment = columnWidgets.segments[seriesIdx];
       InputArea* hitArea = columnWidgets.segmentHits[seriesIdx];
       const float segmentHeight = columnWidgets.segmentHeights[seriesIdx];
-      if (segment == nullptr || !segment->visible() || segmentHeight <= 0.0f) {
+      if (segment == nullptr || !segment->visible() || segmentHeight <= 0.0F) {
         continue;
       }
       stackTop -= segmentHeight;
       if (hitArea != nullptr) {
-        hitArea->setPosition(0.0f, stackTop);
+        hitArea->setPosition(0.0F, stackTop);
         hitArea->setSize(resolvedColumnWidth, segmentHeight);
       }
-      segment->setPosition(0.0f, 0.0f);
+      segment->setPosition(0.0F, 0.0F);
       segment->setSize(resolvedColumnWidth, segmentHeight);
     }
   }
 }
 
 void ScreenTimeTab::syncDayLabelHover() {
-  if (m_rangeDays <= 1) {
+  if (m_rangeDays <= 1 || !m_detailDayKey.empty()) {
+    for (auto& columnWidgets : m_bucketColumns) {
+      if (columnWidgets.label != nullptr && columnWidgets.label->visible()) {
+        columnWidgets.label->setColor(colorSpecFromRole(ColorRole::OnSurfaceVariant));
+      }
+    }
     return;
   }
 
@@ -992,11 +1121,33 @@ void ScreenTimeTab::syncDayLabelHover() {
     if (columnWidgets.label == nullptr || !columnWidgets.label->visible()) {
       continue;
     }
+    const bool hovered = columnWidgets.labelHit != nullptr && columnWidgets.labelHit->hovered();
     columnWidgets.label->setColor(
-        columnWidgets.label->hovered() ? colorSpecFromRole(ColorRole::Primary)
-                                       : colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        hovered ? colorSpecFromRole(ColorRole::Primary) : colorSpecFromRole(ColorRole::OnSurfaceVariant)
     );
   }
+}
+
+void ScreenTimeTab::openDayDetail(std::size_t bucketIndex) {
+  if (!m_detailDayKey.empty() || bucketIndex >= m_bucketDayKeys.size()) {
+    return;
+  }
+  const std::string& dayKey = m_bucketDayKeys[bucketIndex];
+  if (dayKey.empty()) {
+    return;
+  }
+  m_detailDayKey = dayKey;
+  m_lastSnapshotKey.clear();
+  PanelManager::instance().refresh();
+}
+
+void ScreenTimeTab::clearDayDetail() {
+  if (m_detailDayKey.empty()) {
+    return;
+  }
+  m_detailDayKey.clear();
+  m_lastSnapshotKey.clear();
+  PanelManager::instance().refresh();
 }
 
 void ScreenTimeTab::layoutAppRows(Renderer& renderer) {
@@ -1009,27 +1160,27 @@ void ScreenTimeTab::layoutAppRows(Renderer& renderer) {
     if (widgets.iconSlot != nullptr) {
       widgets.iconSlot->setSize(iconSize, iconSize);
       if (widgets.icon != nullptr) {
-        widgets.icon->setPosition(0.0f, 0.0f);
+        widgets.icon->setPosition(0.0F, 0.0F);
         widgets.icon->setSize(iconSize, iconSize);
       }
       if (widgets.iconFallback != nullptr) {
         widgets.iconFallback->measure(renderer);
-        const float glyphSize = kAppIconSize * 0.55f * scale;
-        widgets.iconFallback->setPosition((iconSize - glyphSize) * 0.5f, (iconSize - glyphSize) * 0.5f);
+        const float glyphSize = kAppIconSize * 0.55F * scale;
+        widgets.iconFallback->setPosition((iconSize - glyphSize) * 0.5F, (iconSize - glyphSize) * 0.5F);
       }
     }
     if (widgets.barHost != nullptr) {
       widgets.barHost->layout(renderer);
       const float barHeight = kUsageBarHeight * scale;
-      const float trackWidth = std::max(0.0f, widgets.barHost->width());
+      const float trackWidth = std::max(0.0F, widgets.barHost->width());
       if (widgets.barTrack != nullptr) {
         widgets.barTrack->setSize(trackWidth, barHeight);
       }
-      if (widgets.barFill != nullptr && widgets.barFillRatio > 0.0f && trackWidth > 0.0f) {
-        const float fillWidth = std::max(2.0f, trackWidth * widgets.barFillRatio);
+      if (widgets.barFill != nullptr && widgets.barFillRatio > 0.0F && trackWidth > 0.0F) {
+        const float fillWidth = std::max(2.0F, trackWidth * widgets.barFillRatio);
         widgets.barFill->setSize(fillWidth, barHeight);
       } else if (widgets.barFill != nullptr) {
-        widgets.barFill->setSize(0.0f, barHeight);
+        widgets.barFill->setSize(0.0F, barHeight);
       }
     }
   }
@@ -1044,8 +1195,16 @@ void ScreenTimeTab::updateIconForRow(
   }
   widgets.iconPath = iconPath;
   const int targetPx = static_cast<int>(std::round(kAppIconSize * scale));
-  const bool hasIcon =
-      !iconPath.empty() && widgets.icon != nullptr && widgets.icon->setSourceFile(renderer, iconPath, targetPx, true);
+  if (widgets.icon != nullptr) {
+    if (iconPath.empty()) {
+      widgets.icon->clear(renderer);
+    } else {
+      widgets.icon->setSourceFile(renderer, iconPath, {.targetSize = targetPx, .mipmap = true});
+    }
+  }
+  // The fallback glyph shows only without an icon path or after a failed decode, not while the icon loads.
+  const ImageLoadState iconState = widgets.icon != nullptr ? widgets.icon->loadState() : ImageLoadState::Empty;
+  const bool hasIcon = iconState == ImageLoadState::Loading || iconState == ImageLoadState::Ready;
   if (widgets.icon != nullptr) {
     widgets.icon->setVisible(hasIcon);
   }
@@ -1060,7 +1219,7 @@ std::string ScreenTimeTab::resolveIconPath(const std::string& appKey) const {
   }
 
   std::string baseKey = appKey;
-  if (const auto sep = baseKey.find('\x1f'); sep != std::string::npos) {
+  if (const auto sep = baseKey.find('\x1F'); sep != std::string::npos) {
     baseKey = baseKey.substr(0, sep);
   }
 
@@ -1077,12 +1236,12 @@ std::string ScreenTimeTab::resolveIconPath(const std::string& appKey) const {
     iconName = app_identity::resolveRunningDesktopEntry(baseKey, desktopEntries()).icon;
   }
   if (!iconName.empty()) {
-    const std::string& resolved = g_iconResolver.resolve(iconName, targetPx);
+    const std::string& resolved = screenTimeIconResolver().resolve(iconName, targetPx);
     if (!resolved.empty()) {
       return resolved;
     }
   }
-  const std::string& resolved = g_iconResolver.resolve(baseKey, targetPx);
+  const std::string& resolved = screenTimeIconResolver().resolve(baseKey, targetPx);
   return resolved.empty() ? std::string{} : std::string{resolved};
 }
 

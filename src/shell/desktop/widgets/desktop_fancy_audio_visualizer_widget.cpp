@@ -4,8 +4,9 @@
 #include "render/animation/animation_manager.h"
 #include "render/core/renderer.h"
 #include "render/scene/node.h"
+#include "shell/visuals/fancy_audio_visualizer.h"
+#include "ui/builders.h"
 #include "ui/style.h"
-#include "ui/visuals/fancy_audio_visualizer.h"
 
 #include <algorithm>
 #include <array>
@@ -15,10 +16,10 @@
 
 namespace {
 
-  constexpr float kBaseSize = 300.0f;
+  constexpr float kBaseSize = 300.0F;
   constexpr int kBandCount = FancyAudioVisualizerNode::kBandCount;
 
-  [[nodiscard]] float valueAsFloat(const WidgetSettingValue& value, float fallback) {
+  float valueAsFloat(const WidgetSettingValue& value, float fallback) {
     if (const auto* v = std::get_if<double>(&value)) {
       return static_cast<float>(*v);
     }
@@ -45,7 +46,7 @@ DesktopFancyAudioVisualizerWidget::~DesktopFancyAudioVisualizerWidget() {
 }
 
 void DesktopFancyAudioVisualizerWidget::create() {
-  auto rootNode = std::make_unique<Node>();
+  auto rootNode = ui::node({});
   rootNode->setClipChildren(true);
 
   auto visualizer = std::make_unique<FancyAudioVisualizer>();
@@ -54,7 +55,7 @@ void DesktopFancyAudioVisualizerWidget::create() {
   syncStyle();
 
   if (m_spectrum != nullptr) {
-    m_listenerId = m_spectrum->addChangeListener(kBandCount, [this]() {
+    m_listenerId = m_spectrum->addChangeListener(kBandCount, [this] {
       m_pendingSpectrumUpdate = true;
       // Spectrum animation is paint-only; the frame tick pulls new values and repaints. Only a
       // visibility change needs layout.
@@ -135,7 +136,7 @@ bool DesktopFancyAudioVisualizerWidget::applySetting(
       || key == "bloom_intensity"
       || key == "wave_thickness"
       || key == "inner_diameter") {
-    const float next = valueAsFloat(value, 0.0f);
+    const float next = valueAsFloat(value, 0.0F);
     if (key == "sensitivity") {
       m_sensitivity = next;
     } else if (key == "rotation_speed") {
@@ -196,7 +197,7 @@ void DesktopFancyAudioVisualizerWidget::onFrameTick(float deltaMs, Renderer& ren
   if (m_visible) {
     syncSpectrum(renderer);
     if (shouldAnimateTime()) {
-      m_shaderTime = std::fmod(m_shaderTime + std::max(0.0f, deltaMs) * 0.001f, 3600.0f);
+      m_shaderTime = std::fmod(m_shaderTime + std::max(0.0F, deltaMs) * 0.001F, 3600.0F);
       m_visualizer->setTime(m_shaderTime);
     }
   }
@@ -222,7 +223,7 @@ void DesktopFancyAudioVisualizerWidget::layoutContentSize(Renderer& renderer) {
   (void)renderer;
   const float size = std::round(kBaseSize * m_contentScale);
   if (m_visualizer != nullptr) {
-    m_visualizer->setPosition(0.0f, 0.0f);
+    m_visualizer->setPosition(0.0F, 0.0F);
     m_visualizer->setSize(size, size);
     m_visualizer->setCornerRadius(Style::scaledRadiusLg(m_contentScale));
   }
@@ -310,7 +311,7 @@ bool DesktopFancyAudioVisualizerWidget::applyVisibility() {
     m_fadingOut = false;
     m_visible = nextVisible;
     setVisibilityCollapsed(!m_visible);
-    root()->setOpacity(m_visible ? 1.0f : 0.0f);
+    root()->setOpacity(m_visible ? 1.0F : 0.0F);
     return false;
   }
 
@@ -319,7 +320,7 @@ bool DesktopFancyAudioVisualizerWidget::applyVisibility() {
       return false;
     }
     m_fadingOut = true;
-    startOpacityAnimation(0.0f, true);
+    startOpacityAnimation(0.0F, true);
     return false;
   }
 
@@ -332,7 +333,7 @@ bool DesktopFancyAudioVisualizerWidget::applyVisibility() {
   m_fadingOut = false;
   m_visible = true;
   setVisibilityCollapsed(false);
-  startOpacityAnimation(1.0f, false);
+  startOpacityAnimation(1.0F, false);
   return wasCollapsed;
 }
 
@@ -372,7 +373,7 @@ void DesktopFancyAudioVisualizerWidget::startOpacityAnimation(float targetOpacit
           root()->setOpacity(opacity);
         }
       },
-      [this, collapseOnComplete]() {
+      [this, collapseOnComplete] {
         m_visibilityAnimId = 0;
         if (!collapseOnComplete) {
           return;

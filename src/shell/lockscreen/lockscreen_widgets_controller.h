@@ -1,9 +1,11 @@
 #pragma once
 
 #include "config/config_types.h"
+#include "shell/desktop/desktop_widget_layout.h"
 #include "shell/desktop/desktop_widget_services.h"
-#include "ui/dialogs/layer_popup_host.h"
+#include "shell/dialogs/layer_popup_host.h"
 
+#include <functional>
 #include <memory>
 
 class Bar;
@@ -43,18 +45,23 @@ public:
   void onLockStateChanged();
   void onOutputChange();
   void onSecondTick();
+  // True when a visible widget renders a value that changes every second.
+  bool wantsSecondTicks() const;
   void requestLayout();
   void requestRedraw();
 
   void enterEdit();
   void exitEdit();
   void toggleEdit();
+  void setOnEnterEditCallback(std::function<void()> callback);
+  void setOnExitEditCallback(std::function<void()> callback);
 
-  [[nodiscard]] bool isEditing() const noexcept;
-  [[nodiscard]] std::optional<LayerPopupParentContext> popupParentContextForSurface(wl_surface* surface) const;
-  [[nodiscard]] std::optional<LayerPopupParentContext> fallbackPopupParentContext() const;
+  bool isEditing() const noexcept;
+  std::optional<LayerPopupParentContext> popupParentContextForSurface(wl_surface* surface) const;
+  std::optional<LayerPopupParentContext> fallbackPopupParentContext() const;
   bool onPointerEvent(const PointerEvent& event);
-  void onKeyboardEvent(const KeyboardEvent& event);
+  void onKeyboardModifiers(std::uint32_t modifiers);
+  bool onKeyboardEvent(const KeyboardEvent& event);
 
 private:
   void loadSnapshotFromConfig();
@@ -72,7 +79,10 @@ private:
   RenderContext* m_renderContext = nullptr;
 
   LockscreenWidgetsSnapshot m_snapshot;
+  desktop_widgets::PlacementMapper m_placementMapper;
   bool m_initialized = false;
+  std::function<void()> m_onEnterEdit;
+  std::function<void()> m_onExitEdit;
   std::unique_ptr<LockscreenWidgetsHost> m_host;
   std::unique_ptr<DesktopWidgetsEditor> m_editor;
 };

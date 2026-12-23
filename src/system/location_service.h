@@ -8,12 +8,15 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class ConfigService;
 class HttpClient;
+struct HttpRequest;
+struct NetworkState;
 
-// Coordinates resolved from IP geolocation or a geocoded address.
+// Coordinates selected from IP geolocation, a geocoded address, or manual configuration.
 struct ResolvedLocation {
   double latitude = 0.0;
   double longitude = 0.0;
@@ -21,30 +24,36 @@ struct ResolvedLocation {
   std::string sourceLabel; // i18n label describing how the location was resolved
 };
 
-// Owns "where am I" for the whole shell. Resolves coordinates from IP geolocation
-// (auto_locate) or a geocoded address and publishes them to consumers (weather,
-// night light, theme auto mode). Manual latitude/longitude and fixed sunrise/sunset
-// live in LocationConfig and are read directly by those consumers; this service only
-// performs the network resolution. Runs independently of whether weather is enabled.
+// Owns "where am I" for the whole shell. Selects coordinates from IP geolocation,
+// a geocoded address, or manual latitude/longitude and publishes them to consumers.
+// Fixed sunrise/sunset schedules remain in LocationConfig. Runs independently of
+// whether weather is enabled.
 class LocationService {
 public:
   using ChangeCallback = std::function<void()>;
+  using ClockFn = std::function<std::chrono::system_clock::time_point()>;
 
-  LocationService(ConfigService& configService, HttpClient& httpClient);
+  LocationService(ConfigService& configService, HttpClient& httpClient, ClockFn clockFn = {});
 
   void initialize();
   void addChangeCallback(ChangeCallback callback);
 
-  [[nodiscard]] int pollTimeoutMs() const;
+  // Feed every network/VPN state update here. auto_locate resolves against the
+  // public IP, so a changed route (another interface, address, network, or a
+  // VPN tunnel going up or down) schedules a debounced re-resolve. Updates that
+  // leave the route intact are ignored. The first update only records the
+  // current route as the baseline, so startup does not trigger a lookup.
+  void onNetworkChanged(const NetworkState& network);
+
+  int pollTimeoutMs() const;
   void tick();
 
   // auto_locate is on, or an address is set: a network resolution is requested.
-  [[nodiscard]] bool networkResolutionConfigured() const noexcept;
+  bool networkResolutionConfigured() const noexcept;
   // Network resolution is requested but coordinates are not yet available.
-  [[nodiscard]] bool resolving() const noexcept;
-  [[nodiscard]] bool hasResolvedLocation() const noexcept;
-  [[nodiscard]] std::optional<ResolvedLocation> resolvedLocation() const noexcept;
-  [[nodiscard]] const std::string& error() const noexcept { return m_error; }
+  bool resolving() const noexcept;
+  std::optional<ResolvedLocation> resolvedLocation() const noexcept;
+  const std::string& error() const noexcept { return m_error; }
 
 private:
   enum class RequestKind : std::uint8_t {
@@ -58,19 +67,22 @@ private:
   void requestRefresh();
   void startGeolocate();
   void startAddressGeocode();
-  void handleResponse(const std::filesystem::path& path, bool autoLocated, bool success, std::uint64_t serial);
+  void sendRequest(HttpRequest req, bool autoLocated);
+  void handleResponse(std::string_view body, bool autoLocated, bool success, std::uint64_t serial);
   void clearResolved();
   void scheduleRetryAfterFailure();
   void loadCache();
   void saveCache() const;
-  [[nodiscard]] bool coordinatesValid() const noexcept;
+  bool resolvedCoordinatesValid() const noexcept;
+  bool manualCoordinatesValid() const noexcept;
+  static bool coordinatesValid(double latitude, double longitude) noexcept;
 
-  [[nodiscard]] static std::filesystem::path transportCacheDir();
-  [[nodiscard]] static std::filesystem::path stateCacheFilePath();
-  [[nodiscard]] static std::string compactLocationLabel(const std::string& name, const std::string& country);
+  static std::filesystem::path stateCacheFilePath();
+  static std::string compactLocationLabel(const std::string& name, const std::string& country);
 
   ConfigService& m_configService;
   HttpClient& m_httpClient;
+  ClockFn m_clock;
   LocationConfig m_config;
   std::vector<ChangeCallback> m_callbacks;
 
@@ -87,4 +99,7 @@ private:
   std::uint64_t m_requestSerial = 0;
   bool m_refreshQueued = false;
   std::chrono::system_clock::time_point m_nextRefreshAt;
+  // Debounced auto_locate re-resolve armed by a network/VPN route change.
+  std::optional<std::chrono::system_clock::time_point> m_networkRefreshAt;
+  std::optional<std::string> m_networkRouteKey;
 };

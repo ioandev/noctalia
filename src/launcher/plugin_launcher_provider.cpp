@@ -28,7 +28,7 @@ PluginLauncherProvider::PluginLauncherProvider(
     scripting::PluginRuntimeContext context, PluginLauncherProviderOptions options
 )
     : m_entryId(std::move(context.entryId)), m_displayName(std::move(options.displayName)),
-      m_sourcePath(std::move(context.sourcePath)), m_pluginDir(m_sourcePath.parent_path()),
+      m_sourcePath(std::move(context.sourcePath)), m_pluginDir(std::move(context.pluginDir)),
       m_prefix(std::move(options.prefix)), m_glyph(std::move(options.glyph)), m_globalSearch(options.globalSearch),
       m_debounceMs(options.debounceMs), m_categories(std::move(options.categories)),
       m_settings(std::move(context.settings)), m_scriptApi(context.scriptApi), m_fileWatcher(context.fileWatcher),
@@ -62,6 +62,9 @@ void PluginLauncherProvider::initialize() {
     auto token = alive.lock();
     if (token == nullptr || !*token) {
       return;
+    }
+    if (result.modulePathsKnown) {
+      m_scriptWatcher.setModulePaths(result.modulePaths);
     }
     handleResult(result);
   });
@@ -116,7 +119,7 @@ void PluginLauncherProvider::dispatchQuery(const std::string& text) const {
 void PluginLauncherProvider::armQueryTimer() const {
   m_queryTimer.stop();
   auto alive = std::weak_ptr<bool>(m_alive);
-  m_queryTimer.start(std::chrono::milliseconds(m_debounceMs), [this, alive]() {
+  m_queryTimer.start(std::chrono::milliseconds(m_debounceMs), [this, alive] {
     auto token = alive.lock();
     if (token != nullptr && *token) {
       dispatchQuery(m_pendingQuery);
@@ -125,19 +128,10 @@ void PluginLauncherProvider::armQueryTimer() const {
 }
 
 void PluginLauncherProvider::setupScriptWatch() {
-  if (m_sourcePath.empty() || m_fileWatcher == nullptr) {
-    return;
-  }
-  m_watchId = m_fileWatcher->watch(m_sourcePath, [this] { reloadScript(); }, FileWatcher::WatchTrigger::WriteCompleted);
+  m_scriptWatcher.start(m_fileWatcher, m_sourcePath, [this] { reloadScript(); });
 }
 
-void PluginLauncherProvider::teardownScriptWatch() {
-  if (m_watchId == 0 || m_fileWatcher == nullptr) {
-    return;
-  }
-  m_fileWatcher->unwatch(m_watchId);
-  m_watchId = 0;
-}
+void PluginLauncherProvider::teardownScriptWatch() { m_scriptWatcher.stop(); }
 
 void PluginLauncherProvider::reloadScript() {
   std::string code = readFile(m_sourcePath);
@@ -202,7 +196,7 @@ void PluginLauncherProvider::handleResult(const scripting::ScriptResult& result)
     // The handler rewrote the query → stay open (already applied above). Otherwise
     // the activation is terminal, so close the launcher and record the usage.
     if (!result.patch.launcherQuery.has_value() && m_onActivationDone) {
-      m_onActivationDone(m_pendingActivateId);
+      m_onActivationDone(m_pendingActivateId, result.copiedToClipboard);
     }
     m_pendingActivateId.clear();
   }

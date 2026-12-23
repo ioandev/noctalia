@@ -1,5 +1,6 @@
 #include "config/config_service.h"
 
+#include "app/build_info.h"
 #include "compositors/compositor_detect.h"
 #include "config/atomic_file.h"
 #include "config/config_export.h"
@@ -9,8 +10,8 @@
 #include "config/schema/config_schema.h"
 #include "config/schema/config_sections.h"
 #include "config/schema/engine.h"
+#include "config/schema/ranges.h"
 #include "config/widget_config.h"
-#include "core/build_info.h"
 #include "core/deferred_call.h"
 #include "core/log.h"
 #include "core/scoped_timer.h"
@@ -39,10 +40,10 @@
 #include <fstream>
 #include <iomanip>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
-#include <sys/inotify.h>
 #include <tuple>
 #include <unistd.h>
 #include <unordered_map>
@@ -52,7 +53,48 @@ namespace schema = noctalia::config::schema;
 
 namespace {
 
+  // Completed writes, renames, creates (dotfile managers create symlinks) and removals. In-progress
+  // writes (IN_MODIFY) are skipped; the debounce below covers the steps of a multi-step save.
+  constexpr std::uint32_t inotifyMask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_MOVED_FROM;
+  constexpr std::chrono::milliseconds kWatchReloadDebounce{150};
+
   constexpr Logger kLog("config");
+
+  struct ConfigSetArgs {
+    std::string_view path;
+    std::string_view value;
+  };
+
+  // Splits config-set's "<path> <value>" without unquoting either half: both are TOML, so a quoted
+  // key such as plugin_settings."author/plugin" must reach the parser with its quotes. The path
+  // ends at the first whitespace outside a TOML string.
+  std::optional<ConfigSetArgs> splitConfigSetArgs(std::string_view args) {
+    args = StringUtils::trimLeftView(args);
+    char quote = '\0';
+    std::size_t end = 0;
+    for (; end < args.size(); ++end) {
+      const char ch = args[end];
+      if (quote != '\0') {
+        if (quote == '"' && ch == '\\') {
+          ++end;
+        } else if (ch == quote) {
+          quote = '\0';
+        }
+      } else if (ch == '"' || ch == '\'') {
+        quote = ch;
+      } else if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+        break;
+      }
+    }
+    if (quote != '\0') {
+      return std::nullopt;
+    }
+    const std::string_view value = StringUtils::trimRightView(StringUtils::trimLeftView(args.substr(end)));
+    if (end == 0 || value.empty()) {
+      return std::nullopt;
+    }
+    return ConfigSetArgs{.path = args.substr(0, end), .value = value};
+  }
 
   template <typename T>
   void readConfigSection(
@@ -115,9 +157,9 @@ namespace {
 
   std::vector<std::string> readStringArray(const toml::node& node) {
     std::vector<std::string> result;
-    if (auto* arr = node.as_array()) {
+    if (const auto* arr = node.as_array()) {
       for (const auto& item : *arr) {
-        if (auto* str = item.as_string()) {
+        if (const auto* str = item.as_string()) {
           result.push_back(str->get());
         }
       }
@@ -126,9 +168,8 @@ namespace {
   }
 
   // Returns true if `key` is a color-typed setting for `widget`, per the widget
-  // setting schema (the single source — not a hand-maintained key list).
-  [[nodiscard]] const schema::WidgetSettingField*
-  findColorField(const schema::WidgetSettingSchema& fields, std::string_view key) {
+  // setting schema (the single source, not a hand-maintained key list).
+  const schema::WidgetSettingField* findColorField(const schema::WidgetSettingSchema& fields, std::string_view key) {
     const auto it = std::ranges::find(fields, key, &schema::WidgetSettingField::key);
     if (it == fields.end() || it->type != schema::WidgetSettingType::Color) {
       return nullptr;
@@ -149,7 +190,7 @@ namespace {
       }
       throw std::runtime_error(context + ": empty color value is not valid here");
     }
-    (void)colorSpecFromConfigString(*raw, context);
+    colorSpecFromConfigString(*raw, context);
   }
 
   void validateWidgetColorSettings(std::string_view widgetName, const WidgetConfig& widget) {
@@ -167,25 +208,15 @@ namespace {
     if (!widget.hasSetting("scale")) {
       return;
     }
-    (void)resolveWidgetContentScale(1.0f, &widget, "widget." + std::string(widgetName) + ".scale");
-  }
-
-  void validateKeyboardLayoutWidgetSettings(std::string_view widgetName, const WidgetConfig& widget) {
-    if (widget.type != "keyboard_layout") {
-      return;
-    }
-
-    const bool showIcon = widget.getBool("show_icon", true);
-    const bool showLabel = widget.getBool("show_label", true);
-    if (!showIcon && !showLabel) {
-      throw std::runtime_error("widget." + std::string(widgetName) + ": show_icon and show_label cannot both be false");
-    }
+    resolveWidgetContentScale(1.0F, &widget, "widget." + std::string(widgetName) + ".scale");
   }
 
   void validateWidgetSettings(std::string_view widgetName, const WidgetConfig& widget) {
     validateWidgetColorSettings(widgetName, widget);
     validateWidgetScaleSetting(widgetName, widget);
-    validateKeyboardLayoutWidgetSettings(widgetName, widget);
+    if (auto error = settings::validateWidgetSemantics(widget.type, &widget); error.has_value()) {
+      throw std::runtime_error("widget." + std::string(widgetName) + ": " + *error);
+    }
   }
 
   std::optional<std::string> componentOwnerId(std::string_view ownerPath, std::string_view prefix) {
@@ -261,11 +292,17 @@ namespace {
     if (auto cy = finiteDouble(widgetTable["cy"])) {
       widget.cy = static_cast<float>(*cy);
     }
+    if (auto placementWidth = finiteDouble(widgetTable["placement_width"])) {
+      widget.placementWidth = std::max(0.0F, static_cast<float>(*placementWidth));
+    }
+    if (auto placementHeight = finiteDouble(widgetTable["placement_height"])) {
+      widget.placementHeight = std::max(0.0F, static_cast<float>(*placementHeight));
+    }
     if (auto boxWidth = finiteDouble(widgetTable["box_width"])) {
-      widget.boxWidth = std::max(0.0f, static_cast<float>(*boxWidth));
+      widget.boxWidth = std::max(0.0F, static_cast<float>(*boxWidth));
     }
     if (auto boxHeight = finiteDouble(widgetTable["box_height"])) {
-      widget.boxHeight = std::max(0.0f, static_cast<float>(*boxHeight));
+      widget.boxHeight = std::max(0.0F, static_cast<float>(*boxHeight));
     }
     if (auto rotation = finiteDouble(widgetTable["rotation"])) {
       widget.rotationRad = static_cast<float>(*rotation);
@@ -371,6 +408,18 @@ namespace {
       return keybinds.tabNext;
     case KeybindAction::TabPrevious:
       return keybinds.tabPrevious;
+    case KeybindAction::CategoryNext:
+      return keybinds.categoryNext;
+    case KeybindAction::CategoryPrevious:
+      return keybinds.categoryPrevious;
+    case KeybindAction::Delete:
+      return keybinds.deleteEntry;
+    case KeybindAction::Copy:
+      return keybinds.copy;
+    case KeybindAction::Save:
+      return keybinds.save;
+    case KeybindAction::SelectAll:
+      return keybinds.selectAll;
     }
     return keybinds.validate;
   }
@@ -386,7 +435,7 @@ namespace {
       return files;
     }
     for (const auto& entry : std::filesystem::directory_iterator(configDir, ec)) {
-      if (entry.is_regular_file() && entry.path().extension() == ".toml") {
+      if (entry.path().extension() == ".toml" && entry.is_regular_file(ec)) {
         files.push_back(entry.path());
       }
     }
@@ -450,6 +499,16 @@ namespace {
     }
   }
 
+  void seedLegacyDockAllowListEnabled(toml::table& sidecar, const toml::table& baseConfig) {
+    auto* dock = sidecar["dock"].as_table();
+    if (dock == nullptr || (*dock)["monitors"].as_array() == nullptr || dock->contains("enabled")) {
+      return;
+    }
+    if (baseConfig["dock"]["enabled"].value_or(false)) {
+      dock->insert("enabled", true);
+    }
+  }
+
   toml::table buildDistroReport() {
     toml::table distro;
     distro.insert_or_assign("label", distroLabel());
@@ -475,48 +534,56 @@ namespace {
     return compositor;
   }
 
-  std::string parseErrorMessage(const std::filesystem::path& path, const toml::parse_error& e) {
-    const auto& src = e.source();
-    return std::format(
-        "{} line {}, column {}: {}", path.filename().string(), src.begin.line, src.begin.column, e.description()
-    );
-  }
+  struct MergedUserConfigSources {
+    toml::table merged;
+    toml::table sidecar; // migrated settings.toml overlay already merged into `merged`
+  };
 
-  std::optional<toml::table>
-  mergeUserConfigSources(std::string_view configDir, std::string_view settingsPath, std::string* error) {
-    auto mergeResult = noctalia::config::mergeConfigWithIncludes(configDir);
+  std::optional<MergedUserConfigSources> mergeUserConfigSources(
+      std::string_view configDir, std::span<const std::string> systemConfigDirs, std::string_view settingsPath,
+      std::string* error
+  ) {
+    auto mergeResult = noctalia::config::mergeConfigWithIncludes(configDir, systemConfigDirs);
     toml::table merged = std::move(mergeResult.merged);
     if (!mergeResult.firstError.empty()) {
+      const std::string located = mergeResult.firstErrorOrigin.prefixed(mergeResult.firstError);
       if (error != nullptr) {
-        *error = mergeResult.firstError;
+        *error = located;
         return std::nullopt;
       }
-      kLog.warn("skipping config error in merged user config export: {}", mergeResult.firstError);
+      kLog.warn("skipping config error in merged user config export: {}", located);
     }
 
+    toml::table sidecar;
     if (!settingsPath.empty() && std::filesystem::exists(std::filesystem::path(std::string(settingsPath)))) {
+      const std::filesystem::path settingsFile{std::string(settingsPath)};
       try {
-        toml::table sidecar = toml::parse_file(std::string(settingsPath));
+        sidecar = toml::parse_file(settingsPath);
+        seedLegacyDockAllowListEnabled(sidecar, merged);
+        noctalia::config::ConfigOriginIndex origins;
+        origins.record(settingsFile, sidecar);
         schema::Diagnostics migrationDiag;
         const auto storedVersion = noctalia::config::storedConfigVersion(sidecar, migrationDiag);
         if (storedVersion.has_value()) {
-          (void)noctalia::config::applyPendingConfigMigrations(sidecar, *storedVersion, migrationDiag);
+          (void)noctalia::config::applyPendingConfigMigrations(sidecar, merged, *storedVersion, migrationDiag);
         }
+        origins.annotate(migrationDiag);
         for (const auto& entry : migrationDiag.entries) {
           if (entry.severity == schema::Diagnostics::Severity::Error) {
             if (error != nullptr) {
-              *error = entry.path + ": " + entry.message;
+              *error = entry.describe();
             }
             return std::nullopt;
           }
-          kLog.warn("{}: {}", entry.path, entry.message);
+          kLog.warn("{}", entry.describe());
         }
         ConfigService::deepMerge(merged, sidecar);
       } catch (const toml::parse_error& e) {
         if (error != nullptr) {
-          *error = parseErrorMessage(std::filesystem::path(std::string(settingsPath)), e);
+          *error = noctalia::config::parseErrorOrigin(e, settingsFile).prefixed(e.description());
           return std::nullopt;
         }
+        sidecar.clear();
         kLog.warn("skipping parse error in merged user config export {}: {}", settingsPath, e.description());
       }
     }
@@ -524,7 +591,7 @@ namespace {
     if (error != nullptr) {
       error->clear();
     }
-    return merged;
+    return MergedUserConfigSources{.merged = std::move(merged), .sidecar = std::move(sidecar)};
   }
 
 } // namespace
@@ -539,9 +606,7 @@ ConfigService::WallpaperBatch::~WallpaperBatch() {
   --m_config.m_wallpaperBatchDepth;
   if (m_config.m_wallpaperBatchDepth == 0 && m_config.m_wallpaperBatchDirty) {
     m_config.m_wallpaperBatchDirty = false;
-    if (m_config.m_wallpaperChangeCallback) {
-      m_config.m_wallpaperChangeCallback();
-    }
+    m_config.notifyWallpaperChange();
   }
 }
 
@@ -564,26 +629,6 @@ ConfigService::ConfigService() {
   setupWatch();
 }
 
-ConfigService::~ConfigService() {
-  if (m_inotifyFd >= 0) {
-    if (m_configWatchWd >= 0) {
-      inotify_rm_watch(m_inotifyFd, m_configWatchWd);
-    }
-    if (m_overridesWatchWd >= 0) {
-      inotify_rm_watch(m_inotifyFd, m_overridesWatchWd);
-    }
-    for (const auto& [wd, _] : m_symlinkDirWds) {
-      if (wd != m_configWatchWd && wd != m_overridesWatchWd) {
-        inotify_rm_watch(m_inotifyFd, wd);
-      }
-    }
-    for (const int wd : m_includeDirWds) {
-      inotify_rm_watch(m_inotifyFd, wd);
-    }
-    ::close(m_inotifyFd);
-  }
-}
-
 // ── Public interface ─────────────────────────────────────────────────────────
 
 void ConfigService::addReloadCallback(ReloadCallback callback, std::string_view label) {
@@ -593,22 +638,18 @@ void ConfigService::addReloadCallback(ReloadCallback callback, std::string_view 
 void ConfigService::setNotificationManager(NotificationManager* manager) {
   m_notificationManager = manager;
   if (m_notificationManager != nullptr && !m_pendingError.empty()) {
-    const std::string pendingError = std::move(m_pendingError);
-    m_pendingError.clear();
-    DeferredCall::callLater([this, pendingError]() {
+    ConfigProblem pendingError = std::move(m_pendingError);
+    m_pendingError = {};
+    DeferredCall::callLater([this, pendingError = std::move(pendingError)] mutable {
       if (m_notificationManager == nullptr) {
-        m_pendingError = pendingError;
+        m_pendingError = std::move(pendingError);
         return;
       }
-      if (m_configErrorNotificationId != 0) {
-        m_notificationManager->close(m_configErrorNotificationId);
-      }
-      m_configErrorNotificationId =
-          m_notificationManager->addInternal("Noctalia", "Config error", pendingError, Urgency::Critical, 0);
+      setConfigParseError(std::move(pendingError));
     });
   }
   if (m_notificationManager != nullptr && m_legacyReminderPending) {
-    DeferredCall::callLater([this]() { notifyLegacyConfigIssues(); });
+    DeferredCall::callLater([this] { notifyLegacyConfigIssues(); });
   }
 }
 
@@ -662,6 +703,7 @@ void ConfigService::fireReloadCallbacks() {
     add(m_lastChange.audio, "audio");
     add(m_lastChange.brightness, "brightness");
     add(m_lastChange.battery, "battery");
+    add(m_lastChange.bluetooth, "bluetooth");
     add(m_lastChange.keybinds, "keybinds");
     add(m_lastChange.nightlight, "nightlight");
     add(m_lastChange.location, "location");
@@ -681,10 +723,10 @@ void ConfigService::fireReloadCallbacks() {
     sub.callback();
     const double ms = one.elapsedMs();
     if (ms >= 0.5) {
-      kLog.info("reload[{}]: {:.1f} ms", sub.label.empty() ? std::format("#{}", i) : sub.label, ms);
+      kLog.info("reload[{}]: {:.1F} ms", sub.label.empty() ? std::format("#{}", i) : sub.label, ms);
     }
   }
-  kLog.info("reload: all subscribers {:.1f} ms", total.elapsedMs());
+  kLog.info("reload: all subscribers {:.1F} ms", total.elapsedMs());
 }
 
 bool ConfigService::shouldRunSetupWizard() const {
@@ -704,6 +746,23 @@ bool ConfigService::setStateBool(std::string_view owner, std::string_view key, b
   return m_stateStore.setBool(owner, key, value);
 }
 
+bool ConfigService::stateOwnerValid(std::string_view owner) const { return m_stateStore.ownerValid(owner); }
+
+bool ConfigService::stateContains(std::string_view owner, std::string_view key) const {
+  return m_stateStore.contains(owner, key);
+}
+
+std::optional<std::vector<std::string>>
+ConfigService::stateStringArray(std::string_view owner, std::string_view key) const {
+  return m_stateStore.stringArrayValue(owner, key);
+}
+
+bool ConfigService::setStateStringArray(
+    std::string_view owner, std::string_view key, const std::vector<std::string>& value
+) {
+  return m_stateStore.setStringArray(owner, key, value);
+}
+
 std::optional<std::string> ConfigService::stateString(std::string_view owner, std::string_view key) const {
   return m_stateStore.stringValue(owner, key);
 }
@@ -711,6 +770,8 @@ std::optional<std::string> ConfigService::stateString(std::string_view owner, st
 bool ConfigService::setStateString(std::string_view owner, std::string_view key, std::string_view value) {
   return m_stateStore.setString(owner, key, value);
 }
+
+bool ConfigService::clearStateOwner(std::string_view owner) { return m_stateStore.clearOwner(owner); }
 
 std::string ConfigService::buildSupportReport() const {
   toml::table root;
@@ -730,20 +791,45 @@ std::string ConfigService::buildSupportReport() const {
 
   toml::table paths;
   paths.insert_or_assign("config_dir", m_configDir);
+  const auto systemConfigDirs = noctalia::config::systemConfigDirs();
+  toml::array reportedSystemConfigDirs;
+  for (const auto& dir : systemConfigDirs) {
+    reportedSystemConfigDirs.push_back(dir);
+  }
+  paths.insert_or_assign("system_config_dirs", std::move(reportedSystemConfigDirs));
   paths.insert_or_assign("settings_path", m_overridesPath);
   paths.insert_or_assign("state_path", m_stateStore.path().string());
   root.insert_or_assign("paths", std::move(paths));
 
   toml::table merged;
   toml::array sources;
-  const auto configFiles = sortedConfigTomlFiles(m_configDir);
+  struct ReportedSource {
+    std::filesystem::path path;
+    std::string_view kind;
+    std::string_view dir;
+  };
+  std::vector<ReportedSource> configFiles;
+  // Mirrors mergeConfigWithIncludes: the user dir never loads as a system dir. systemConfigDirs() is canonical.
+  std::error_code userDirEc;
+  const auto userDir = std::filesystem::weakly_canonical(m_configDir, userDirEc);
+  for (const auto& dir : systemConfigDirs | std::views::reverse) {
+    if (!userDirEc && std::filesystem::path(dir) == userDir) {
+      continue;
+    }
+    for (auto& path : sortedConfigTomlFiles(dir)) {
+      configFiles.push_back({.path = std::move(path), .kind = "system", .dir = dir});
+    }
+  }
+  for (auto& path : sortedConfigTomlFiles(m_configDir)) {
+    configFiles.push_back({.path = std::move(path), .kind = "declarative", .dir = m_configDir});
+  }
   for (std::size_t i = 0; i < configFiles.size(); ++i) {
-    const auto& path = configFiles[i];
+    const auto& path = configFiles[i].path;
 
     toml::table source;
-    source.insert_or_assign("kind", "declarative");
+    source.insert_or_assign("kind", configFiles[i].kind);
     source.insert_or_assign("load_order", static_cast<std::int64_t>(i));
-    source.insert_or_assign("relative_path", relativeTo(path, m_configDir));
+    source.insert_or_assign("relative_path", relativeTo(path, configFiles[i].dir));
     source.insert_or_assign("path", path.string());
 
     std::string readError;
@@ -795,40 +881,48 @@ std::string ConfigService::buildSupportReport() const {
   return formatToml(root) + "\n";
 }
 
-std::string ConfigService::buildMergedUserConfig() const {
-  return buildMergedUserConfigFromSources(m_configDir, m_overridesPath);
+std::string ConfigService::buildMergedUserConfig(noctalia::config::CredentialExportMode credentials) const {
+  return buildMergedUserConfigFromSources(m_configDir, m_overridesPath, nullptr, credentials);
 }
 
-std::string ConfigService::buildEffectiveConfig() const {
-  return formatToml(config_export::serialize(m_config)) + "\n";
+std::string ConfigService::buildEffectiveConfig(noctalia::config::CredentialExportMode credentials) const {
+  if (credentials == noctalia::config::CredentialExportMode::Keep) {
+    return formatToml(*m_configTable) + "\n";
+  }
+  toml::table effective = *m_configTable;
+  noctalia::config::applyCredentialExportMode(effective, credentials);
+  return formatToml(effective) + "\n";
 }
 
 std::string ConfigService::buildMergedUserConfigFromSources(
-    std::string_view configDir, std::string_view settingsPath, std::string* error
+    std::string_view configDir, std::string_view settingsPath, std::string* error,
+    noctalia::config::CredentialExportMode credentials
 ) {
-  const auto merged = mergeUserConfigSources(configDir, settingsPath, error);
-  if (!merged.has_value()) {
+  const auto sources = mergeUserConfigSources(configDir, {}, settingsPath, error);
+  if (!sources.has_value()) {
     return {};
   }
-  toml::table normalized = *merged;
+  toml::table normalized = sources->merged;
   normalized.erase(noctalia::config::kConfigVersionKey);
   noctalia::config::LegacyConfigIssues issues;
-  noctalia::config::normalizeLegacyConfig(normalized, issues);
+  noctalia::config::normalizeLegacyConfig(normalized, issues, &sources->sidecar);
+  noctalia::config::applyCredentialExportMode(normalized, credentials);
   return formatToml(normalized) + "\n";
 }
 
 std::string ConfigService::buildEffectiveConfigFromSources(
-    std::string_view configDir, std::string_view settingsPath, std::string* error
+    std::string_view configDir, std::string_view settingsPath, std::string* error,
+    noctalia::config::CredentialExportMode credentials
 ) {
-  const auto merged = mergeUserConfigSources(configDir, settingsPath, error);
-  if (!merged.has_value()) {
+  const auto sources = mergeUserConfigSources(configDir, noctalia::config::systemConfigDirs(), settingsPath, error);
+  if (!sources.has_value()) {
     return {};
   }
 
-  toml::table normalized = *merged;
+  toml::table normalized = sources->merged;
   normalized.erase(noctalia::config::kConfigVersionKey);
   noctalia::config::LegacyConfigIssues issues;
-  noctalia::config::normalizeLegacyConfig(normalized, issues);
+  noctalia::config::normalizeLegacyConfig(normalized, issues, &sources->sidecar);
 
   Config config;
   noctalia::config::seedBuiltinWidgets(config);
@@ -848,7 +942,9 @@ std::string ConfigService::buildEffectiveConfigFromSources(
   if (error != nullptr) {
     error->clear();
   }
-  return formatToml(config_export::serialize(config)) + "\n";
+  toml::table effective = config_export::serialize(config);
+  noctalia::config::applyCredentialExportMode(effective, credentials);
+  return formatToml(effective) + "\n";
 }
 
 Config ConfigService::makeDefaultConfig() {
@@ -863,67 +959,73 @@ Config ConfigService::makeDefaultConfig() {
 }
 
 void ConfigService::checkReload() {
-  if (m_inotifyFd < 0) {
+  if (m_inotify.fd() < 0) {
     return;
   }
 
-  // Drain inotify events and bucket them per watch descriptor.
-  alignas(inotify_event) char buf[4096];
   bool configChanged = false;
   bool overridesChanged = false;
 
-  while (true) {
-    const auto n = ::read(m_inotifyFd, buf, sizeof(buf));
-    if (n <= 0) {
-      break;
-    }
+  m_inotify.drain([this, &configChanged, &overridesChanged](const inotify_event* event) {
+    if (event->len > 0) {
+      const std::string_view name{event->name};
+      if (event->wd == m_configWatchWd && name.ends_with(".toml")) {
+        configChanged = true;
+      }
 
-    std::size_t offset = 0;
-    while (offset < static_cast<std::size_t>(n)) {
-      auto* event = reinterpret_cast<inotify_event*>(buf + offset);
-      if (event->len > 0) {
-        const std::string_view name{event->name};
-        if (event->wd == m_configWatchWd) {
-          if (name.size() >= 5 && name.substr(name.size() - 5) == ".toml") {
+      if (event->wd == m_overridesWatchWd) {
+        const auto overridesFilename = std::filesystem::path(m_overridesPath).filename().string();
+        if (name == overridesFilename) {
+          overridesChanged = true;
+        }
+      }
+
+      // Check whether this event comes from a symlink-target directory.
+      const auto symIt = m_symlinkDirWds.find(event->wd);
+      if (symIt != m_symlinkDirWds.end()) {
+        for (const auto& watched : symIt->second) {
+          if (name != watched.filename) {
+            continue;
+          }
+          if (watched.overrides) {
+            overridesChanged = true;
+          } else {
             configChanged = true;
           }
         }
-        if (event->wd == m_overridesWatchWd) {
-          const auto overridesFilename = std::filesystem::path(m_overridesPath).filename().string();
-          if (name == overridesFilename) {
-            overridesChanged = true;
-          }
-        }
-
-        // Check whether this event comes from a symlink-target directory.
-        const auto symIt = m_symlinkDirWds.find(event->wd);
-        if (symIt != m_symlinkDirWds.end()) {
-          for (const auto& watched : symIt->second) {
-            if (name != watched.filename) {
-              continue;
-            }
-            if (watched.overrides) {
-              overridesChanged = true;
-            } else {
-              configChanged = true;
-            }
-          }
-        }
-
-        // Any *.toml change in a watched [include] directory is a config change.
-        if (m_includeDirWds.contains(event->wd) && name.size() >= 5 && name.substr(name.size() - 5) == ".toml") {
-          configChanged = true;
-        }
       }
-      offset += sizeof(inotify_event) + event->len;
+
+      // Any *.toml change in a watched [include] directory is a config change.
+      if (m_includeDirWds.contains(event->wd) && name.ends_with(".toml")) {
+        configChanged = true;
+      }
+    }
+  });
+
+  // Skip the echo of our own write; an external edit changes the content and still reloads.
+  if (overridesChanged && m_lastWrittenOverridesText.has_value()) {
+    std::string readError;
+    const std::string onDisk = readTextFile(m_overridesPath, &readError);
+    if (readError.empty() && onDisk == *m_lastWrittenOverridesText) {
+      overridesChanged = false;
     }
   }
 
-  // Skip the echo of our own write.
-  if (overridesChanged && m_ownOverridesWritePending) {
-    m_ownOverridesWritePending = false;
-    overridesChanged = false;
+  if (!configChanged && !overridesChanged) {
+    return;
   }
+
+  // Editors save in several steps (truncate then write, rename the old file away then write the
+  // new one, write a temp file then rename it over). Reload once the burst settles so a half-saved
+  // or briefly missing file is never applied.
+  m_pendingConfigReload = m_pendingConfigReload || configChanged;
+  m_pendingOverridesReload = m_pendingOverridesReload || overridesChanged;
+  m_watchReloadTimer.start(kWatchReloadDebounce, [this] { applyPendingWatchReload(); });
+}
+
+void ConfigService::applyPendingWatchReload() {
+  const bool overridesChanged = std::exchange(m_pendingOverridesReload, false);
+  const bool configChanged = std::exchange(m_pendingConfigReload, false) || overridesChanged;
 
   const auto oldDefault = m_defaultWallpaperPath;
   const auto oldLast = m_lastWallpaperPath;
@@ -931,9 +1033,7 @@ void ConfigService::checkReload() {
 
   if (overridesChanged) {
     kLog.info("reloading {}", m_overridesPath);
-
     loadOverridesFromFile();
-    configChanged = true; // overrides affect Config — rebuild it
   }
 
   if (!configChanged) {
@@ -962,28 +1062,48 @@ BarConfig ConfigService::resolveForOutput(const BarConfig& base, const WaylandOu
 
     kLog.debug("monitor override \"{}\" matched output {} ({})", ovr.match, output.connectorName, output.description);
 
-    if (ovr.position)
+    if (ovr.position) {
       resolved.position = *ovr.position;
-    if (ovr.enabled)
+    }
+    if (ovr.enabled) {
       resolved.enabled = *ovr.enabled;
-    if (ovr.autoHide)
+    }
+    if (ovr.autoHide) {
       resolved.autoHide = *ovr.autoHide;
-    if (ovr.smartAutoHide)
+    }
+    if (ovr.autoHideDelayMs) {
+      resolved.autoHideDelayMs = *ovr.autoHideDelayMs;
+    }
+    if (ovr.smartAutoHide) {
       resolved.smartAutoHide = *ovr.smartAutoHide;
-    if (ovr.showOnWorkspaceSwitch)
+    }
+    if (ovr.autoHideReserveSpace) {
+      resolved.autoHideReserveSpace = *ovr.autoHideReserveSpace;
+    }
+    if (ovr.showOnWorkspaceSwitch) {
       resolved.showOnWorkspaceSwitch = *ovr.showOnWorkspaceSwitch;
-    if (ovr.reserveSpace)
+    }
+    if (ovr.reserveSpace) {
       resolved.reserveSpace = *ovr.reserveSpace;
-    if (ovr.layer)
+    }
+    if (ovr.layer) {
       resolved.layer = *ovr.layer;
-    if (ovr.thickness)
+    }
+    if (ovr.thickness) {
       resolved.thickness = *ovr.thickness;
-    if (ovr.backgroundOpacity)
+    }
+    if (ovr.backgroundOpacity) {
       resolved.backgroundOpacity = *ovr.backgroundOpacity;
-    if (ovr.border)
+    }
+    if (ovr.compositorBlur) {
+      resolved.compositorBlur = *ovr.compositorBlur;
+    }
+    if (ovr.border) {
       resolved.border = *ovr.border;
-    if (ovr.borderWidth)
+    }
+    if (ovr.borderWidth) {
       resolved.borderWidth = *ovr.borderWidth;
+    }
     if (ovr.radius) {
       resolved.radius = *ovr.radius;
       resolved.radiusTopLeft = *ovr.radius;
@@ -991,48 +1111,72 @@ BarConfig ConfigService::resolveForOutput(const BarConfig& base, const WaylandOu
       resolved.radiusBottomLeft = *ovr.radius;
       resolved.radiusBottomRight = *ovr.radius;
     }
-    if (ovr.radiusTopLeft)
+    if (ovr.radiusTopLeft) {
       resolved.radiusTopLeft = *ovr.radiusTopLeft;
-    if (ovr.radiusTopRight)
+    }
+    if (ovr.radiusTopRight) {
       resolved.radiusTopRight = *ovr.radiusTopRight;
-    if (ovr.radiusBottomLeft)
+    }
+    if (ovr.radiusBottomLeft) {
       resolved.radiusBottomLeft = *ovr.radiusBottomLeft;
-    if (ovr.radiusBottomRight)
+    }
+    if (ovr.radiusBottomRight) {
       resolved.radiusBottomRight = *ovr.radiusBottomRight;
-    if (ovr.concaveEdgeCorners)
+    }
+    if (ovr.concaveEdgeCorners) {
       resolved.concaveEdgeCorners = *ovr.concaveEdgeCorners;
-    if (ovr.marginEnds)
+    }
+    if (ovr.marginEnds) {
       resolved.marginEnds = *ovr.marginEnds;
-    if (ovr.marginEdge)
+    }
+    if (ovr.marginEdge) {
       resolved.marginEdge = *ovr.marginEdge;
-    if (ovr.marginOppositeEdge)
+    }
+    if (ovr.marginOppositeEdge) {
       resolved.marginOppositeEdge = *ovr.marginOppositeEdge;
-    if (ovr.padding)
+    }
+    if (ovr.padding) {
       resolved.padding = *ovr.padding;
-    if (ovr.widgetSpacing)
+    }
+    if (ovr.widgetSpacing) {
       resolved.widgetSpacing = *ovr.widgetSpacing;
-    if (ovr.shadow)
+    }
+    if (ovr.shadow) {
       resolved.shadow = *ovr.shadow;
-    if (ovr.contactShadow)
+    }
+    if (ovr.contactShadow) {
       resolved.contactShadow = *ovr.contactShadow;
-    if (ovr.panelOverlap)
+    }
+    if (ovr.panelOverlap) {
       resolved.panelOverlap = *ovr.panelOverlap;
-    if (ovr.capsuleThickness)
+    }
+    if (ovr.capsuleThickness) {
       resolved.capsuleThickness = *ovr.capsuleThickness;
-    if (ovr.fontFamily)
+    }
+    if (ovr.fontFamily) {
       resolved.fontFamily = *ovr.fontFamily;
-    if (ovr.startWidgets)
+    }
+    if (ovr.startWidgets) {
       resolved.startWidgets = *ovr.startWidgets;
-    if (ovr.centerWidgets)
+    }
+    if (ovr.centerWidgets) {
       resolved.centerWidgets = *ovr.centerWidgets;
-    if (ovr.endWidgets)
+    }
+    if (ovr.endWidgets) {
       resolved.endWidgets = *ovr.endWidgets;
-    if (ovr.scale)
+    }
+    if (ovr.scale) {
       resolved.scale = *ovr.scale;
-    if (ovr.widgetCapsuleDefault)
+    }
+    if (ovr.fontScale) {
+      resolved.fontScale = *ovr.fontScale;
+    }
+    if (ovr.widgetCapsuleDefault) {
       resolved.widgetCapsuleDefault = *ovr.widgetCapsuleDefault;
-    if (ovr.widgetCapsuleFill)
+    }
+    if (ovr.widgetCapsuleFill) {
       resolved.widgetCapsuleFill = *ovr.widgetCapsuleFill;
+    }
     if (ovr.widgetCapsuleBorderSpecified) {
       resolved.widgetCapsuleBorderSpecified = true;
       resolved.widgetCapsuleBorder = ovr.widgetCapsuleBorder;
@@ -1050,35 +1194,55 @@ BarConfig ConfigService::resolveForOutput(const BarConfig& base, const WaylandOu
       resolved.widgetCapsuleGroups = *ovr.widgetCapsuleGroups;
     }
     if (ovr.widgetCapsulePadding) {
-      resolved.widgetCapsulePadding = std::clamp(static_cast<float>(*ovr.widgetCapsulePadding), 0.0f, 48.0f);
+      resolved.widgetCapsulePadding = std::clamp(static_cast<float>(*ovr.widgetCapsulePadding), 0.0F, 48.0F);
     }
     if (ovr.widgetCapsuleRadius.has_value()) {
       resolved.widgetCapsuleRadius = std::clamp(*ovr.widgetCapsuleRadius, 0.0, 80.0);
     }
     if (ovr.widgetCapsuleOpacity) {
-      resolved.widgetCapsuleOpacity = std::clamp(static_cast<float>(*ovr.widgetCapsuleOpacity), 0.0f, 1.0f);
+      resolved.widgetCapsuleOpacity = std::clamp(static_cast<float>(*ovr.widgetCapsuleOpacity), 0.0F, 1.0F);
+    }
+    if (ovr.widgetCapsuleBorderWidth) {
+      resolved.widgetCapsuleBorderWidth = noctalia::config::schema::applyRange(
+          *ovr.widgetCapsuleBorderWidth, noctalia::config::schema::kBarCapsuleBorderWidthRange
+      );
     }
     if (ovr.hoverHighlight) {
       resolved.hoverHighlight = *ovr.hoverHighlight;
     }
-    if (ovr.deadZone.command) {
-      resolved.deadZone.command = *ovr.deadZone.command;
+    if (ovr.showTooltip) {
+      resolved.showTooltip = *ovr.showTooltip;
     }
-    if (ovr.deadZone.rightCommand) {
-      resolved.deadZone.rightCommand = *ovr.deadZone.rightCommand;
+    if (ovr.deadZone.actions) {
+      resolved.deadZone.actions = *ovr.deadZone.actions;
     }
-    if (ovr.deadZone.middleCommand) {
-      resolved.deadZone.middleCommand = *ovr.deadZone.middleCommand;
-    }
-    if (ovr.deadZone.scrollUpCommand) {
-      resolved.deadZone.scrollUpCommand = *ovr.deadZone.scrollUpCommand;
-    }
-    if (ovr.deadZone.scrollDownCommand) {
-      resolved.deadZone.scrollDownCommand = *ovr.deadZone.scrollDownCommand;
+    if (ovr.deadZone.clickThrough) {
+      resolved.deadZone.clickThrough = *ovr.deadZone.clickThrough;
     }
     break; // first match wins
   }
 
+  const bool vertical = resolved.position == "left" || resolved.position == "right";
+  const std::int32_t mainAxis = vertical ? output.effectiveLogicalHeight() : output.effectiveLogicalWidth();
+  resolved.marginEnds = LengthSpec::fromPixels(resolved.marginEnds.resolve(mainAxis));
+  return resolved;
+}
+
+DockConfig ConfigService::resolveForOutput(const DockConfig& base, const WaylandOutput& output) {
+  for (const auto& ovr : base.monitorOverrides) {
+    if (!outputMatchesSelector(ovr.match, output)) {
+      continue;
+    }
+
+    kLog.debug(
+        "dock monitor override \"{}\" matched output {} ({})", ovr.match, output.connectorName, output.description
+    );
+
+    return resolveDockMonitorOverride(base, ovr);
+  }
+
+  DockConfig resolved = base;
+  resolved.monitorOverrides.clear();
   return resolved;
 }
 
@@ -1092,73 +1256,61 @@ void ConfigService::setupWatch() {
   std::error_code ec;
   std::filesystem::create_directories(m_configDir, ec);
 
-  m_inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-  if (m_inotifyFd < 0) {
-    kLog.warn("inotify_init1 failed, hot reload disabled");
-    return;
-  }
-
-  m_configWatchWd =
-      inotify_add_watch(m_inotifyFd, m_configDir.c_str(), IN_MODIFY | IN_CLOSE_WRITE | IN_CREATE | IN_MOVED_TO);
-  if (m_configWatchWd < 0) {
+  const auto watchId = m_inotify.watch(m_configDir.c_str(), inotifyMask);
+  if (!watchId.has_value()) {
     kLog.warn("inotify_add_watch failed, hot reload disabled");
-    ::close(m_inotifyFd);
-    m_inotifyFd = -1;
     return;
   }
+  m_configWatchWd = watchId.value();
 
   kLog.debug("watching {} for changes", m_configDir);
 
   // For any *.toml entries that are symlinks, also watch the real target's parent
   // directory so that edits to the target file (e.g. via dotfile management) trigger
   // a reload even though the modification event fires in a different directory.
-  {
-    std::error_code scanEc;
-    for (const auto& entry : std::filesystem::directory_iterator(m_configDir, scanEc)) {
-      if (entry.path().extension() != ".toml") {
-        continue;
-      }
-      std::error_code symlinkEc;
-      if (!entry.is_symlink(symlinkEc) || symlinkEc) {
-        continue;
-      }
-      std::error_code canonEc;
-      const auto real = std::filesystem::canonical(entry.path(), canonEc);
-      if (canonEc) {
-        continue;
-      }
-      const auto realDir = real.parent_path().string();
-      const auto realName = real.filename().string();
-      // inotify_add_watch is idempotent per inode — if realDir == m_configDir the
-      // existing watch descriptor is returned and we simply record the extra name.
-      const int wd =
-          inotify_add_watch(m_inotifyFd, realDir.c_str(), IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
-      if (wd >= 0) {
-        m_symlinkDirWds[wd].push_back(SymlinkTargetWatch{.filename = realName, .overrides = false});
-        kLog.debug("watching symlink target {} in {}", realName, realDir);
-      }
+  std::error_code scanEc;
+  for (const auto& entry : std::filesystem::directory_iterator(m_configDir, scanEc)) {
+    if (entry.path().extension() != ".toml") {
+      continue;
+    }
+    std::error_code symlinkEc;
+    if (!entry.is_symlink(symlinkEc) || symlinkEc) {
+      continue;
+    }
+    std::error_code canonEc;
+    const auto real = std::filesystem::canonical(entry.path(), canonEc);
+    if (canonEc) {
+      continue;
+    }
+    const auto realDir = real.parent_path().string();
+    const auto realName = real.filename().string();
+    // inotify.watch is idempotent per inode: if realDir == m_configDir the
+    // existing watch descriptor is returned and we simply record the extra name.
+    const auto wd = m_inotify.watch(realDir.c_str(), inotifyMask);
+    if (wd.has_value()) {
+      m_symlinkDirWds[wd.value()].push_back(SymlinkTargetWatch{.filename = realName, .overrides = false});
+      kLog.debug("watching symlink target {} in {}", realName, realDir);
     }
   }
 
   // Also watch the state dir for settings.toml edits (external writes).
   if (!m_overridesPath.empty()) {
     const auto overridesDir = std::filesystem::path(m_overridesPath).parent_path().string();
-    m_overridesWatchWd =
-        inotify_add_watch(m_inotifyFd, overridesDir.c_str(), IN_MODIFY | IN_CLOSE_WRITE | IN_CREATE | IN_MOVED_TO);
-    if (m_overridesWatchWd < 0) {
+    const auto wd = m_inotify.watch(overridesDir.c_str(), inotifyMask);
+    if (!wd.has_value()) {
       kLog.warn("inotify_add_watch failed for {}, overrides reload disabled", overridesDir);
     } else {
       kLog.debug("watching {} for changes", overridesDir);
+      m_overridesWatchWd = wd.value();
     }
 
     const auto target = resolveAtomicWriteTarget(m_overridesPath);
     if (target.has_value() && target->throughSymlink) {
       const auto realDir = target->path.parent_path().string();
       const auto realName = target->path.filename().string();
-      const int wd =
-          inotify_add_watch(m_inotifyFd, realDir.c_str(), IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
-      if (wd >= 0) {
-        m_symlinkDirWds[wd].push_back(SymlinkTargetWatch{.filename = realName, .overrides = true});
+      const auto targetWd = m_inotify.watch(realDir.c_str(), inotifyMask);
+      if (targetWd.has_value()) {
+        m_symlinkDirWds[targetWd.value()].push_back(SymlinkTargetWatch{.filename = realName, .overrides = true});
         kLog.debug("watching settings symlink target {} in {}", realName, realDir);
       }
     }
@@ -1170,7 +1322,7 @@ void ConfigService::setupWatch() {
 }
 
 void ConfigService::refreshIncludeWatches() {
-  if (m_inotifyFd < 0) {
+  if (m_inotify.fd() < 0) {
     return;
   }
 
@@ -1205,7 +1357,7 @@ void ConfigService::refreshIncludeWatches() {
   // Drop watches no longer wanted.
   for (auto it = m_includeDirWatches.begin(); it != m_includeDirWatches.end();) {
     if (!desired.contains(it->first)) {
-      inotify_rm_watch(m_inotifyFd, it->second);
+      m_inotify.unwatch(it->second);
       m_includeDirWds.erase(it->second);
       it = m_includeDirWatches.erase(it);
     } else {
@@ -1218,18 +1370,18 @@ void ConfigService::refreshIncludeWatches() {
     if (m_includeDirWatches.contains(dir)) {
       continue;
     }
-    const int wd = inotify_add_watch(m_inotifyFd, dir.c_str(), IN_MODIFY | IN_CLOSE_WRITE | IN_CREATE | IN_MOVED_TO);
-    if (wd < 0) {
+    const auto wd = m_inotify.watch(dir.c_str(), inotifyMask);
+    if (!wd.has_value()) {
       continue;
     }
     // inotify_add_watch is idempotent per inode: if this dir is already watched by
     // the config/overrides/symlink-target watches, the existing wd comes back. Do
-    // not record it (and never remove it) — its original owner manages its lifetime.
-    if (wd == m_configWatchWd || wd == m_overridesWatchWd || m_symlinkDirWds.contains(wd)) {
+    // not record it (and never remove it); its original owner manages its lifetime.
+    if (wd == m_configWatchWd || wd == m_overridesWatchWd || m_symlinkDirWds.contains(*wd)) {
       continue;
     }
-    m_includeDirWatches.emplace(dir, wd);
-    m_includeDirWds.insert(wd);
+    m_includeDirWatches.emplace(dir, *wd);
+    m_includeDirWds.insert(*wd);
     kLog.debug("watching include directory {}", dir);
   }
 }
@@ -1239,7 +1391,7 @@ void ConfigService::loadOverridesFromFile() {
   m_defaultWallpaperPath.clear();
   m_lastWallpaperPath.clear();
   m_monitorWallpaperPaths.clear();
-  m_overridesParseError.clear();
+  m_overridesParseError = {};
 
   if (m_overridesPath.empty() || !std::filesystem::exists(m_overridesPath)) {
     m_persistedOverridesTable = toml::table{};
@@ -1251,41 +1403,41 @@ void ConfigService::loadOverridesFromFile() {
     m_overridesTable = toml::parse_file(m_overridesPath);
     m_persistedOverridesTable = m_overridesTable;
   } catch (const toml::parse_error& e) {
-    const auto& src = e.source();
-    kLog.warn(
-        "parse error in {} at line {}, column {}: {}", m_overridesPath, src.begin.line, src.begin.column,
-        e.description()
-    );
-    m_overridesParseError = std::format(
-        "{} line {}, column {}: {}", std::filesystem::path(m_overridesPath).filename().string(), src.begin.line,
-        src.begin.column, e.description()
-    );
+    auto origin = noctalia::config::parseErrorOrigin(e, std::filesystem::path(m_overridesPath));
+    kLog.warn("{}", origin.prefixed(e.description()));
+    m_overridesParseError = ConfigProblem{std::move(origin), std::string(e.description())};
     m_overridesTable = toml::table{};
     return;
   }
   extractWallpaperFromOverrides();
 }
 
-void ConfigService::setConfigParseError(std::string parseError) {
-  if (parseError.empty()) {
+void ConfigService::setConfigParseError(ConfigProblem problem) {
+  if (problem.empty()) {
     // Dismiss any previous config-error notification.
     if (m_notificationManager != nullptr && m_configErrorNotificationId != 0) {
       m_notificationManager->close(m_configErrorNotificationId);
       m_configErrorNotificationId = 0;
     }
-    m_pendingError.clear();
+    m_pendingError = {};
     return;
   }
 
-  if (m_notificationManager != nullptr) {
-    if (m_configErrorNotificationId != 0) {
-      m_notificationManager->close(m_configErrorNotificationId);
-    }
-    m_configErrorNotificationId =
-        m_notificationManager->addInternal("Noctalia", "Config error", parseError, Urgency::Critical, 0);
-  } else {
-    m_pendingError = std::move(parseError);
+  if (m_notificationManager == nullptr) {
+    m_pendingError = std::move(problem);
+    return;
   }
+
+  if (m_configErrorNotificationId != 0) {
+    m_notificationManager->close(m_configErrorNotificationId);
+  }
+  // Title carries the location so the body has room for the whole message; with
+  // no location to show, the title says what kind of problem this is instead.
+  const bool located = problem.origin.valid();
+  std::string title = located ? problem.origin.shortFormat(m_configDir) : std::string("Config error");
+  std::string body = located ? "Error: " + problem.message : std::move(problem.message);
+  m_configErrorNotificationId =
+      m_notificationManager->addInternal("Noctalia", std::move(title), std::move(body), Urgency::Critical, 0);
 }
 
 void ConfigService::updateLegacyConfigIssues(noctalia::config::LegacyConfigIssues issues) {
@@ -1302,7 +1454,9 @@ void ConfigService::updateLegacyConfigIssues(noctalia::config::LegacyConfigIssue
   const std::string fingerprint = noctalia::config::legacyConfigIssueFingerprint(issues);
   if (fingerprint != m_loggedLegacyIssueFingerprint) {
     for (const auto& issue : issues) {
-      kLog.warn("{}: {} (migrated in memory)", issue.path, issue.message);
+      kLog.warn(
+          "{}", issue.origin.prefixed(issue.path + ": " + issue.message + " (source configuration needs updating)")
+      );
     }
     m_loggedLegacyIssueFingerprint = fingerprint;
   }
@@ -1312,7 +1466,7 @@ void ConfigService::updateLegacyConfigIssues(noctalia::config::LegacyConfigIssue
     m_legacyReminderPending = false;
     m_legacyReminderTimer.stop();
     if (m_stateStore.stringValue(kMigrationReminderOwner, kMigrationReminderKey).has_value()) {
-      (void)m_stateStore.clearOwner(kMigrationReminderOwner);
+      m_stateStore.clearOwner(kMigrationReminderOwner);
     }
     return;
   }
@@ -1332,7 +1486,7 @@ void ConfigService::updateLegacyConfigIssues(noctalia::config::LegacyConfigIssue
 
   const auto elapsed = std::chrono::seconds(now - reminderState->epochSeconds);
   const auto remaining = std::chrono::seconds(noctalia::config::kLegacyConfigReminderIntervalSeconds) - elapsed;
-  m_legacyReminderTimer.start(std::chrono::duration_cast<std::chrono::milliseconds>(remaining), [this]() {
+  m_legacyReminderTimer.start(std::chrono::duration_cast<std::chrono::milliseconds>(remaining), [this] {
     m_legacyReminderPending = true;
     notifyLegacyConfigIssues();
   });
@@ -1343,28 +1497,75 @@ void ConfigService::notifyLegacyConfigIssues() {
     return;
   }
 
+  const auto& issue = m_legacyConfigIssues.front();
   const std::string fingerprint = noctalia::config::legacyConfigIssueFingerprint(m_legacyConfigIssues);
   const std::int64_t now = currentEpochSeconds();
-  (void)m_notificationManager->addInternal(
-      "Noctalia", i18n::tr("notifications.internal.config-migration-title"),
-      i18n::tr("notifications.internal.config-migration-body", "path", m_legacyConfigIssues.front().path),
+  std::string title = issue.origin.valid() ? issue.origin.shortFormat(m_configDir)
+                                           : i18n::tr("notifications.internal.config-migration-title");
+  m_notificationManager->addInternal(
+      "Noctalia", std::move(title),
+      i18n::tr("notifications.internal.config-migration-body", "path", issue.path + ": " + issue.message),
       Urgency::Normal
   );
-  (void)m_stateStore.setString(kMigrationReminderOwner, kMigrationReminderKey, std::format("{}\n{}", now, fingerprint));
+  m_stateStore.setString(kMigrationReminderOwner, kMigrationReminderKey, std::format("{}\n{}", now, fingerprint));
   m_legacyReminderPending = false;
   m_legacyReminderTimer.start(
-      std::chrono::milliseconds(noctalia::config::kLegacyConfigReminderIntervalSeconds * 1000), [this]() {
+      std::chrono::milliseconds(noctalia::config::kLegacyConfigReminderIntervalSeconds * 1000), [this] {
         m_legacyReminderPending = true;
         notifyLegacyConfigIssues();
       }
   );
 }
 
+namespace {
+
+  void mergeSessionActions(toml::table& base, const toml::array& overlay) {
+    const auto* baseActions = base["actions"].as_array();
+    if (baseActions == nullptr) {
+      base.insert_or_assign("actions", overlay);
+      return;
+    }
+
+    toml::array merged;
+    for (std::size_t index = 0; index < overlay.size(); ++index) {
+      const toml::node& overlayNode = overlay[index];
+      const toml::table* overlayAction = overlayNode.as_table();
+      const toml::table* baseAction = index < baseActions->size() ? (*baseActions)[index].as_table() : nullptr;
+      if (overlayAction == nullptr || baseAction == nullptr) {
+        merged.push_back(overlayNode);
+        continue;
+      }
+
+      const auto baseName = (*baseAction)["action"].value<std::string>();
+      const auto overlayName = (*overlayAction)["action"].value<std::string>();
+      if (baseName != overlayName) {
+        merged.push_back(overlayNode);
+        continue;
+      }
+
+      toml::table mergedAction = *baseAction;
+      ConfigService::deepMerge(mergedAction, *overlayAction);
+      merged.push_back(std::move(mergedAction));
+    }
+    base.insert_or_assign("actions", std::move(merged));
+  }
+
+} // namespace
+
 void ConfigService::deepMerge(toml::table& base, const toml::table& overlay) {
   for (const auto& [k, v] : overlay) {
     if (const auto* overlayTbl = v.as_table()) {
       if (auto* baseNode = base.get(k)) {
         if (auto* baseTbl = baseNode->as_table()) {
+          if (k == "session") {
+            if (const auto* overlayActions = (*overlayTbl)["actions"].as_array()) {
+              mergeSessionActions(*baseTbl, *overlayActions);
+            }
+            toml::table sessionOverlay = *overlayTbl;
+            sessionOverlay.erase("actions");
+            deepMerge(*baseTbl, sessionOverlay);
+            continue;
+          }
           deepMerge(*baseTbl, *overlayTbl);
           continue;
         }
@@ -1382,14 +1583,22 @@ void ConfigService::loadAll() {
   Config nextConfig;
   noctalia::config::seedBuiltinWidgets(nextConfig);
 
-  auto mergeResult = noctalia::config::mergeConfigWithIncludes(m_configDir);
+  auto mergeResult = noctalia::config::mergeConfigWithIncludes(m_configDir, noctalia::config::systemConfigDirs());
   toml::table merged = std::move(mergeResult.merged);
   std::string firstError = std::move(mergeResult.firstError);
+  const noctalia::config::schema::SourceOrigin firstErrorOrigin = std::move(mergeResult.firstErrorOrigin);
   m_includeLoadedFiles = std::move(mergeResult.loadedFiles);
-  m_includeDirs = std::move(mergeResult.includeDirs);
+  m_includeDirs = std::move(mergeResult.watchedDirs);
+
+  // Recorded after the config dir so the sidecar wins, matching the deepMerge below.
+  noctalia::config::ConfigOriginIndex origins = std::move(mergeResult.origins);
+  if (!m_overridesPath.empty()) {
+    origins.record(std::filesystem::path(m_overridesPath), m_overridesTable);
+  }
 
   decltype(m_configFileBarNames) configFileBarNames;
   decltype(m_configFileMonitorOverrideNames) configFileMonitorOverrideNames;
+  decltype(m_configFileDockMonitorOverrideNames) configFileDockMonitorOverrideNames;
   decltype(m_configFileCalendarAccountNames) configFileCalendarAccountNames;
   if (auto* barTblMap = merged["bar"].as_table()) {
     for (const auto& [barName, barNode] : *barTblMap) {
@@ -1415,6 +1624,22 @@ void ConfigService::loadAll() {
       }
     }
   }
+  if (auto* dockTbl = merged["dock"].as_table()) {
+    if (auto* monTblMap = (*dockTbl)["monitor"].as_table()) {
+      for (const auto& [monName, monNode] : *monTblMap) {
+        if (monNode.is_table()) {
+          configFileDockMonitorOverrideNames.insert(std::string(monName.str()));
+        }
+      }
+    }
+    if (auto* legacyMonitors = (*dockTbl)["monitors"].as_array()) {
+      for (const auto& node : *legacyMonitors) {
+        if (const auto selector = node.value<std::string>(); selector.has_value() && !selector->empty()) {
+          configFileDockMonitorOverrideNames.insert(*selector);
+        }
+      }
+    }
+  }
   if (auto* calendarTbl = merged["calendar"].as_table()) {
     if (auto* accountTblMap = (*calendarTbl)["account"].as_table()) {
       for (const auto& [accountName, accountNode] : *accountTblMap) {
@@ -1427,28 +1652,31 @@ void ConfigService::loadAll() {
 
   toml::table effectiveOverrides = m_overridesTable;
   schema::Diagnostics migrationDiag;
-  std::string migrationError;
+  ConfigProblem migrationError;
   int storedVersion = noctalia::config::currentConfigVersion();
   int appliedVersion = storedVersion;
   bool sidecarNeedsPersist = false;
   if (!m_overridesTable.empty()) {
+    seedLegacyDockAllowListEnabled(effectiveOverrides, merged);
     const auto parsedVersion = noctalia::config::storedConfigVersion(effectiveOverrides, migrationDiag);
     if (parsedVersion.has_value()) {
       storedVersion = *parsedVersion;
-      appliedVersion = noctalia::config::applyPendingConfigMigrations(effectiveOverrides, storedVersion, migrationDiag);
+      appliedVersion =
+          noctalia::config::applyPendingConfigMigrations(effectiveOverrides, merged, storedVersion, migrationDiag);
       sidecarNeedsPersist = appliedVersion != storedVersion;
       effectiveOverrides.insert_or_assign(
           noctalia::config::kConfigVersionKey, static_cast<std::int64_t>(appliedVersion)
       );
     }
   }
+  origins.annotate(migrationDiag);
   for (const auto& entry : migrationDiag.entries) {
     if (entry.severity == schema::Diagnostics::Severity::Error) {
       if (migrationError.empty()) {
-        migrationError = entry.path + ": " + entry.message;
+        migrationError = ConfigProblem::from(entry);
       }
     } else {
-      kLog.warn("{}: {}", entry.path, entry.message);
+      kLog.warn("{}", entry.describe());
     }
   }
 
@@ -1457,55 +1685,64 @@ void ConfigService::loadAll() {
   deepMerge(merged, effectiveOverrides);
   merged.erase(noctalia::config::kConfigVersionKey);
   noctalia::config::LegacyConfigIssues legacyIssues;
-  noctalia::config::normalizeLegacyConfig(merged, legacyIssues);
+  noctalia::config::normalizeLegacyConfig(merged, legacyIssues, &effectiveOverrides);
+  for (auto& issue : legacyIssues) {
+    if (const auto* origin = origins.find(issue.path)) {
+      issue.origin = *origin;
+    }
+  }
 
-  if (m_includeLoadedFiles.empty() && m_overridesTable.empty()) {
+  if (firstError.empty() && m_includeLoadedFiles.empty() && m_overridesTable.empty()) {
     kLog.info("no config files found, using defaults");
     m_lastChange = ConfigChangeSet{};
     m_config = makeDefaultConfig();
     m_configFileBarNames.clear();
     m_configFileMonitorOverrideNames.clear();
+    m_configFileDockMonitorOverrideNames.clear();
     m_configFileCalendarAccountNames.clear();
     m_defaultWallpaperPath.clear();
     m_lastWallpaperPath.clear();
     m_monitorWallpaperPaths.clear();
+    m_wallpaperFavorites.clear();
+    m_activeTheme = m_config.theme;
     updateLegacyConfigIssues({});
     setConfigParseError(m_overridesParseError);
+    m_configTable = std::make_shared<const toml::table>(config_export::serialize(m_config));
     refreshIncludeWatches();
     return;
   }
 
-  std::string semanticError = !firstError.empty() ? firstError
-      : !m_overridesParseError.empty()            ? m_overridesParseError
-                                                  : migrationError;
-  std::string diagnosticError;
+  ConfigProblem semanticError = !firstError.empty() ? ConfigProblem{firstErrorOrigin, std::move(firstError)}
+      : !m_overridesParseError.empty()              ? m_overridesParseError
+                                                    : migrationError;
+  ConfigProblem diagnosticError;
   schema::Diagnostics diagnostics;
   if (semanticError.empty()) {
     try {
-      diagnostics = noctalia::config::validateMergedConfig(merged);
+      diagnostics = noctalia::config::validateMergedConfig(merged, origins);
       std::size_t errorCount = 0;
       for (const auto& entry : diagnostics.entries) {
         if (entry.severity == schema::Diagnostics::Severity::Error) {
           if (entry.recoveryScope == schema::Diagnostics::RecoveryScope::Document) {
             if (semanticError.empty()) {
-              semanticError = entry.path + ": " + entry.message;
+              semanticError = ConfigProblem::from(entry);
             }
-            kLog.warn("{}: {}", entry.path, entry.message);
+            kLog.warn("{}", entry.describe());
             continue;
           }
           ++errorCount;
           if (diagnosticError.empty()) {
-            diagnosticError = entry.path + ": " + entry.message;
+            diagnosticError = ConfigProblem::from(entry);
           }
         }
-        kLog.warn("{}: {}", entry.path, entry.message);
+        kLog.warn("{}", entry.describe());
       }
       if (errorCount > 1) {
-        diagnosticError += std::format(" (and {} more config errors)", errorCount - 1);
+        diagnosticError.message += std::format(" (and {} more config errors)", errorCount - 1);
       }
     } catch (const std::exception& e) {
-      semanticError = e.what();
-      kLog.warn("config validation error: {}", semanticError);
+      semanticError = ConfigProblem{{}, e.what()};
+      kLog.warn("config validation error: {}", e.what());
     }
   }
   if (semanticError.empty()) {
@@ -1513,8 +1750,8 @@ void ConfigService::loadAll() {
       parseConfigTable(merged, nextConfig, true, false);
       restoreInvalidComponents(nextConfig, m_config, diagnostics);
     } catch (const std::exception& e) {
-      semanticError = e.what();
-      kLog.warn("config parse error: {}", semanticError);
+      semanticError = ConfigProblem{{}, e.what()};
+      kLog.warn("config parse error: {}", e.what());
     }
   }
 
@@ -1523,17 +1760,18 @@ void ConfigService::loadAll() {
     m_config = std::move(nextConfig);
     m_configFileBarNames = std::move(configFileBarNames);
     m_configFileMonitorOverrideNames = std::move(configFileMonitorOverrideNames);
+    m_configFileDockMonitorOverrideNames = std::move(configFileDockMonitorOverrideNames);
     m_configFileCalendarAccountNames = std::move(configFileCalendarAccountNames);
     extractWallpaperFromTable(merged);
+    ThemeConfig activeTheme = themeForWallpaper(getPaletteWallpaperPath());
+    m_lastChange.theme = m_lastChange.theme || m_activeTheme != activeTheme;
+    m_activeTheme = std::move(activeTheme);
     updateLegacyConfigIssues(std::move(legacyIssues));
 
     if (sidecarNeedsPersist) {
       toml::table previousOverrides = m_overridesTable;
       m_overridesTable = std::move(effectiveOverrides);
-      if (writeOverridesToFile()) {
-        m_ownOverridesWritePending = m_inotifyFd >= 0 && m_overridesWatchWd >= 0;
-        extractWallpaperFromOverrides();
-      } else {
+      if (!writeOverridesToFile()) {
         kLog.warn("failed to persist migrated config overrides to {}", m_overridesPath);
         m_overridesTable = std::move(previousOverrides);
       }
@@ -1543,24 +1781,26 @@ void ConfigService::loadAll() {
     m_config = makeDefaultConfig();
     m_configFileBarNames.clear();
     m_configFileMonitorOverrideNames.clear();
+    m_configFileDockMonitorOverrideNames.clear();
     m_configFileCalendarAccountNames.clear();
     m_defaultWallpaperPath.clear();
     m_lastWallpaperPath.clear();
     m_monitorWallpaperPaths.clear();
+    m_wallpaperFavorites.clear();
+    m_activeTheme = m_config.theme;
   } else {
-    // Parse error with a usable previous config retained — fan out conservatively.
+    // Parse error with a usable previous config retained: fan out conservatively.
     m_lastChange = ConfigChangeSet{};
   }
 
-  const std::string parseError = !firstError.empty() ? firstError
-      : !m_overridesParseError.empty()               ? m_overridesParseError
-      : !semanticError.empty()                       ? semanticError
-                                                     : diagnosticError;
-  setConfigParseError(parseError);
+  // semanticError already absorbed the merge / overrides / migration errors above.
+  setConfigParseError(!semanticError.empty() ? std::move(semanticError) : std::move(diagnosticError));
 
   // Included files may live in subdirectories or absolute paths outside the config
-  // dir, and the include set can change on every reload — reconcile their watches.
+  // dir, and the include set can change on every reload, so reconcile their watches.
   refreshIncludeWatches();
+
+  m_configTable = std::make_shared<const toml::table>(config_export::serialize(m_config));
 }
 
 void ConfigService::parseConfigTable(
@@ -1571,10 +1811,10 @@ void ConfigService::parseConfigTable(
   schema::Diagnostics schemaDiag;
 
   // Parse [bar.*] named subtables
-  if (auto* barTblMap = tbl["bar"].as_table()) {
+  if (const auto* barTblMap = tbl["bar"].as_table()) {
     std::vector<BarConfig> parsedBars;
     for (const auto& [barName, barNode] : *barTblMap) {
-      auto* barTbl = barNode.as_table();
+      const auto* barTbl = barNode.as_table();
       if (barTbl == nullptr) {
         continue;
       }
@@ -1588,10 +1828,10 @@ void ConfigService::parseConfigTable(
       }
       readConfigSection(*barTbl, bar, schema::barFieldsSchema(), "bar." + bar.name, schemaDiag);
 
-      // Parse [bar.<name>.monitor.*] overrides — insertion order preserved by toml++.
-      if (auto* monTblMap = (*barTbl)["monitor"].as_table()) {
+      // Parse [bar.<name>.monitor.*] overrides; toml++ preserves insertion order.
+      if (const auto* monTblMap = (*barTbl)["monitor"].as_table()) {
         for (const auto& [monName, monNode] : *monTblMap) {
-          auto* monTbl = monNode.as_table();
+          const auto* monTbl = monNode.as_table();
           if (monTbl == nullptr) {
             continue;
           }
@@ -1609,7 +1849,7 @@ void ConfigService::parseConfigTable(
     }
 
     std::vector<std::string> order;
-    if (auto* orderNode = (*barTblMap)["order"].as_array()) {
+    if (const auto* orderNode = (*barTblMap)["order"].as_array()) {
       order = readStringArray(*orderNode);
     }
 
@@ -1631,10 +1871,10 @@ void ConfigService::parseConfigTable(
     }
   }
 
-  // Parse [widget.*] — named widget instances with per-widget settings
-  if (auto* widgetTbl = tbl["widget"].as_table()) {
+  // Parse [widget.*]: named widget instances with per-widget settings
+  if (const auto* widgetTbl = tbl["widget"].as_table()) {
     for (const auto& [name, node] : *widgetTbl) {
-      auto* entryTbl = node.as_table();
+      const auto* entryTbl = node.as_table();
       if (entryTbl == nullptr) {
         continue;
       }
@@ -1669,7 +1909,7 @@ void ConfigService::parseConfigTable(
 
   // Template config files (e.g. user-templates.toml) store palette extensions under
   // [config.custom_colors]; lift them into the canonical theme.templates slot.
-  schema::liftTemplateConfigCustomColors(tbl, config);
+  schema::liftTemplateConfigCustomColors(tbl, config, schemaDiag);
 
   // Default seeding must apply even when the section is absent, so it runs after the
   // registry pass. A schema read can't tell an explicitly empty list from a missing
@@ -1747,7 +1987,7 @@ void ConfigService::parseConfigTable(
   });
 
   // Parse [desktop_widgets]
-  if (auto* desktopWidgetsTbl = tbl["desktop_widgets"].as_table()) {
+  if (const auto* desktopWidgetsTbl = tbl["desktop_widgets"].as_table()) {
     auto& desktopWidgets = config.desktopWidgets;
     if (auto v = (*desktopWidgetsTbl)["enabled"].value<bool>()) {
       desktopWidgets.enabled = *v;
@@ -1759,7 +1999,7 @@ void ConfigService::parseConfigTable(
   }
 
   // Parse [lockscreen_widgets]
-  if (auto* lockscreenWidgetsTbl = tbl["lockscreen_widgets"].as_table()) {
+  if (const auto* lockscreenWidgetsTbl = tbl["lockscreen_widgets"].as_table()) {
     auto& lockscreenWidgets = config.lockscreenWidgets;
     if (auto v = (*lockscreenWidgetsTbl)["enabled"].value<bool>()) {
       lockscreenWidgets.enabled = *v;
@@ -1772,10 +2012,10 @@ void ConfigService::parseConfigTable(
     );
   }
 
-  // Parse [plugin_settings."author/plugin"] — open-ended per-plugin setting maps,
+  // Parse [plugin_settings."author/plugin"]: open-ended per-plugin setting maps,
   // validated against the manifest schema (not the static pluginsSchema). Keys may
   // contain '/', so this is a top-level table rather than nested under [plugins].
-  if (auto* pluginSettingsTbl = tbl["plugin_settings"].as_table()) {
+  if (const auto* pluginSettingsTbl = tbl["plugin_settings"].as_table()) {
     for (const auto& [pluginId, pluginNode] : *pluginSettingsTbl) {
       const auto* perPlugin = pluginNode.as_table();
       if (perPlugin == nullptr) {
@@ -1833,12 +2073,71 @@ bool ConfigService::matchesKeybind(KeybindAction action, std::uint32_t sym, std:
 }
 
 void ConfigService::registerIpc(IpcService& ipc) {
-  ipc.registerHandler(
-      "config-reload",
-      [this](const std::string&) -> std::string {
-        forceReload();
-        return "ok\n";
-      },
-      "config-reload", "Reload the config file"
-  );
+  ipc.bind(noctalia::cli::msg::configReload, [this](const std::string&) -> std::string {
+    forceReload();
+    return "ok\n";
+  });
+
+  ipc.bind(noctalia::cli::msg::configGet, [this](const std::string& args) -> std::string {
+    auto tokens = StringUtils::splitShellWords(args);
+    if (!tokens || tokens->size() != 1) {
+      return "error: expected exactly one argument: <path>\n";
+    }
+    const auto& path = (*tokens)[0];
+    const auto node = m_configTable->at_path(path);
+    if (!node) {
+      return std::string("error: path not found: ") + path + "\n";
+    }
+    std::ostringstream oss;
+    oss << node << "\n";
+    return oss.str();
+  });
+
+  ipc.bind(noctalia::cli::msg::configSet, [this](const std::string& args) -> std::string {
+    const auto parsed = splitConfigSetArgs(args);
+    if (!parsed) {
+      return "error: expected arguments: <path> <value>\n";
+    }
+
+    const std::string deltaString = std::format("{}={}", parsed->path, parsed->value);
+    toml::table delta;
+    toml::table candidateOverrides = m_overridesTable;
+    try {
+      delta = toml::parse(deltaString);
+    } catch (const toml::parse_error& e) {
+      return std::format("error: invalid TOML value: {}: {}\n", deltaString, e.description());
+    }
+    deepMerge(candidateOverrides, delta);
+
+    if (candidateOverrides == m_overridesTable) {
+      return "ok\n";
+    }
+
+    const auto baselineDiagnostics = diagnosticsForOverrides(m_persistedOverridesTable);
+    const auto candidateDiagnostics = diagnosticsForOverrides(candidateOverrides);
+    const auto introduced = candidateDiagnostics.introducedDiagnosticsComparedTo(baselineDiagnostics);
+    if (!introduced.entries.empty()) {
+      std::ostringstream oss;
+      oss << "error: ";
+      bool first = true;
+      for (const auto& entry : introduced.entries) {
+        if (!first) {
+          oss << "; ";
+        }
+        first = false;
+        oss << entry.describe();
+      }
+      oss << "\n";
+      return oss.str();
+    }
+    if (!commitOverrideTable(
+            std::move(candidateOverrides), nullptr,
+            {.baseline = &baselineDiagnostics, .candidate = &candidateDiagnostics}
+        )) {
+      return std::format(
+          "error: {}\n", m_lastMutationError.empty() ? "failed to write config overrides" : m_lastMutationError
+      );
+    }
+    return "ok\n";
+  });
 }

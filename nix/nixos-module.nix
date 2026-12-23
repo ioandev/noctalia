@@ -7,6 +7,10 @@ let
   cfg = config.programs.noctalia;
 in
 {
+  # The module from this flake predates the module in nixpkgs.
+  # To avoid conflicts, we disable the nixpkgs module.
+  disabledModules = [ "programs/wayland/noctalia.nix" ];
+
   options.programs.noctalia = {
     enable = lib.mkEnableOption "Whether to enable noctalia, a lightweight Wayland shell and bar.";
 
@@ -36,19 +40,28 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
+        hardware.graphics.enable = lib.mkDefault true;
+
         environment.systemPackages = lib.optional (cfg.package != null) cfg.package;
 
         systemd.user.services.noctalia = lib.mkIf cfg.systemd.enable {
           description = "Noctalia - A lightweight Wayland shell and bar";
-          documentation = [ "https://docs.noctalia.dev/v5/" ];
+          documentation = [ "https://docs.noctalia.dev/noctalia/" ];
           partOf = [ cfg.systemd.target ];
-          after = [ cfg.systemd.target ];
+          after = [
+            "niri.service"
+            "plasma-kwin_wayland.service"
+            "umbriel.service"
+            "wayland-session-waitenv.service"
+          ];
+          before = [ "graphical-session.target" ];
           wantedBy = [ cfg.systemd.target ];
           restartTriggers = [ cfg.package ];
 
           environment.PATH = lib.mkForce null;
 
           serviceConfig = {
+            Type = "notify";
             ExecStart = lib.getExe cfg.package;
             Restart = "on-failure";
           };

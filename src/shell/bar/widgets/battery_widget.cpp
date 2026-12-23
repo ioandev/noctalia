@@ -11,31 +11,62 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
 
 namespace {
 
-  constexpr float kGraphicBodyWidth = 22.0f;
-  constexpr float kGraphicBodyHeight = 14.0f;
-  constexpr float kGraphicTerminalWidth = 2.5f;
-  constexpr float kGraphicTerminalHeight = 7.0f;
-  constexpr float kGraphicCornerRadius = 3.0f;
+  // Upright body for vertical bars; horizontal bars use a slightly larger body so a Caption-size number stays legible.
+  constexpr float kGraphicBodyWidth = 22.0F;
+  constexpr float kGraphicBodyHeight = 14.0F;
+  constexpr float kGraphicHorizontalBodyWidth = 25.0F;
+  constexpr float kGraphicHorizontalBodyHeight = 15.0F;
+  constexpr float kGraphicTerminalWidth = 2.5F;
+  constexpr float kGraphicTerminalHeight = 7.0F;
+  constexpr float kGraphicCornerRadius = 4.0F;
 
-  ColorSpec withOpacity(ColorSpec color, float opacity) {
-    color.alpha *= opacity;
-    return color;
-  }
+  // The bar updates once a minute unless a widget renders seconds, so a shorter
+  // interval would never be honoured. The second of slack keeps an update that
+  // lands just short of a full minute from pushing the refresh out to two.
+  constexpr auto kTooltipForceRefreshInterval = std::chrono::seconds(59);
 
-  const char* batteryStateGlyph(BatteryState state) {
+  const char* batteryStateGlyph(BatteryState state, bool powerSupply) {
     if (state == BatteryState::Charging) {
       return "bolt-filled";
     }
-    if (state == BatteryState::FullyCharged || state == BatteryState::PendingCharge) {
+    if (state == BatteryState::PendingCharge || (state == BatteryState::FullyCharged && powerSupply)) {
       return "plug-filled";
     }
     return nullptr;
+  }
+
+  std::string formatCompactDuration(std::int64_t seconds) {
+    const auto hours = seconds / 3600;
+    const auto minutes = (seconds % 3600) / 60;
+    std::string hourText = i18n::tr("time.units.hour-compact", "count", hours);
+    std::string minuteText = i18n::tr("time.units.minute-compact", "count", minutes);
+    if (hours > 0 && minutes > 0) {
+      return i18n::tr("time.duration.two-parts", "first", hourText, "second", minuteText);
+    }
+    if (hours > 0) {
+      return hourText;
+    }
+    if (minutes > 0) {
+      return minuteText;
+    }
+    return i18n::tr("time.duration.less-than-minute");
+  }
+
+  // The graphic body has room for about four narrow characters, so durations of an hour or more use a clock-style
+  // "2:54" instead of "2h 54m"; shorter ones keep the compact "53m" form.
+  std::string formatGraphicDuration(std::int64_t seconds) {
+    if (seconds < 3600) {
+      return formatCompactDuration(seconds);
+    }
+    return std::format("{}:{:02}", seconds / 3600, (seconds % 3600) / 60);
   }
 
 } // namespace
@@ -43,20 +74,56 @@ namespace {
 BatteryWidget::BatteryWidget(UPowerService* upower, Options options)
     : m_upower(upower), m_deviceSelector(std::move(options.deviceSelector)),
       m_warningThreshold(options.warningThreshold), m_warningColor(options.warningColor),
-      m_displayMode(options.displayMode), m_showLabel(options.showLabel), m_hideWhenPlugged(options.hideWhenPlugged),
-      m_hideWhenFull(options.hideWhenFull) {}
+      m_displayMode(options.displayMode), m_labelContent(options.labelContent), m_showLabel(options.showLabel),
+      m_hideWhenPlugged(options.hideWhenPlugged), m_hideWhenFull(options.hideWhenFull),
+      m_glyphPosition(options.glyphPosition) {
+  // Peek only exists for the glyph + label layout; graphic and label-only modes have no separate glyph.
+  setPeek(options.peek && options.displayMode == BatteryDisplayMode::Glyph, options.peekDelayMs);
+}
+
+// Vertical bars are too narrow for time or rate text, so they always show the bare percentage; the
+// tooltip carries the full detail. Time and rate are only known while the battery is actively charging
+// or discharging, and the percentage stands in whenever the selected content has no value to show.
+std::string BatteryWidget::buildLabelText(int pct, const UPowerState& state) const {
+  if (m_isVertical) {
+    return std::to_string(pct);
+  }
+
+  switch (m_labelContent) {
+  case BatteryLabelContent::Time: {
+    const bool graphic = m_displayMode == BatteryDisplayMode::Graphic;
+    if (state.state == BatteryState::Discharging && state.timeToEmpty > 0) {
+      return graphic ? formatGraphicDuration(state.timeToEmpty) : formatCompactDuration(state.timeToEmpty);
+    }
+    if (state.state == BatteryState::Charging && state.timeToFull > 0) {
+      return graphic ? formatGraphicDuration(state.timeToFull) : formatCompactDuration(state.timeToFull);
+    }
+    break;
+  }
+  case BatteryLabelContent::Rate:
+    if (state.energyRate > 0.0) {
+      if (m_displayMode == BatteryDisplayMode::Graphic) {
+        return state.energyRate < 1.0 ? "<1W" : std::format("{:.0F}W", state.energyRate);
+      }
+      return std::format("{:.1F} W", state.energyRate);
+    }
+    break;
+  case BatteryLabelContent::Percent:
+    break;
+  }
+  return m_displayMode == BatteryDisplayMode::Graphic ? std::to_string(pct) : std::format("{}%", pct);
+}
 
 void BatteryWidget::create() {
-  auto container = std::make_unique<InputArea>();
-  container->setOnClick([this](const InputArea::PointerData& /*data*/) {
-    requestPanelToggle("control-center", "power");
-  });
+  auto container = ui::inputArea({});
   setRoot(std::move(container));
 
   if (m_displayMode == BatteryDisplayMode::Graphic) {
     createGraphicMode();
-  } else {
+  } else if (m_displayMode == BatteryDisplayMode::Glyph) {
     createGlyphMode();
+  } else {
+    createLabelOnlyMode();
   }
 }
 
@@ -66,20 +133,19 @@ void BatteryWidget::createGraphicMode() {
   container->addChild(
       ui::box({
           .out = &m_bodyBg,
-          .fill = withOpacity(widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface)), 0.25f),
       })
   );
 
-  container->addChild(
-      ui::box({
-          .out = &m_fillRect,
-      })
-  );
+  // The fill is a body-shaped box clipped to the charge level, so both ends follow the body's rounded corners.
+  auto fillClip = ui::box({.out = &m_fillClip});
+  m_fillClip->clearFill();
+  m_fillClip->setClipChildren(true);
+  m_fillClip->addChild(ui::box({.out = &m_fillRect}));
+  container->addChild(std::move(fillClip));
 
   container->addChild(
       ui::box({
           .out = &m_terminalNub,
-          .fill = withOpacity(widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface)), 0.25f),
       })
   );
 
@@ -90,6 +156,7 @@ void BatteryWidget::createGraphicMode() {
             .fontWeight = labelFontWeight(),
             .fontFamily = labelFontFamily(),
             .color = widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface)),
+            .textAlign = TextAlign::Center,
         })
     );
   }
@@ -101,6 +168,12 @@ void BatteryWidget::createGraphicMode() {
           .visible = false,
       })
   );
+
+  syncPalette();
+  m_paletteConn = paletteChanged().connect([this] {
+    syncPalette();
+    requestRedraw();
+  });
 }
 
 void BatteryWidget::createGlyphMode() {
@@ -118,7 +191,21 @@ void BatteryWidget::createGlyphMode() {
   container->addChild(
       ui::label({
           .out = &m_label,
-          .fontSize = Style::fontSizeBody * m_contentScale,
+          .fontSize = Style::fontSizeBody * fontScale(),
+          .fontWeight = labelFontWeight(),
+          .fontFamily = labelFontFamily(),
+          .visible = m_showLabel,
+      })
+  );
+}
+
+void BatteryWidget::createLabelOnlyMode() {
+  auto* container = static_cast<InputArea*>(root());
+
+  container->addChild(
+      ui::label({
+          .out = &m_label,
+          .fontSize = Style::fontSizeBody * fontScale(),
           .fontWeight = labelFontWeight(),
           .fontFamily = labelFontFamily(),
           .visible = m_showLabel,
@@ -136,8 +223,10 @@ void BatteryWidget::doLayout(Renderer& renderer, float containerWidth, float con
 
   if (m_displayMode == BatteryDisplayMode::Graphic) {
     layoutGraphicMode(renderer);
-  } else {
+  } else if (m_displayMode == BatteryDisplayMode::Glyph) {
     layoutGlyphMode(renderer, containerWidth, containerHeight);
+  } else {
+    layoutLabelOnlyMode(renderer, containerWidth, containerHeight);
   }
 }
 
@@ -147,102 +236,90 @@ void BatteryWidget::layoutGraphicMode(Renderer& renderer) {
     return;
   }
 
-  const float scale = (Style::fontSizeBody / 14.0f) * m_contentScale;
-  const float bodyW = std::round(kGraphicBodyWidth * scale);
-  const float bodyH = std::round(kGraphicBodyHeight * scale);
+  const float scale = (Style::fontSizeBody / 14.0F) * m_contentScale;
+  const float bodyW = std::round((m_isVertical ? kGraphicBodyWidth : kGraphicHorizontalBodyWidth) * scale);
+  const float bodyH = std::round((m_isVertical ? kGraphicBodyHeight : kGraphicHorizontalBodyHeight) * scale);
   const float termW = std::round(kGraphicTerminalWidth * scale);
   const float termH = std::round(kGraphicTerminalHeight * scale);
   const float cornerR = std::round(kGraphicCornerRadius * scale);
-  const float labelGap = Style::spaceXs * m_contentScale;
-  const float stateGap = std::round(Style::spaceXs * 0.5f * m_contentScale);
-  const bool showLabel = m_overlayLabel != nullptr && m_showLabel;
+  const float labelPadding = std::round(Style::spaceXs * 0.5F * m_contentScale);
+  const float stateGap = std::round(Style::spaceXs * 0.5F * m_contentScale);
+  const bool showLabel = m_overlayLabel != nullptr && m_overlayLabel->visible();
   const bool showStateGlyph = m_overlayGlyph != nullptr && m_overlayGlyph->visible();
-  const bool showStateGlyphOutside = showStateGlyph && showLabel;
-  const bool showStateGlyphInside = showStateGlyph && !showLabel;
+
+  // Labels use a small, heavy face. Horizontal bars keep the body at its unlabelled size, so the label shrinks to fit
+  // it instead; vertical bars are too narrow for that and size the body to a two-digit reference so it keeps one width
+  // between 5% and 99%.
+  float labelW = 0.0F;
   if (showLabel) {
-    m_overlayLabel->setFontSize((m_isVertical ? Style::fontSizeCaption : Style::fontSizeBody) * m_contentScale);
+    float fontSize = (m_isVertical ? Style::fontSizeMini : Style::fontSizeCaption) * fontScale();
+    const FontWeight fontWeight = std::max(labelFontWeight(), FontWeight::SemiBold);
+    m_overlayLabel->setFontWeight(fontWeight);
+    m_overlayLabel->setMinWidth(0.0F);
+    m_overlayLabel->setFontSize(fontSize);
     m_overlayLabel->measure(renderer);
+    const float available = bodyW - 2.0F * labelPadding;
+    if (!m_isVertical && m_overlayLabel->width() > available) {
+      fontSize *= available / m_overlayLabel->width();
+      m_overlayLabel->setFontSize(fontSize);
+      m_overlayLabel->measure(renderer);
+    }
+    labelW = m_overlayLabel->width();
+    if (m_isVertical) {
+      labelW = std::max(labelW, std::ceil(renderer.measureText("00", fontSize, m_overlayLabel->font()).width));
+    }
   }
   if (showStateGlyph) {
     m_overlayGlyph->setGlyphSize(Style::fontSizeCaption * m_contentScale);
     m_overlayGlyph->measure(renderer);
   }
 
+  const float actualLabelW = showLabel ? m_overlayLabel->width() : 0.0F;
+  const float labelH = showLabel ? m_overlayLabel->height() : 0.0F;
+  const float stateW = showStateGlyph ? m_overlayGlyph->width() : 0.0F;
+  const float stateH = showStateGlyph ? m_overlayGlyph->height() : 0.0F;
+  const float bandPadding = showLabel ? labelPadding : 0.0F;
+  const float batteryW = m_isVertical ? std::max(bodyH, labelW + 2.0F * bandPadding) : bodyW;
+  const float batteryH = m_isVertical ? std::max({bodyW, std::round(batteryW * 1.3F), labelH + bandPadding}) : bodyH;
+  const float rootW =
+      m_isVertical ? std::max(batteryW, stateW) : batteryW + termW + (showStateGlyph ? stateGap + stateW : 0.0F);
+  const float rootH =
+      m_isVertical ? batteryH + termW + (showStateGlyph ? stateGap + stateH : 0.0F) : std::max(batteryH, stateH);
+  const float bodyX = m_isVertical ? std::round((rootW - batteryW) * 0.5F) : 0.0F;
+  const float bodyY = m_isVertical ? termW : std::round((rootH - batteryH) * 0.5F);
+
+  m_bodyBg->setRadius(cornerR);
+  m_bodyBg->setPosition(bodyX, bodyY);
+  m_bodyBg->setSize(batteryW, batteryH);
+
+  // Square where the nub meets the body so it seats flush; only the outer corners round.
+  const float nubR = cornerR * 0.5F;
   if (m_isVertical) {
-    const float graphicW = bodyH;
-    const float graphicH = bodyW + termW;
-    const float labelW = showLabel ? m_overlayLabel->width() : 0.0f;
-    const float labelH = showLabel ? m_overlayLabel->height() : 0.0f;
-    const float stateW = showStateGlyphOutside ? m_overlayGlyph->width() : 0.0f;
-    const float stateH = showStateGlyphOutside ? m_overlayGlyph->height() : 0.0f;
-    const float labelGroupH = labelH + (showStateGlyphOutside ? stateGap + stateH : 0.0f);
-    const float rootW = std::max({graphicW, labelW, stateW});
-    const float bodyX = std::round((rootW - graphicW) * 0.5f);
-    const float bodyY = termW;
-
-    m_bodyBg->setRadius(cornerR);
-    m_bodyBg->setPosition(bodyX, bodyY);
-    m_bodyBg->setSize(bodyH, bodyW);
-
-    m_terminalNub->setRadius(cornerR * 0.5f);
-    m_terminalNub->setPosition(bodyX + std::round((bodyH - termH) * 0.5f), 0.0f);
+    m_terminalNub->setRadii(Radii{nubR, nubR, 0.0F, 0.0F});
+    m_terminalNub->setPosition(bodyX + std::round((batteryW - termH) * 0.5F), 0.0F);
     m_terminalNub->setSize(termH, termW);
-
-    m_fillRect->setRadius(cornerR);
-    updateFillGeometry();
-
-    if (showLabel) {
-      m_overlayLabel->setPosition(std::round((rootW - labelW) * 0.5f), graphicH + labelGap);
-    }
-
-    if (showStateGlyphOutside) {
-      m_overlayGlyph->setPosition(std::round((rootW - stateW) * 0.5f), graphicH + labelGap + labelH + stateGap);
-    } else if (showStateGlyphInside) {
-      m_overlayGlyph->setPosition(
-          bodyX + std::round((bodyH - m_overlayGlyph->width()) * 0.5f),
-          bodyY + std::round((bodyW - m_overlayGlyph->height()) * 0.5f)
-      );
-    }
-
-    rootNode->setSize(rootW, graphicH + (showLabel ? labelGap + labelGroupH : 0.0f));
   } else {
-    const float graphicW = bodyW + termW;
-    const float graphicH = bodyH;
-    const float labelW = showLabel ? m_overlayLabel->width() : 0.0f;
-    const float labelH = showLabel ? m_overlayLabel->height() : 0.0f;
-    const float stateW = showStateGlyphOutside ? m_overlayGlyph->width() : 0.0f;
-    const float stateH = showStateGlyphOutside ? m_overlayGlyph->height() : 0.0f;
-    const float labelGroupW = labelW + (showStateGlyphOutside ? stateGap + stateW : 0.0f);
-    const float labelGroupH = std::max(labelH, stateH);
-    const float rootH = std::max(graphicH, labelGroupH);
-    const float bodyY = std::round((rootH - bodyH) * 0.5f);
-
-    m_bodyBg->setRadius(cornerR);
-    m_bodyBg->setPosition(0.0f, bodyY);
-    m_bodyBg->setSize(bodyW, bodyH);
-
-    m_terminalNub->setRadius(cornerR * 0.5f);
-    m_terminalNub->setPosition(bodyW, bodyY + std::round((bodyH - termH) * 0.5f));
+    m_terminalNub->setRadii(Radii{0.0F, nubR, nubR, 0.0F});
+    m_terminalNub->setPosition(batteryW, bodyY + std::round((batteryH - termH) * 0.5F));
     m_terminalNub->setSize(termW, termH);
-
-    m_fillRect->setRadius(cornerR);
-    updateFillGeometry();
-
-    if (showLabel) {
-      m_overlayLabel->setPosition(graphicW + labelGap, std::round((rootH - labelH) * 0.5f));
-    }
-
-    if (showStateGlyphOutside) {
-      m_overlayGlyph->setPosition(graphicW + labelGap + labelW + stateGap, std::round((rootH - stateH) * 0.5f));
-    } else if (showStateGlyphInside) {
-      m_overlayGlyph->setPosition(
-          std::round((bodyW - m_overlayGlyph->width()) * 0.5f),
-          bodyY + std::round((bodyH - m_overlayGlyph->height()) * 0.5f)
-      );
-    }
-
-    rootNode->setSize(graphicW + (showLabel ? labelGap + labelGroupW : 0.0f), rootH);
   }
+
+  m_fillRect->setRadius(cornerR);
+  m_fillRect->setSize(batteryW, batteryH);
+  updateFillGeometry();
+
+  if (showLabel) {
+    m_overlayLabel->setPosition(bodyX + (batteryW - actualLabelW) * 0.5F, bodyY + (batteryH - labelH) * 0.5F);
+  }
+  if (showStateGlyph) {
+    if (m_isVertical) {
+      m_overlayGlyph->setPosition((rootW - stateW) * 0.5F, termW + batteryH + stateGap);
+    } else {
+      m_overlayGlyph->setPosition(batteryW + termW + stateGap, (rootH - stateH) * 0.5F);
+    }
+  }
+
+  rootNode->setSize(rootW, rootH);
 }
 
 void BatteryWidget::layoutGlyphMode(Renderer& renderer, float /*containerWidth*/, float /*containerHeight*/) {
@@ -253,45 +330,76 @@ void BatteryWidget::layoutGlyphMode(Renderer& renderer, float /*containerWidth*/
 
   m_glyph->measure(renderer);
 
-  if (m_label != nullptr && m_showLabel) {
+  const bool showLabel = m_label != nullptr && m_showLabel;
+  if (showLabel) {
     m_label->measure(renderer);
-
-    if (m_isVertical) {
-      const float w = std::max(m_glyph->width(), m_label->width());
-      m_glyph->setPosition(std::round((w - m_glyph->width()) * 0.5f), 0.0f);
-      m_label->setPosition(std::round((w - m_label->width()) * 0.5f), m_glyph->height());
-      rootNode->setSize(w, m_glyph->height() + m_label->height());
-    } else {
-      const float h = std::max(m_glyph->height(), m_label->height());
-      m_glyph->setPosition(0.0f, std::round((h - m_glyph->height()) * 0.5f));
-      m_label->setPosition(m_glyph->width() + Style::spaceXs, std::round((h - m_label->height()) * 0.5f));
-      rootNode->setSize(m_label->x() + m_label->width(), h);
-    }
-  } else {
-    rootNode->setSize(m_glyph->width(), m_glyph->height());
   }
+  layoutGlyphValue({
+      .glyph = m_glyph,
+      .value = showLabel ? m_label : nullptr,
+      .glyphPosition = m_glyphPosition,
+      .vertical = m_isVertical,
+      .horizontalGap = Style::spaceXs,
+  });
 }
 
-void BatteryWidget::updateFillGeometry() {
-  if (m_fillRect == nullptr || m_bodyBg == nullptr) {
+void BatteryWidget::layoutLabelOnlyMode(Renderer& renderer, float /*containerWidth*/, float /*containerHeight*/) {
+  auto* rootNode = root();
+  if (m_label == nullptr || rootNode == nullptr) {
     return;
   }
 
-  const float fraction = std::clamp(m_animatedPct / 100.0f, 0.0f, 1.0f);
+  m_label->setFontSize((m_isVertical ? Style::fontSizeCaption : Style::fontSizeBody) * fontScale());
+  m_label->measure(renderer);
+  rootNode->setSize(m_label->width(), m_label->height());
+}
+
+void BatteryWidget::updateFillGeometry() {
+  if (m_fillClip == nullptr || m_fillRect == nullptr || m_bodyBg == nullptr) {
+    return;
+  }
+
+  const float fraction = std::clamp(m_animatedPct / 100.0F, 0.0F, 1.0F);
+  const float bodyW = m_bodyBg->width();
+  const float bodyH = m_bodyBg->height();
 
   if (m_isVertical) {
-    const float bodyW = m_bodyBg->width();
-    const float bodyH = m_bodyBg->height();
     const float fillH = bodyH * fraction;
-    m_fillRect->setPosition(m_bodyBg->x(), m_bodyBg->y() + bodyH - fillH);
-    m_fillRect->setSize(bodyW, fillH);
+    m_fillClip->setPosition(m_bodyBg->x(), m_bodyBg->y() + bodyH - fillH);
+    m_fillClip->setSize(bodyW, fillH);
+    m_fillRect->setPosition(0.0F, fillH - bodyH);
   } else {
-    const float bodyW = m_bodyBg->width();
-    const float bodyH = m_bodyBg->height();
-    const float fillW = bodyW * fraction;
-    m_fillRect->setPosition(m_bodyBg->x(), m_bodyBg->y());
-    m_fillRect->setSize(fillW, bodyH);
+    m_fillClip->setPosition(m_bodyBg->x(), m_bodyBg->y());
+    m_fillClip->setSize(bodyW * fraction, bodyH);
+    m_fillRect->setPosition(0.0F, 0.0F);
   }
+}
+
+void BatteryWidget::syncPalette() {
+  const ColorSpec normalFg = widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface));
+  const bool isWarning = m_warningThreshold > 0
+      && m_lastPct >= 0.0
+      && std::round(m_lastPct) <= m_warningThreshold
+      && !batteryStatePlugged(m_lastState, m_lastPowerSupply).value_or(false);
+  const ColorSpec foreground = isWarning ? m_warningColor : normalFg;
+  // A full battery lights the nub too, so 100% reads distinct from 99%.
+  const bool full = std::round(m_lastPct) >= 100.0;
+
+  if (m_showLabel) {
+    // Same light-on-dark body as the unlabelled battery, so it matches neighbouring glyphs. The track stays opaque and
+    // light enough that surface-colored text reads on both sides of the moving fill boundary.
+    const Color fg = resolveColorSpec(foreground);
+    const Color track = lerpColor(fg, colorForRole(ColorRole::Surface), 0.35F);
+    m_bodyBg->setFill(track);
+    m_fillRect->setFill(foreground);
+    m_terminalNub->setFill(full ? fg : track);
+    m_overlayLabel->setColor(colorSpecFromRole(ColorRole::Surface));
+  } else {
+    m_bodyBg->setFill(scaleAlpha(foreground, 0.3F));
+    m_fillRect->setFill(foreground);
+    m_terminalNub->setFill(full ? foreground : scaleAlpha(foreground, 0.3F));
+  }
+  m_overlayGlyph->setColor(foreground);
 }
 
 void BatteryWidget::doUpdate(Renderer& renderer) { syncState(renderer); }
@@ -309,11 +417,12 @@ void BatteryWidget::syncState(Renderer& renderer) {
 
   const auto now = std::chrono::steady_clock::now();
   const bool forceTimeRefresh = (m_lastTooltipRefreshTime == std::chrono::steady_clock::time_point{})
-      || (now - m_lastTooltipRefreshTime >= std::chrono::seconds(15));
+      || (now - m_lastTooltipRefreshTime >= kTooltipForceRefreshInterval);
 
   if (s.percentage == m_lastPct
       && s.state == m_lastState
       && s.isPresent == m_lastPresent
+      && s.powerSupply == m_lastPowerSupply
       && s.energyRate == m_lastEnergyRate
       && s.timeToEmpty == m_lastTimeToEmpty
       && m_isVertical == m_lastVertical
@@ -324,18 +433,20 @@ void BatteryWidget::syncState(Renderer& renderer) {
   m_lastPct = s.percentage;
   m_lastState = s.state;
   m_lastPresent = s.isPresent;
+  m_lastPowerSupply = s.powerSupply;
   m_lastEnergyRate = s.energyRate;
   m_lastTimeToEmpty = s.timeToEmpty;
   m_lastVertical = m_isVertical;
   m_lastTooltipRefreshTime = now;
 
-  const bool isPluggedIn = s.state == BatteryState::Charging
-      || s.state == BatteryState::FullyCharged
-      || s.state == BatteryState::PendingCharge;
+  const bool isPluggedIn = batteryStatePlugged(s.state, s.powerSupply).value_or(false);
+
+  const bool hasVisibleContent = m_displayMode != BatteryDisplayMode::None || m_showLabel;
 
   const bool showWidget = s.isPresent
+      && hasVisibleContent
       && !(m_hideWhenPlugged && isPluggedIn)
-      && !(m_hideWhenFull && (s.state == BatteryState::FullyCharged || s.state == BatteryState::PendingCharge));
+      && (!m_hideWhenFull || (s.state != BatteryState::FullyCharged && s.state != BatteryState::PendingCharge));
 
   auto* rootNode = root();
   if (rootNode != nullptr) {
@@ -351,23 +462,11 @@ void BatteryWidget::syncState(Renderer& renderer) {
   const bool isWarning = m_warningThreshold > 0 && pct <= m_warningThreshold && !isPluggedIn;
 
   if (m_displayMode == BatteryDisplayMode::Graphic) {
-    const ColorSpec normalFgColor = widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface));
-    const ColorSpec fgColor = isWarning ? m_warningColor : normalFgColor;
-
-    if (m_fillRect != nullptr) {
-      m_fillRect->setFill(fgColor);
-    }
-    if (m_bodyBg != nullptr) {
-      m_bodyBg->setFill(withOpacity(fgColor, 0.25f));
-    }
-
-    if (m_terminalNub != nullptr) {
-      m_terminalNub->setFill(isWarning ? m_warningColor : withOpacity(normalFgColor, 0.25f));
-    }
+    syncPalette();
 
     // Animate fill percentage
     const auto newPct = static_cast<float>(s.percentage);
-    if (m_animations != nullptr && std::abs(m_animatedPct - newPct) > 0.5f) {
+    if (m_animations != nullptr && std::abs(m_animatedPct - newPct) > 0.5F) {
       m_animations->cancel(m_fillAnim);
       m_fillAnim = m_animations->animate(
           m_animatedPct, newPct, static_cast<float>(Style::animNormal), Easing::EaseOutCubic,
@@ -376,7 +475,7 @@ void BatteryWidget::syncState(Renderer& renderer) {
             updateFillGeometry();
             requestRedraw();
           },
-          [this]() { m_fillAnim = 0; }, this
+          [this] { m_fillAnim = 0; }, this
       );
       requestFrameTick();
     } else {
@@ -386,41 +485,49 @@ void BatteryWidget::syncState(Renderer& renderer) {
 
     // Graphic mode label
     if (m_overlayLabel != nullptr && m_showLabel) {
-      m_overlayLabel->setText(m_isVertical ? std::to_string(pct) : std::to_string(pct) + "%");
-      m_overlayLabel->setColor(fgColor);
+      m_overlayLabel->setText(buildLabelText(pct, s));
       m_overlayLabel->measure(renderer);
     }
 
-    // Overlay glyph — state icon
-    const char* stateGlyph = batteryStateGlyph(s.state);
-    if (m_overlayGlyph != nullptr) {
-      if (stateGlyph != nullptr) {
-        m_overlayGlyph->setGlyph(stateGlyph);
-        m_overlayGlyph->setColor(fgColor);
-        m_overlayGlyph->measure(renderer);
-      }
+    // State icon
+    const char* stateGlyph = batteryStateGlyph(s.state, s.powerSupply);
+    if (m_overlayGlyph != nullptr && stateGlyph != nullptr) {
+      m_overlayGlyph->setGlyph(stateGlyph);
+      m_overlayGlyph->measure(renderer);
     }
 
+    // A full battery needs no number, and three digits would stretch the narrow vertical body.
     if (m_overlayLabel != nullptr) {
-      m_overlayLabel->setVisible(m_showLabel);
+      m_overlayLabel->setVisible(m_showLabel && (!m_isVertical || pct < 100));
     }
     if (m_overlayGlyph != nullptr) {
       m_overlayGlyph->setVisible(stateGlyph != nullptr);
     }
-  } else {
-    const ColorSpec normalFgColor = widgetIconColorOr(colorSpecFromRole(ColorRole::OnSurface));
-    const ColorSpec fgColor = isWarning ? m_warningColor : normalFgColor;
+  } else if (m_displayMode == BatteryDisplayMode::Glyph) {
+    const ColorSpec iconColor = isWarning ? m_warningColor : widgetIconColorOr(colorSpecFromRole(ColorRole::OnSurface));
+    const ColorSpec labelColor =
+        isWarning ? m_warningColor : widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface));
 
     if (m_glyph != nullptr) {
-      m_glyph->setGlyph(batteryGlyphName(s.percentage, s.state));
+      m_glyph->setGlyph(batteryGlyphName(s.percentage, s.state, s.powerSupply));
       m_glyph->setGlyphSize(Style::baseGlyphSize * m_contentScale);
-      m_glyph->setColor(fgColor);
+      m_glyph->setColor(iconColor);
       m_glyph->measure(renderer);
     }
 
     if (m_label != nullptr && m_showLabel) {
-      m_label->setFontSize((m_isVertical ? Style::fontSizeCaption : Style::fontSizeBody) * m_contentScale);
-      m_label->setText(m_isVertical ? std::to_string(pct) : std::to_string(pct) + "%");
+      m_label->setFontSize((m_isVertical ? Style::fontSizeCaption : Style::fontSizeBody) * fontScale());
+      m_label->setText(buildLabelText(pct, s));
+      m_label->setColor(labelColor);
+      m_label->measure(renderer);
+    }
+  } else if (m_displayMode == BatteryDisplayMode::None) {
+    const ColorSpec normalFgColor = widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface));
+    const ColorSpec fgColor = isWarning ? m_warningColor : normalFgColor;
+
+    if (m_label != nullptr && m_showLabel) {
+      m_label->setFontSize((m_isVertical ? Style::fontSizeCaption : Style::fontSizeBody) * fontScale());
+      m_label->setText(buildLabelText(pct, s));
       m_label->setColor(fgColor);
       m_label->measure(renderer);
     }
@@ -468,9 +575,8 @@ void BatteryWidget::syncState(Renderer& renderer) {
           rows.push_back({i18n::tr("power.battery.tooltip.rate"), oss.str()});
         }
 
-        if (dev.energyFullDesign > 0.0) {
-          int health = static_cast<int>(std::round(dev.energyFull / dev.energyFullDesign * 100.0));
-          rows.push_back({i18n::tr("power.battery.tooltip.health"), std::to_string(health) + "%"});
+        if (const std::optional<double> health = dev.healthPercent()) {
+          rows.push_back({i18n::tr("power.battery.tooltip.health"), std::format("{:.0F}%", *health)});
         }
       }
     }

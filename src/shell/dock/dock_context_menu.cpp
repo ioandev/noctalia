@@ -8,14 +8,18 @@
 #include "core/ui_phase.h"
 #include "i18n/i18n.h"
 #include "render/render_context.h"
+#include "render/render_target.h"
 #include "render/scene/node.h"
 #include "shell/dock/pinned_apps.h"
+#include "shell/wayland/layer_shell.h"
+#include "shell/wayland/wayland_toplevels.h"
 #include "system/desktop_entry.h"
+#include "ui/builders.h"
 #include "ui/controls/context_menu.h"
 #include "ui/popup_chrome.h"
 #include "ui/style.h"
 #include "wayland/popup_surface.h"
-#include "wayland/wayland_toplevels.h"
+#include "wayland/wayland_connection.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -27,7 +31,7 @@ namespace shell::dock {
 
     constexpr Logger kLog("dock");
 
-    constexpr float kMenuWidth = 240.0f;
+    constexpr float kMenuWidth = 240.0F;
     constexpr std::int32_t kMenuCloseId = -1;
     constexpr std::int32_t kMenuCloseAllId = -2;
     constexpr std::int32_t kMenuSeparatorId = -3;
@@ -36,6 +40,11 @@ namespace shell::dock {
 
     bool isWindowClosable(const ToplevelInfo& window) {
       if (window.handle != nullptr) {
+        return true;
+      }
+      // Exact-identity ext toplevels (Hyprland/Niri via workspace-metadata backend) close
+      // through `closeToplevelInfo` via the backend, without a wlr handle.
+      if (window.exactIdentity && !window.identifier.empty()) {
         return true;
       }
       if (compositors::isKde()) {
@@ -108,7 +117,8 @@ namespace shell::dock {
         popup.inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
         const bool pressed = event.pressed;
         popup.inputDispatcher.pointerButton(
-            static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
+            event.touch
         );
         consumed = true;
       } else if (popup.pointerInside && event.surface != nullptr) {
@@ -145,7 +155,7 @@ namespace shell::dock {
 
     // IDs 0..N-1 -> desktop actions; negative constants -> windows / close commands.
     std::vector<ContextMenuControlEntry> entries;
-    entries.reserve(windows.size() + entry.actions.size() + 5);
+    entries.reserve(windows.size() * 2 + entry.actions.size() + 5);
 
     const bool isPinned = pinned_apps::containsEntry(dockConfig.pinned, entry);
     entries.push_back(
@@ -159,21 +169,37 @@ namespace shell::dock {
     );
 
     std::vector<ContextMenuControlEntry> bodyEntries;
-    bodyEntries.reserve(windows.size() + entry.actions.size() + 4);
+    bodyEntries.reserve(windows.size() * 2 + entry.actions.size() + 4);
 
-    for (std::size_t i = 0; i < windows.size(); ++i) {
-      const auto& title = windows[i].title.empty() ? entry.name : windows[i].title;
+    for (std::size_t i = 0; i < menu->windows.size(); ++i) {
+      auto& window = menu->windows[i];
+      window.minimizeState = platform.windowMinimizeState(window);
+      std::string title = window.title.empty() ? entry.name : window.title;
+      if (window.minimizeState.has_value() && window.minimizeState->minimized) {
+        title += " (" + i18n::tr("common.minimized") + ")";
+      }
       bodyEntries.push_back(
           ContextMenuControlEntry{
-              .id = kMenuWindowBaseId - static_cast<std::int32_t>(i),
+              .id = kMenuWindowBaseId - static_cast<std::int32_t>(i) * 2,
               .label = title,
-              .enabled = windows[i].handle != nullptr
-                  || !windows[i].identifier.empty()
-                  || (compositors::isKde() && (!windows[i].title.empty() || !windows[i].appId.empty())),
+              .enabled = window.handle != nullptr
+                  || !window.identifier.empty()
+                  || (compositors::isKde() && (!window.title.empty() || !window.appId.empty())),
               .separator = false,
               .hasSubmenu = false,
           }
       );
+      if (window.minimizeState.has_value()) {
+        const auto& state = *window.minimizeState;
+        bodyEntries.push_back(
+            ContextMenuControlEntry{
+                .id = kMenuWindowBaseId - static_cast<std::int32_t>(i) * 2 - 1,
+                .label = i18n::tr(state.minimized ? "common.restore" : "common.minimize"),
+                .enabled = callbacks.setWindowMinimized != nullptr && (state.minimized || state.minimizable),
+                .indentLevel = 1,
+            }
+        );
+      }
     }
 
     const bool hasWindowEntries = !windows.empty();
@@ -253,8 +279,13 @@ namespace shell::dock {
 
     // Compute popup geometry; width grows past the base width to fit long window titles.
     const float menuHeight = ContextMenuControl::preferredHeight(entries, entries.size());
+    float measureScale = 1.0F;
+    if (const WaylandOutput* menuOutput = platform.wayland().findOutputByWl(output); menuOutput != nullptr) {
+      measureScale = menuOutput->configuredScale();
+    }
+    ScaledRenderer measureRenderer(renderContext, measureScale);
     const float menuWidth =
-        std::clamp(ContextMenuControl::preferredWidth(renderContext, entries), kMenuWidth, Style::menuAutoMaxWidth);
+        std::clamp(ContextMenuControl::preferredWidth(measureRenderer, entries), kMenuWidth, Style::menuAutoMaxWidth);
 
     // Determine anchor / gravity + gap based on dock position.
     const DockEdge edge = dockConfig.position;
@@ -359,37 +390,45 @@ namespace shell::dock {
       const auto fw = static_cast<float>(width);
       const auto fh = static_cast<float>(height);
 
-      menuPtr->sceneRoot = std::make_unique<Node>();
+      menuPtr->sceneRoot = ui::node({});
       menuPtr->sceneRoot->setSize(fw, fh);
       if (Style::popupShadowsEnabled()) {
-        (void)popup_chrome::addShadow(
+        popup_chrome::addShadow(
             *menuPtr->sceneRoot, menuPtr->chrome, config.config().shell.shadow, Style::scaledRadiusLg()
         );
       }
-      (void)popup_chrome::addCardBackground(*menuPtr->sceneRoot, menuPtr->chrome, 1.0f);
+      popup_chrome::addCardBackground(*menuPtr->sceneRoot, menuPtr->chrome, 1.0F);
 
       auto ctrl = std::make_unique<ContextMenuControl>();
       ctrl->setMenuWidth(menuPtr->chrome.contentWidth);
       ctrl->setMaxVisible(entries.size());
       ctrl->setEntries(entries);
-      ctrl->setRedrawCallback([menuPtr]() {
-        if (menuPtr->surface)
+      ctrl->setRedrawCallback([menuPtr] {
+        if (menuPtr->surface) {
           menuPtr->surface->requestRedraw();
+        }
       });
       ctrl->setOnActivate([menuPtr, entryActions, callbacks, isPinned,
                            closableWindowIndices](const ContextMenuControlEntry& e) {
         const std::int32_t id = e.id;
         auto menuWindows = menuPtr->windows;
         DeferredCall::callLater([id, entryActions, callbacks, isPinned, menuWindows = std::move(menuWindows),
-                                 closableWindowIndices]() mutable {
+                                 closableWindowIndices] mutable {
           if (id == kMenuPinToggleId) {
             if (callbacks.setEntryPinned) {
               callbacks.setEntryPinned(!isPinned);
             }
           } else if (id <= kMenuWindowBaseId) {
-            const auto idx = static_cast<std::size_t>(kMenuWindowBaseId - id);
-            if (idx < menuWindows.size() && callbacks.activateWindow) {
-              callbacks.activateWindow(idx);
+            const auto actionIndex = static_cast<std::size_t>(kMenuWindowBaseId - id);
+            const auto idx = actionIndex / 2;
+            if (idx < menuWindows.size()) {
+              if (actionIndex % 2 == 0 && callbacks.activateWindow) {
+                callbacks.activateWindow(idx);
+              } else if (
+                  actionIndex % 2 != 0 && menuWindows[idx].minimizeState.has_value() && callbacks.setWindowMinimized
+              ) {
+                callbacks.setWindowMinimized(idx, !menuWindows[idx].minimizeState->minimized);
+              }
             }
           } else if (id >= 0) {
             const auto idx = static_cast<std::size_t>(id);
@@ -416,7 +455,7 @@ namespace shell::dock {
       });
       ctrl->setPosition(menuPtr->chrome.contentX(), menuPtr->chrome.contentY());
       ctrl->setSize(menuPtr->chrome.contentWidth, menuPtr->chrome.contentHeight);
-      ctrl->layout(renderContext);
+      ctrl->layout(menuPtr->surface->renderTarget().renderer());
 
       menuPtr->sceneRoot->addChild(std::move(ctrl));
       menuPtr->inputDispatcher.setSceneRoot(menuPtr->sceneRoot.get());
@@ -426,15 +465,16 @@ namespace shell::dock {
       menuPtr->surface->setSceneRoot(menuPtr->sceneRoot.get());
     });
 
-    menu->surface->setDismissedCallback([callbacks]() {
-      DeferredCall::callLater([callbacks]() {
+    menu->surface->setDismissedCallback([callbacks] {
+      DeferredCall::callLater([callbacks] {
         if (callbacks.closeMenu) {
           callbacks.closeMenu();
         }
       });
     });
 
-    if (parentLayerSurface == nullptr || !menu->surface->initialize(parentLayerSurface, output, popupCfg)) {
+    if (parentLayerSurface == nullptr
+        || !menu->surface->initialize(LayerShell::popupAttach(parentLayerSurface), output, popupCfg)) {
       kLog.warn("dock: failed to create item-menu popup");
       return nullptr;
     }

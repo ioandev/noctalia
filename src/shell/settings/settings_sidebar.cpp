@@ -20,16 +20,16 @@
 namespace settings {
   namespace {
 
-    constexpr float kSidebarWidth = 200.0f;
-    constexpr float kSidebarPadding = 6.0f;
-    constexpr float kSidebarGap = 2.0f;
-    constexpr float kPrimaryNavGlyphSize = 18.0f;
-    constexpr float kPrimaryNavGap = 6.0f;
-    constexpr float kPrimaryNavPaddingH = 10.0f;
+    constexpr float kSidebarWidth = 200.0F;
+    constexpr float kSidebarPadding = 6.0F;
+    constexpr float kSidebarGap = 2.0F;
+    constexpr float kPrimaryNavGlyphSize = 18.0F;
+    constexpr float kPrimaryNavGap = 6.0F;
+    constexpr float kPrimaryNavPaddingH = 10.0F;
 
     void addNavButton(RovingListNavHost& nav, std::unique_ptr<Button> button, std::function<void()> onClick) {
       Button* raw = button.get();
-      nav.registerItem(raw, onClick);
+      nav.registerItem(raw, std::move(onClick));
       nav.addChild(std::move(button));
     }
 
@@ -71,13 +71,15 @@ namespace settings {
           .glyph = std::string(glyph),
           .fontSize = Style::fontSizeCaption * scale,
           .glyphSize = kPrimaryNavGlyphSize * scale,
+          .selected = selected,
           .contentAlign = ButtonContentAlign::Start,
-          .variant = selected ? ButtonVariant::TabActive : ButtonVariant::Tab,
+          .variant = ButtonVariant::Tab,
           .minHeight = Style::controlHeightSm * scale,
           .paddingV = Style::spaceXs * scale,
           .paddingH = kPrimaryNavPaddingH * scale,
           .gap = kPrimaryNavGap * scale,
-          .radius = Style::scaledRadiusMd(scale),
+          .styleRadius = Style::radiusMd,
+          .styleRadiusScale = scale,
           .onClick = std::move(onClick),
           .configure = [](Button& button) {
             makeButtonLabelBold(button);
@@ -95,15 +97,17 @@ namespace settings {
           .glyph = std::string(glyph),
           .fontSize = Style::fontSizeCaption * scale,
           .glyphSize = Style::fontSizeCaption * scale,
+          .selected = selected,
           .contentAlign = ButtonContentAlign::Start,
-          .variant = selected ? ButtonVariant::TabActive : ButtonVariant::Tab,
+          .variant = ButtonVariant::Tab,
           .minHeight = Style::controlHeightSm * scale,
           .paddingTop = Style::spaceXs * scale,
           .paddingRight = Style::spaceMd * scale,
           .paddingBottom = Style::spaceXs * scale,
           .paddingLeft = Style::spaceLg * scale,
           .gap = Style::spaceXs * scale,
-          .radius = Style::scaledRadiusMd(scale),
+          .styleRadius = Style::radiusMd,
+          .styleRadiusScale = scale,
           .onClick = std::move(onClick),
           .configure = [](Button& button) { button.setTabStop(false); },
       });
@@ -117,7 +121,8 @@ namespace settings {
           .minHeight = Style::controlHeightSm * scale,
           .paddingV = Style::spaceXs * scale,
           .paddingH = Style::spaceSm * scale,
-          .radius = Style::scaledRadiusSm(scale),
+          .styleRadius = Style::radiusSm,
+          .styleRadiusScale = scale,
           .onClick = std::move(onClick),
       });
     }
@@ -130,7 +135,8 @@ namespace settings {
           .minWidth = Style::controlHeightSm * scale,
           .minHeight = Style::controlHeightSm * scale,
           .padding = Style::spaceXs * scale,
-          .radius = Style::scaledRadiusSm(scale),
+          .styleRadius = Style::radiusSm,
+          .styleRadiusScale = scale,
           .onClick = std::move(onClick),
       });
     }
@@ -147,29 +153,30 @@ namespace settings {
     auto* selectedBarName = &ctx.selectedBarName;
     auto* selectedMonitorOverride = &ctx.selectedMonitorOverride;
     auto* creatingBarName = &ctx.creatingBarName;
-    auto* creatingMonitorOverrideBarName = &ctx.creatingMonitorOverrideBarName;
-    auto* creatingMonitorOverrideMatch = &ctx.creatingMonitorOverrideMatch;
 
     const auto clearTransientState = std::move(ctx.clearTransientState);
     const auto clearSearchQuery = std::move(ctx.clearSearchQuery);
     const auto requestRebuild = std::move(ctx.requestRebuild);
     const auto createBar = std::move(ctx.createBar);
-    const auto createMonitorOverride = std::move(ctx.createMonitorOverride);
+    const auto openMonitorOverrideCreate = std::move(ctx.openMonitorOverrideCreate);
+    const auto openDockMonitorOverrideCreate = std::move(ctx.openDockMonitorOverrideCreate);
     const float scale = ctx.scale;
     const bool searchActive = ctx.globalSearchActive;
     const bool showActiveTab = !searchActive;
 
     auto sidebarScroll = ui::scrollView({
         .state = &ctx.sidebarScrollState,
+        .contentScale = scale,
         .scrollbarVisible = true,
-        .viewportPaddingH = 0.0f,
-        .viewportPaddingV = 0.0f,
-        .fill = colorSpecFromRole(ColorRole::Surface),
-        .radius = Style::scaledRadiusXl(scale),
+        .viewportPaddingH = 0.0F,
+        .viewportPaddingV = 0.0F,
+        .fill = ctx.config.shell.settingsWindowTranslucent ? clearColorSpec() : colorSpecFromRole(ColorRole::Surface),
+        .styleRadius = Style::radiusXl,
+        .styleRadiusScale = scale,
         .minWidth = kSidebarWidth * scale,
         .fillHeight = true,
         .width = kSidebarWidth * scale,
-        .height = 0.0f,
+        .height = 0.0F,
         .configure = [](ScrollView& scrollView) { scrollView.clearBorder(); },
     });
 
@@ -187,13 +194,16 @@ namespace settings {
 
     for (const auto& section : ctx.sections) {
       const std::string sectionId(settingsSectionId(section));
-      const bool selected = showActiveTab && sectionId == *selectedSection;
+      const bool selected = showActiveTab
+          && sectionId == *selectedSection
+          && (section != SettingsSection::Dock || selectedMonitorOverride->empty());
       const auto onClick = [selectedSection, scroll, sectionId, searchActive, clearTransientState, clearSearchQuery,
-                            requestRebuild]() {
+                            requestRebuild, selectedMonitorOverride] {
         if (searchActive || *selectedSection != sectionId) {
-          scroll->offset = 0.0f;
+          scroll->offset = 0.0F;
         }
         *selectedSection = sectionId;
+        selectedMonitorOverride->clear();
         clearSearchQuery();
         clearTransientState();
         requestRebuild();
@@ -205,18 +215,77 @@ namespace settings {
           ),
           onClick
       );
+
+      if (section != SettingsSection::Dock) {
+        continue;
+      }
+      for (const auto& override : cfg.dock.monitorOverrides) {
+        const bool overrideSelected =
+            showActiveTab && *selectedSection == "dock" && *selectedMonitorOverride == override.tableName;
+        const std::string tableName = override.tableName;
+        const std::string label = override.match;
+        const auto onMonitorClick = [selectedSection, selectedMonitorOverride, scroll, tableName, searchActive,
+                                     clearTransientState, clearSearchQuery, requestRebuild] {
+          if (searchActive || *selectedSection != "dock" || *selectedMonitorOverride != tableName) {
+            scroll->offset = 0.0F;
+          }
+          *selectedSection = "dock";
+          *selectedMonitorOverride = tableName;
+          clearSearchQuery();
+          clearTransientState();
+          requestRebuild();
+        };
+        addNavButton(
+            *nav,
+            makeSecondaryNavButton(
+                "device-desktop", i18n::tr("settings.entities.monitor-override.label", "name", label), scale,
+                overrideSelected, onMonitorClick
+            ),
+            onMonitorClick
+        );
+      }
+      if (*selectedSection == "dock") {
+        const auto onNewDockMonitorClick = [openDockMonitorOverrideCreate, clearTransientState] {
+          clearTransientState();
+          if (openDockMonitorOverrideCreate) {
+            openDockMonitorOverrideCreate();
+          }
+        };
+        addNavButton(
+            *nav,
+            ui::button({
+                .text = i18n::tr("settings.entities.monitor-override.new"),
+                .glyph = "add",
+                .fontSize = Style::fontSizeCaption * scale,
+                .glyphSize = Style::fontSizeCaption * scale,
+                .contentAlign = ButtonContentAlign::Start,
+                .variant = ButtonVariant::Ghost,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingTop = Style::spaceXs * scale,
+                .paddingRight = Style::spaceMd * scale,
+                .paddingBottom = Style::spaceXs * scale,
+                .paddingLeft = Style::spaceLg * scale,
+                .gap = Style::spaceXs * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick = onNewDockMonitorClick,
+                .configure = [](Button& button) { button.setTabStop(false); },
+            }),
+            onNewDockMonitorClick
+        );
+      }
     }
 
     for (const auto& barName : ctx.availableBars) {
       const bool barSelected =
           showActiveTab && *selectedSection == "bar" && *selectedBarName == barName && selectedMonitorOverride->empty();
       const auto onBarClick = [selectedSection, selectedBarName, selectedMonitorOverride, scroll, barName, searchActive,
-                               clearTransientState, clearSearchQuery, requestRebuild]() {
+                               clearTransientState, clearSearchQuery, requestRebuild] {
         if (searchActive
             || *selectedSection != "bar"
             || *selectedBarName != barName
             || !selectedMonitorOverride->empty()) {
-          scroll->offset = 0.0f;
+          scroll->offset = 0.0F;
         }
         *selectedSection = "bar";
         *selectedBarName = barName;
@@ -246,12 +315,12 @@ namespace settings {
             && *selectedMonitorOverride == ovr.match;
         auto match = ovr.match;
         const auto onMonitorClick = [selectedSection, selectedBarName, selectedMonitorOverride, scroll, barName, match,
-                                     searchActive, clearTransientState, clearSearchQuery, requestRebuild]() {
+                                     searchActive, clearTransientState, clearSearchQuery, requestRebuild] {
           if (searchActive
               || *selectedSection != "bar"
               || *selectedBarName != barName
               || *selectedMonitorOverride != match) {
-            scroll->offset = 0.0f;
+            scroll->offset = 0.0F;
           }
           *selectedSection = "bar";
           *selectedBarName = barName;
@@ -274,13 +343,13 @@ namespace settings {
         continue;
       }
 
-      // Secondary sidebar action style: same compact indentation as monitor rows.
-      const auto onNewMonitorClick = [creatingMonitorOverrideBarName, creatingMonitorOverrideMatch, barName,
-                                      clearTransientState, requestRebuild]() {
+      // Secondary sidebar action style: same compact indentation as monitor rows. Opens the create
+      // flow in a modal (wide enough for the output picker) rather than expanding it inline here.
+      const auto onNewMonitorClick = [openMonitorOverrideCreate, barName, clearTransientState] {
         clearTransientState();
-        *creatingMonitorOverrideBarName = barName;
-        creatingMonitorOverrideMatch->clear();
-        requestRebuild();
+        if (openMonitorOverrideCreate) {
+          openMonitorOverrideCreate(barName);
+        }
       };
       addNavButton(
           *nav,
@@ -297,85 +366,17 @@ namespace settings {
               .paddingBottom = Style::spaceXs * scale,
               .paddingLeft = Style::spaceLg * scale,
               .gap = Style::spaceXs * scale,
-              .radius = Style::scaledRadiusMd(scale),
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
               .onClick = onNewMonitorClick,
               .configure = [](Button& button) { button.setTabStop(false); },
           }),
           onNewMonitorClick
       );
-
-      if (*creatingMonitorOverrideBarName != barName) {
-        continue;
-      }
-
-      auto createPanel = ui::column({
-          .align = FlexAlign::Stretch,
-          .gap = Style::spaceXs * scale,
-          .configure = [scale](Flex& panel) {
-            panel.setPadding(0.0f, Style::spaceXs * scale, 0.0f, Style::spaceLg * scale);
-          },
-      });
-
-      Input* inputPtr = nullptr;
-      auto input = ui::input({
-          .out = &inputPtr,
-          .value = *creatingMonitorOverrideMatch,
-          .placeholder = i18n::tr("settings.entities.monitor-override.match-placeholder"),
-          .fontSize = Style::fontSizeCaption * scale,
-          .controlHeight = Style::controlHeightSm * scale,
-          .horizontalPadding = Style::spaceXs * scale,
-          .width = 112.0f * scale,
-          .height = Style::controlHeightSm * scale,
-      });
-
-      std::vector<std::string> existingMatches;
-      existingMatches.reserve(bar->monitorOverrides.size());
-      for (const auto& monitorOverride : bar->monitorOverrides) {
-        existingMatches.push_back(monitorOverride.match);
-      }
-
-      auto doCreate = [barName, createMonitorOverride, inputPtr,
-                       existingMatches = std::move(existingMatches)](std::string rawMatch) {
-        const std::string match = normalizedConfigId(rawMatch);
-        if (match.empty() || std::ranges::contains(existingMatches, match)) {
-          inputPtr->setInvalid(true);
-          return;
-        }
-        inputPtr->setInvalid(false);
-        createMonitorOverride(barName, match);
-      };
-
-      inputPtr->setOnChange([creatingMonitorOverrideMatch, inputPtr](const std::string& value) {
-        *creatingMonitorOverrideMatch = value;
-        inputPtr->setInvalid(false);
-      });
-      inputPtr->setOnSubmit([doCreate](const std::string& text) mutable { doCreate(text); });
-
-      createPanel->addChild(std::move(input));
-      createPanel->addChild(
-          ui::row(
-              {
-                  .align = FlexAlign::Center,
-                  .gap = Style::spaceXs * scale,
-              },
-              makeCreateButton(
-                  i18n::tr("settings.entities.monitor-override.create"), scale,
-                  [doCreate, inputPtr]() mutable { doCreate(inputPtr->value()); }
-              ),
-              makeCreateCancelButton(
-                  scale, [creatingMonitorOverrideBarName, creatingMonitorOverrideMatch, requestRebuild]() {
-                    creatingMonitorOverrideBarName->clear();
-                    creatingMonitorOverrideMatch->clear();
-                    requestRebuild();
-                  }
-              )
-          )
-      );
-      sidebarNav->addChild(std::move(createPanel));
     }
 
     // Primary sidebar action style: same scale as top-level section rows.
-    const auto onNewBarClick = [creatingBarName, nextBarName, clearTransientState, requestRebuild]() {
+    const auto onNewBarClick = [creatingBarName, nextBarName, clearTransientState, requestRebuild] {
       clearTransientState();
       *creatingBarName = nextBarName;
       requestRebuild();
@@ -393,7 +394,8 @@ namespace settings {
             .paddingV = Style::spaceXs * scale,
             .paddingH = kPrimaryNavPaddingH * scale,
             .gap = kPrimaryNavGap * scale,
-            .radius = Style::scaledRadiusMd(scale),
+            .styleRadius = Style::radiusMd,
+            .styleRadiusScale = scale,
             .onClick = onNewBarClick,
             .configure =
                 [](Button& button) {
@@ -408,7 +410,7 @@ namespace settings {
       auto createPanel = ui::column({
           .align = FlexAlign::Stretch,
           .gap = Style::spaceXs * scale,
-          .configure = [scale](Flex& panel) { panel.setPadding(0.0f, Style::spaceXs * scale); },
+          .configure = [scale](Flex& panel) { panel.setPadding(0.0F, Style::spaceXs * scale); },
       });
 
       Input* inputPtr = nullptr;
@@ -419,11 +421,11 @@ namespace settings {
           .fontSize = Style::fontSizeCaption * scale,
           .controlHeight = Style::controlHeightSm * scale,
           .horizontalPadding = Style::spaceXs * scale,
-          .width = 120.0f * scale,
+          .width = 120.0F * scale,
           .height = Style::controlHeightSm * scale,
       });
 
-      auto doCreate = [existingBarNames, createBar, inputPtr](std::string rawName) {
+      auto doCreate = [existingBarNames, createBar, inputPtr](const std::string& rawName) {
         const std::string name = normalizedConfigId(rawName);
         if (!isValidConfigId(name) || barNameExists(existingBarNames, name)) {
           inputPtr->setInvalid(true);
@@ -448,9 +450,9 @@ namespace settings {
               },
               makeCreateButton(
                   i18n::tr("settings.entities.bar.create"), scale,
-                  [doCreate, inputPtr]() mutable { doCreate(inputPtr->value()); }
+                  [doCreate, inputPtr] mutable { doCreate(inputPtr->value()); }
               ),
-              makeCreateCancelButton(scale, [creatingBarName, requestRebuild]() {
+              makeCreateCancelButton(scale, [creatingBarName, requestRebuild] {
                 creatingBarName->clear();
                 requestRebuild();
               })

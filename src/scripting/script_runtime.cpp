@@ -3,21 +3,26 @@
 #include "core/deferred_call.h"
 #include "core/log.h"
 #include "i18n/i18n.h"
+#include "net/url_open.h"
 #include "notification/notifications.h"
 #include "scripting/luau_host.h"
 #include "scripting/plugin_bindings.h"
+#include "scripting/plugin_id.h"
 #include "scripting/plugin_state_store.h"
 #include "scripting/script_api_context.h"
 #include "scripting/script_worker_pool.h"
 #include "scripting/ui_prelude.h"
-#include "wayland/clipboard_service.h"
+#include "shell/wayland/clipboard_service.h"
 
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <optional>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace scripting {
@@ -26,15 +31,27 @@ namespace scripting {
     constexpr std::size_t kMaxQueuedEvents = 64;
     std::atomic<int> g_shutdownSignal{0};
 
+    // True when `path` resolves to the same value (or to nothing) in both snapshots.
+    bool configValueEqual(const toml::table* previous, const toml::table* current, std::string_view path) {
+      const toml::node* before = previous != nullptr ? previous->at_path(path).node() : nullptr;
+      const toml::node* after = current != nullptr ? current->at_path(path).node() : nullptr;
+      if (before == nullptr || after == nullptr) {
+        return before == after;
+      }
+      return toml::node_view<const toml::node>(before) == toml::node_view<const toml::node>(after);
+    }
+
     // Unique per-State id, used to tag and clean up this runtime's state-store watchers.
     std::uint64_t nextStateToken() {
       static std::atomic<std::uint64_t> counter{1};
       return counter.fetch_add(1, std::memory_order_relaxed);
     }
 
+    // Per-call budgets, spent in worker-thread CPU time (see threadCpuTime() in
+    // luau_host.cpp).
     constexpr auto kLoadBudget = std::chrono::milliseconds(100);
-    constexpr auto kUpdateBudget = std::chrono::milliseconds(12);
-    constexpr auto kCallbackBudget = std::chrono::milliseconds(25);
+    // Regular plugin calls share one CPU ceiling regardless of their event source.
+    constexpr auto kCallBudget = std::chrono::milliseconds(25);
     // Error/crash budget: too many timeouts or hard errors in a window marks the
     // runtime unhealthy, which stops feeding it events until the next reload.
     constexpr auto kTimeoutWindow = std::chrono::seconds(60);
@@ -42,6 +59,18 @@ namespace scripting {
     constexpr std::size_t kMaxTimeoutsPerWindow = 5;
     constexpr auto kCrashWindow = std::chrono::seconds(60);
     constexpr std::size_t kMaxHardErrorsPerWindow = 5;
+    std::mutex g_pluginExitReasonsMutex;
+    std::unordered_map<std::string, ScriptExitReason> g_pluginExitReasons;
+
+    std::optional<ScriptExitReason> pluginExitReasonFor(std::string_view runtimeName) {
+      const auto separator = runtimeName.find(':');
+      if (separator == std::string_view::npos) {
+        return std::nullopt;
+      }
+      std::scoped_lock lock(g_pluginExitReasonsMutex);
+      const auto it = g_pluginExitReasons.find(std::string(runtimeName.substr(0, separator)));
+      return it != g_pluginExitReasons.end() ? std::optional(it->second) : std::nullopt;
+    }
 
     void mergePatch(ScriptPatch& dest, const ScriptPatch& src) {
       if (src.text.has_value()) {
@@ -115,12 +144,41 @@ namespace scripting {
         dest.hasOnIpc = src.hasOnIpc;
         dest.hasOnIpcKnown = true;
       }
+      if (src.modulePathsKnown) {
+        dest.modulePathsKnown = true;
+        dest.modulePaths = src.modulePaths;
+      }
       dest.unhealthy = dest.unhealthy || src.unhealthy;
     }
 
+    // Posts a plugin notification. Buttons route back through `actionHandler`, which is empty for a plain one.
+    void showScriptNotification(const ScriptSideEffect& effect, InternalNotificationActionHandler actionHandler) {
+      auto* manager = notify::instance();
+      if (manager == nullptr) {
+        return;
+      }
+      manager->addOrReplace(
+          NotificationRequest{
+              .appName = "Noctalia",
+              .summary = effect.title,
+              .body = effect.body,
+              .urgency = effect.kind == ScriptSideEffectKind::NotifyError ? Urgency::Critical : Urgency::Normal,
+              .origin = NotificationOrigin::Internal,
+              .actions = effect.notificationActions,
+              .actionHandler = std::move(actionHandler),
+          }
+      );
+    }
+
+    template <
+        typename SoundLoadCompletion, typename IdleDeliveryFactory, typename NightLightDeliveryFactory,
+        typename CompositorDeliveryFactory, typename NotificationActionHandlerFactory>
     void dispatchSideEffects(
         const std::vector<ScriptSideEffect>& effects, ClipboardService* clipboard, ScriptApiContext& api,
-        const ScriptRuntime::TogglePanelCallback& togglePanelCallback
+        const ScriptRuntime::TogglePanelCallback& togglePanelCallback, const SoundLoadCompletion& soundLoadCompletion,
+        const IdleDeliveryFactory& idleDelivery, const NightLightDeliveryFactory& nightLightDelivery,
+        const CompositorDeliveryFactory& compositorDelivery,
+        const NotificationActionHandlerFactory& notificationActionHandler
     ) {
       for (const auto& effect : effects) {
         switch (effect.kind) {
@@ -128,10 +186,18 @@ namespace scripting {
           kLog.info("{}", effect.title);
           break;
         case ScriptSideEffectKind::NotifyInfo:
-          notify::info("Noctalia", effect.title, effect.body);
-          break;
         case ScriptSideEffectKind::NotifyError:
-          notify::error("Noctalia", effect.title, effect.body);
+          showScriptNotification(
+              effect,
+              effect.notificationActions.empty() ? InternalNotificationActionHandler{}
+                                                 : notificationActionHandler(effect.extra, effect.notificationContext)
+          );
+          break;
+        case ScriptSideEffectKind::OpenPath:
+          (void)net::openFile(effect.title, effect.extra);
+          break;
+        case ScriptSideEffectKind::RevealPath:
+          (void)net::revealFile(effect.title, effect.extra);
           break;
         case ScriptSideEffectKind::CopyToClipboard:
           if (clipboard == nullptr || !clipboard->copyText(effect.title, effect.body)) {
@@ -144,12 +210,68 @@ namespace scripting {
         case ScriptSideEffectKind::SetWallpaper:
           api.invokeSetWallpaper(effect.title, effect.body);
           break;
+        case ScriptSideEffectKind::SetWallpaperMask:
+          api.invokeSetWallpaperMask(effect.hostId, effect.title, effect.body, effect.extra);
+          break;
         case ScriptSideEffectKind::TogglePanel:
           if (togglePanelCallback) {
             togglePanelCallback(effect.title);
           } else {
             api.invokeTogglePanel(effect.title);
           }
+          break;
+        case ScriptSideEffectKind::OpenPluginSettings:
+          api.invokeOpenPluginSettings(effect.title);
+          break;
+        case ScriptSideEffectKind::LoadSound: {
+          auto error = api.invokeLoadSound(effect.hostId, effect.title, effect.body);
+          if (error.has_value()) {
+            soundLoadCompletion(effect.hostId, effect.callbackRef, false, std::move(*error));
+          } else {
+            soundLoadCompletion(effect.hostId, effect.callbackRef, true, {});
+          }
+          break;
+        }
+        case ScriptSideEffectKind::PlaySound:
+          api.invokePlaySound(effect.hostId, effect.title);
+          break;
+        case ScriptSideEffectKind::IdleWatch:
+          api.invokeIdleWatch(
+              effect.hostId, effect.callbackRef, effect.timeoutMs, effect.flag,
+              idleDelivery(effect.hostId, effect.callbackRef)
+          );
+          break;
+        case ScriptSideEffectKind::IdleUnwatch:
+          api.invokeIdleUnwatch(effect.hostId, effect.callbackRef);
+          break;
+        case ScriptSideEffectKind::LayerCommand:
+          api.invokeLayerCommand(effect.layerCommand, effect.title, effect.layerPatch);
+          break;
+        case ScriptSideEffectKind::ShowOsd:
+          api.invokeShowOsd(effect.title, effect.body, effect.number, effect.flag);
+          break;
+        case ScriptSideEffectKind::NightLightCommand:
+          api.invokeNightLightCommand(effect.nightLightCommand, effect.flag);
+          break;
+        case ScriptSideEffectKind::NightLightWatch:
+          api.watchNightLight(effect.hostId, effect.callbackRef, nightLightDelivery(effect.hostId, effect.callbackRef));
+          break;
+        case ScriptSideEffectKind::NightLightUnwatch:
+          api.unwatchNightLight(effect.hostId, effect.callbackRef);
+          break;
+        case ScriptSideEffectKind::CompositorSubscribe:
+          api.invokeCompositorSubscribe(
+              effect.hostId, effect.callbackRef, effect.compositorEvents,
+              compositorDelivery(effect.hostId, effect.callbackRef)
+          );
+          break;
+        case ScriptSideEffectKind::CompositorUnsubscribe:
+          api.invokeCompositorUnsubscribe(effect.hostId, effect.callbackRef);
+          break;
+        case ScriptSideEffectKind::NightLightTemperature:
+          api.invokeNightLightTemperature(
+              effect.hostId, effect.number.has_value() ? std::optional(static_cast<int>(*effect.number)) : std::nullopt
+          );
           break;
         }
       }
@@ -185,6 +307,8 @@ namespace scripting {
     std::chrono::steady_clock::time_point lastUpdateAccepted;
     std::vector<std::chrono::steady_clock::time_point> timeoutHistory;
     std::vector<std::chrono::steady_clock::time_point> errorHistory;
+    // Modules already published to subscribers; a fresh host resets it to 0.
+    std::size_t reportedModuleCount = 0;
     ScriptResult replayState;
     bool replayStateReady = false;
     bool scheduled = false;
@@ -200,8 +324,56 @@ namespace scripting {
     bool hasOnConfigChangedKnown = false;
     bool hasOnScroll = false;
     bool hasOnScrollKnown = false;
+    bool hasOnKey = false;
+    bool hasOnKeyKnown = false;
+    bool hasUpdate = false;
+    bool hasUpdateKnown = false;
     bool unhealthy = false;
     int consecutiveTimeouts = 0;
+    // Shell config paths the current load read via noctalia.getSetting. Written on the
+    // worker thread, read on the main thread when the config snapshot changes.
+    std::unordered_set<std::string> settingDependencies;
+    // Last loaded source, so a getSetting dependency change can reload the script in place.
+    std::string lastChunkName;
+    std::string lastSource;
+    std::uint64_t configListenerId = 0;
+
+    // A shell config value this runtime read via getSetting changed: call onConfigChanged
+    // when the script defines it, otherwise re-run the script from its last source.
+    void onConfigSnapshotChanged(
+        const std::shared_ptr<const toml::table>& previous, const std::shared_ptr<const toml::table>& current
+    ) {
+      ScriptEvent event;
+      {
+        std::scoped_lock lock(mutex);
+        if (stopping || stopped) {
+          return;
+        }
+        const bool changed = std::ranges::any_of(settingDependencies, [&](const std::string& path) {
+          return !configValueEqual(previous.get(), current.get(), path);
+        });
+        if (!changed) {
+          return;
+        }
+        if (hasOnConfigChangedKnown && hasOnConfigChanged) {
+          event.kind = ScriptEventKind::SettingsChanged;
+          event.budget = kCallBudget;
+        } else {
+          if (lastSource.empty()) {
+            return;
+          }
+          event.kind = ScriptEventKind::Reload;
+          event.chunkName = lastChunkName;
+          event.source = lastSource;
+          event.budget = kLoadBudget;
+        }
+      }
+      kLog.info(
+          "plugin {}: shell setting read via getSetting changed, {}", runtimeName,
+          event.kind == ScriptEventKind::Reload ? "reloading" : "calling onConfigChanged"
+      );
+      enqueue(std::move(event));
+    }
 
     SubscriberId subscribe(ScriptResultCallback callback) {
       if (!callback) {
@@ -225,7 +397,7 @@ namespace scripting {
       }
 
       auto self = shared_from_this();
-      DeferredCall::callLater([self, id, replay = std::move(replay)]() mutable {
+      DeferredCall::callLater([self, id, replay = std::move(replay)] mutable {
         ScriptResultCallback subscriber;
         {
           std::scoped_lock replayLock(self->mutex);
@@ -252,7 +424,7 @@ namespace scripting {
       subscribers.erase(id);
     }
 
-    void stop(int exitSignal) {
+    void stop(int exitSignal, ScriptExitReason exitReason) {
       bool shouldSchedule = false;
       {
         std::scoped_lock lock(mutex);
@@ -269,6 +441,7 @@ namespace scripting {
           event.kind = ScriptEventKind::Stop;
           event.generation = generation;
           event.exitSignal = exitSignal;
+          event.exitReason = exitReason;
           queue.push_back(std::move(event));
           if (!scheduled) {
             scheduled = true;
@@ -286,7 +459,7 @@ namespace scripting {
       stopCv.wait(lock, [this] { return stopped; });
     }
 
-    bool enqueue(ScriptEvent event) {
+    bool enqueue(ScriptEvent&& event) {
       bool shouldSchedule = false;
       {
         std::scoped_lock lock(mutex);
@@ -296,19 +469,21 @@ namespace scripting {
         if (unhealthy
             && event.kind != ScriptEventKind::Reload
             && event.kind != ScriptEventKind::Load
+            && event.kind != ScriptEventKind::SoundLoadResult
             && event.kind != ScriptEventKind::Stop) {
           return false;
         }
 
-        // Supersede an already-queued coalescing CallArgs for the same callback
+        // Supersede an already-queued coalescing CallArgs on the same stream
         // with the newer payload instead of appending. Bounds the queue to a
-        // single pending event per callback (e.g. onAudioSpectrum at 60Hz), so a
-        // slow script can never accumulate stale spectrum frames.
+        // single pending event per stream (e.g. onAudioSpectrum at 60Hz), so a
+        // slow script can never accumulate stale spectrum frames, and callbacks
+        // sharing a stream stay in true order: the newest state wins.
         if (event.kind == ScriptEventKind::CallArgs && event.coalesce) {
           const auto existing = std::ranges::find_if(queue, [&event](const auto& queued) {
             return queued.kind == ScriptEventKind::CallArgs
                 && queued.coalesce
-                && queued.functionName == event.functionName;
+                && queued.coalesceKey == event.coalesceKey;
           });
           if (existing != queue.end()) {
             event.generation = generation;
@@ -331,7 +506,7 @@ namespace scripting {
           lastUpdateAccepted = now;
         }
 
-        if (queue.size() >= kMaxQueuedEvents) {
+        if (queue.size() >= kMaxQueuedEvents && event.kind != ScriptEventKind::SoundLoadResult) {
           if (event.kind == ScriptEventKind::Update) {
             updateQueued = false;
             return false;
@@ -389,8 +564,20 @@ namespace scripting {
       event.hostId = hostId;
       event.callbackRef = callbackRef;
       event.commandResult = std::move(result);
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
+    }
+
+    void enqueueAsyncFileResult(std::uint64_t hostId, int callbackRef, bool ok, std::string data, std::string error) {
+      ScriptEvent event;
+      event.kind = ScriptEventKind::AsyncFileResult;
+      event.hostId = hostId;
+      event.callbackRef = callbackRef;
+      event.fileOk = ok;
+      event.fileData = std::move(data);
+      event.fileError = std::move(error);
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
     }
 
     void enqueueAsyncProcessMatchResult(std::uint64_t hostId, int callbackRef, bool matched) {
@@ -399,8 +586,8 @@ namespace scripting {
       event.hostId = hostId;
       event.callbackRef = callbackRef;
       event.processMatchResult = matched;
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
     }
 
     void enqueueAsyncHttpResult(
@@ -414,18 +601,39 @@ namespace scripting {
       event.httpStatus = status;
       event.httpBody = std::move(body);
       event.httpIsDownload = isDownload;
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
+    }
+
+    void enqueueSoundLoadResult(std::uint64_t hostId, int callbackRef, bool ok, std::string error) {
+      ScriptEvent event;
+      event.kind = ScriptEventKind::SoundLoadResult;
+      event.hostId = hostId;
+      event.callbackRef = callbackRef;
+      event.soundLoadOk = ok;
+      event.soundLoadError = std::move(error);
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
     }
 
     void enqueueColorPickerResult(std::uint64_t hostId, int callbackRef, std::optional<std::string> color) {
-      ScriptEvent event;
-      event.kind = ScriptEventKind::ColorPickerResult;
-      event.hostId = hostId;
-      event.callbackRef = callbackRef;
-      event.colorPickerResult = std::move(color);
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      enqueue({
+          .kind = ScriptEventKind::ColorPickerResult,
+          .hostId = hostId,
+          .callbackRef = callbackRef,
+          .colorPickerResult = std::move(color),
+          .budget = kCallBudget,
+      });
+    }
+
+    void enqueueUmbrielActionResult(std::uint64_t hostId, int callbackRef, std::optional<std::string> error) {
+      enqueue({
+          .kind = ScriptEventKind::UmbrielActionResult,
+          .hostId = hostId,
+          .callbackRef = callbackRef,
+          .umbrielActionError = std::move(error),
+          .budget = kCallBudget,
+      });
     }
 
     void enqueueStateWatchResult(int callbackRef, std::string json) {
@@ -433,8 +641,55 @@ namespace scripting {
       event.kind = ScriptEventKind::StateWatchResult;
       event.callbackRef = callbackRef;
       event.stateJson = std::move(json);
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
+    }
+
+    void enqueueIdleWatchResult(std::uint64_t hostId, int callbackRef, bool idle) {
+      ScriptEvent event;
+      event.kind = ScriptEventKind::IdleWatchResult;
+      event.hostId = hostId;
+      event.callbackRef = callbackRef;
+      event.idle = idle;
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
+    }
+
+    void enqueueNightLightWatchResult(std::uint64_t hostId, int callbackRef, scripting::ScriptNightLightState state) {
+      ScriptEvent event;
+      event.kind = ScriptEventKind::NightLightWatchResult;
+      event.hostId = hostId;
+      event.callbackRef = callbackRef;
+      event.nightLightState = std::move(state);
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
+    }
+
+    // A notification button click: calls the entry's onAction global by name, so it survives a hot reload.
+    bool enqueueNotificationAction(std::string functionName, ScriptArgs args, std::string activationToken) {
+      ScriptEvent event;
+      event.kind = ScriptEventKind::CallArgs;
+      event.functionName = std::move(functionName);
+      event.args = std::move(args);
+      event.snapshot.activationToken = std::move(activationToken);
+      event.hostOriginated = true;
+      event.budget = kCallBudget;
+      event.coalesceKey = event.functionName;
+      return enqueue(std::move(event));
+    }
+
+    bool enqueueCompositorEvent(
+        std::uint64_t hostId, int callbackRef, std::string_view compositorEvent,
+        std::shared_ptr<const compositors::CompositorEventPayload> data
+    ) {
+      ScriptEvent event;
+      event.kind = ScriptEventKind::CompositorEvent;
+      event.hostId = hostId;
+      event.callbackRef = callbackRef;
+      event.compositorEvent = std::string(compositorEvent);
+      event.compositorEventData = std::move(data);
+      event.budget = kCallBudget;
+      return enqueue(std::move(event));
     }
 
     void enqueueStreamLine(std::uint64_t hostId, int callbackRef, std::string line) {
@@ -443,8 +698,8 @@ namespace scripting {
       event.hostId = hostId;
       event.callbackRef = callbackRef;
       event.first = std::move(line);
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
     }
 
     void
@@ -456,8 +711,8 @@ namespace scripting {
       event.first = std::move(line);
       event.httpOk = ok;
       event.httpStatus = status;
-      event.budget = kCallbackBudget;
-      (void)enqueue(std::move(event));
+      event.budget = kCallBudget;
+      enqueue(std::move(event));
     }
 
     void drain() {
@@ -478,7 +733,7 @@ namespace scripting {
         }
 
         if (event.kind == ScriptEventKind::Stop) {
-          teardownHost(event.exitSignal, event.snapshot);
+          teardownHost(event.exitSignal, event.exitReason);
           {
             std::scoped_lock lock(mutex);
             queue.clear();
@@ -521,16 +776,26 @@ namespace scripting {
         if (event.hostId != host->hostId() || !host->hasAsyncCommandCallback(event.callbackRef)) {
           return std::nullopt;
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = host->callAsyncCommandCallback(event.callbackRef, event.commandResult, event.budget);
         return collectResult(event, "async command callback", ok);
+      }
+
+      if (event.kind == ScriptEventKind::AsyncFileResult) {
+        if (event.hostId != host->hostId() || !host->hasAsyncFileCallback(event.callbackRef)) {
+          return std::nullopt;
+        }
+        bindingContext.beginCallback();
+        const bool ok =
+            host->callAsyncFileCallback(event.callbackRef, event.fileOk, event.fileData, event.fileError, event.budget);
+        return collectResult(event, "async file callback", ok);
       }
 
       if (event.kind == ScriptEventKind::AsyncProcessMatchResult) {
         if (event.hostId != host->hostId() || !host->hasAsyncProcessMatchCallback(event.callbackRef)) {
           return std::nullopt;
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = host->callAsyncProcessMatchCallback(event.callbackRef, event.processMatchResult, event.budget);
         return collectResult(event, "process match callback", ok);
       }
@@ -539,7 +804,7 @@ namespace scripting {
         if (event.hostId != host->hostId() || !host->hasAsyncHttpCallback(event.callbackRef)) {
           return std::nullopt;
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = event.httpIsDownload
             ? host->callAsyncDownloadCallback(event.callbackRef, event.httpOk, event.budget)
             : host->callAsyncHttpCallback(
@@ -548,29 +813,77 @@ namespace scripting {
         return collectResult(event, "http callback", ok);
       }
 
+      if (event.kind == ScriptEventKind::SoundLoadResult) {
+        if (event.hostId != host->hostId() || !host->hasSoundLoadCallback(event.callbackRef)) {
+          return std::nullopt;
+        }
+        bindingContext.beginCallback();
+        const bool ok =
+            host->callSoundLoadCallback(event.callbackRef, event.soundLoadOk, event.soundLoadError, event.budget);
+        return collectResult(event, "sound load callback", ok);
+      }
+
       if (event.kind == ScriptEventKind::ColorPickerResult) {
         if (event.hostId != host->hostId() || !host->hasColorPickerCallback(event.callbackRef)) {
           return std::nullopt;
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = host->callColorPickerCallback(event.callbackRef, event.colorPickerResult, event.budget);
         return collectResult(event, "color picker callback", ok);
+      }
+
+      if (event.kind == ScriptEventKind::UmbrielActionResult) {
+        if (event.hostId != host->hostId() || !host->hasUmbrielActionCallback(event.callbackRef)) {
+          return std::nullopt;
+        }
+        bindingContext.beginCallback();
+        const bool ok = host->callUmbrielActionCallback(event.callbackRef, event.umbrielActionError, event.budget);
+        return collectResult(event, "umbriel action callback", ok);
       }
 
       if (event.kind == ScriptEventKind::StateWatchResult) {
         if (!host->hasStateWatchCallback(event.callbackRef)) {
           return std::nullopt;
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = host->callStateWatchCallback(event.callbackRef, event.stateJson, event.budget);
         return collectResult(event, "state watch callback", ok);
+      }
+
+      if (event.kind == ScriptEventKind::IdleWatchResult) {
+        if (event.hostId != host->hostId() || !host->hasIdleWatchCallback(event.callbackRef)) {
+          return std::nullopt;
+        }
+        bindingContext.beginCallback();
+        const bool ok = host->callIdleWatchCallback(event.callbackRef, event.idle, event.budget);
+        return collectResult(event, "idle watch callback", ok);
+      }
+
+      if (event.kind == ScriptEventKind::NightLightWatchResult) {
+        if (event.hostId != host->hostId() || !host->hasNightLightWatchCallback(event.callbackRef)) {
+          return std::nullopt;
+        }
+        bindingContext.beginCallback();
+        const bool ok = host->callNightLightWatchCallback(event.callbackRef, event.nightLightState, event.budget);
+        return collectResult(event, "night light watch callback", ok);
+      }
+
+      if (event.kind == ScriptEventKind::CompositorEvent) {
+        if (event.hostId != host->hostId() || !host->hasCompositorSubscriptionCallback(event.callbackRef)) {
+          return std::nullopt;
+        }
+        bindingContext.beginCallback();
+        const bool ok = host->callCompositorEventCallback(
+            event.callbackRef, event.compositorEvent, event.compositorEventData.get(), event.budget
+        );
+        return collectResult(event, "compositor event callback", ok);
       }
 
       if (event.kind == ScriptEventKind::StreamLine) {
         if (event.hostId != host->hostId() || !host->hasStreamCallback(event.callbackRef)) {
           return std::nullopt; // stale (reloaded host) or unregistered
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = host->callStreamCallback(event.callbackRef, event.first, event.budget);
         return collectResult(event, "stream callback", ok);
       }
@@ -579,7 +892,7 @@ namespace scripting {
         if (event.hostId != host->hostId() || !host->hasHttpStream(event.callbackRef)) {
           return std::nullopt; // stale (reloaded host) or stopped stream
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok = host->callHttpStreamLineCallback(event.callbackRef, event.first, event.budget);
         return collectResult(event, "http stream callback", ok);
       }
@@ -588,7 +901,7 @@ namespace scripting {
         if (event.hostId != host->hostId() || !host->hasHttpStream(event.callbackRef)) {
           return std::nullopt;
         }
-        bindingContext.beginCall(event.snapshot);
+        bindingContext.beginCallback();
         const bool ok =
             host->callHttpStreamCloseCallback(event.callbackRef, event.httpOk, event.httpStatus, event.budget);
         return collectResult(event, "http stream close callback", ok);
@@ -597,7 +910,9 @@ namespace scripting {
       if (event.kind == ScriptEventKind::SettingsChanged) {
         // Swap the live snapshot first, so getConfig() returns the new values
         // both inside onConfigChanged and on the next update().
-        settings = event.newSettings;
+        if (event.newSettings.has_value()) {
+          settings = *event.newSettings;
+        }
         if (!host->hasGlobal("onConfigChanged")) {
           return std::nullopt;
         }
@@ -606,7 +921,12 @@ namespace scripting {
         return collectResult(event, "onConfigChanged", ok);
       }
 
-      bindingContext.beginCall(event.snapshot);
+      if (event.hostOriginated) {
+        bindingContext.beginCallback();
+        bindingContext.snapshot.activationToken = event.snapshot.activationToken;
+      } else {
+        bindingContext.beginCall(event.snapshot);
+      }
       bool ok = false;
       switch (event.kind) {
       case ScriptEventKind::Update:
@@ -629,14 +949,33 @@ namespace scripting {
     }
 
     ScriptResult processLoad(const ScriptEvent& event) {
-      teardownHost(0, event.snapshot);
+      teardownHost(0, ScriptExitReason::Reload);
+      // The host requires a canonical entry id. Refuse the load loudly here rather than
+      // letting the constructor throw on a worker thread.
+      if (!isValidPluginEntryId(runtimeName)) {
+        kLog.error("refusing to load '{}': not a canonical author/plugin:entry id", runtimeName);
+        ScriptResult failed;
+        failed.generation = generation;
+        failed.ok = false;
+        failed.error = "invalid entry id";
+        failed.unhealthy = true;
+        return failed;
+      }
 
-      host = std::make_unique<LuauHost>(scriptApi);
+      host = std::make_unique<LuauHost>(scriptApi, runtimeName);
+      reportedModuleCount = 0;
+      {
+        std::scoped_lock lock(mutex);
+        settingDependencies.clear();
+      }
       bindingContext.settings = &settings;
       bindingContext.host = host.get();
       bindingContext.ownerId = runtimeName;
       host->setPluginDir(pluginDir);
-      host->setPluginId(runtimeName.substr(0, runtimeName.find(':')));
+      host->setSettingReadRecorder([this](std::string_view path) {
+        std::scoped_lock lock(mutex);
+        settingDependencies.emplace(path);
+      });
       host->loadTranslations();
       host->setHttpClient(httpClient);
       host->setScriptContext(&bindingContext);
@@ -645,7 +984,7 @@ namespace scripting {
       std::weak_ptr<State> weak = shared_from_this();
       const std::string pluginId = runtimeName.substr(0, runtimeName.find(':'));
       const std::uint64_t token = stateToken;
-      host->setStateWatchHandler([weak, pluginId, token](std::string key, int callbackRef) {
+      host->setStateWatchHandler([weak, pluginId, token](const std::string& key, int callbackRef) {
         PluginStateStore::instance().watch(pluginId, key, token, [weak, callbackRef](const std::string& json) {
           if (auto state = weak.lock()) {
             state->enqueueStateWatchResult(callbackRef, json);
@@ -657,6 +996,13 @@ namespace scripting {
           state->enqueueAsyncResult(hostId, callbackRef, std::move(result));
         }
       });
+      host->setAsyncFileResultHandler(
+          [weak](std::uint64_t hostId, int callbackRef, bool ok, std::string data, std::string error) {
+            if (auto state = weak.lock()) {
+              state->enqueueAsyncFileResult(hostId, callbackRef, ok, std::move(data), std::move(error));
+            }
+          }
+      );
       host->setAsyncProcessMatchResultHandler([weak](std::uint64_t hostId, int callbackRef, bool matched) {
         if (auto state = weak.lock()) {
           state->enqueueAsyncProcessMatchResult(hostId, callbackRef, matched);
@@ -673,6 +1019,13 @@ namespace scripting {
           [weak](std::uint64_t hostId, int callbackRef, std::optional<std::string> color) {
             if (auto state = weak.lock()) {
               state->enqueueColorPickerResult(hostId, callbackRef, std::move(color));
+            }
+          }
+      );
+      host->setUmbrielActionResultHandler(
+          [weak](std::uint64_t hostId, int callbackRef, std::optional<std::string> error) {
+            if (auto state = weak.lock()) {
+              state->enqueueUmbrielActionResult(hostId, callbackRef, std::move(error));
             }
           }
       );
@@ -699,15 +1052,18 @@ namespace scripting {
       }
       bool ok = host->loadString(event.chunkName, event.source) && host->run();
       mergeResult(result, collectResult(event, "load", ok));
+      // A load with no modules must still publish an empty set, so a watcher drops
+      // the dependencies of the previous revision.
+      result.modulePathsKnown = true;
 
       if (ok) {
         ScriptEvent updateEvent = event;
         updateEvent.kind = ScriptEventKind::Update;
         updateEvent.functionName = "update";
-        updateEvent.budget = kUpdateBudget;
+        updateEvent.budget = kCallBudget;
         if (host->hasGlobal("update")) {
           bindingContext.beginCall(event.snapshot);
-          ok = host->callGlobalWithBudget("update", kUpdateBudget);
+          ok = host->callGlobalWithBudget("update", kCallBudget);
           mergeResult(result, collectResult(updateEvent, "update", ok));
         }
       }
@@ -717,6 +1073,8 @@ namespace scripting {
       const bool onActivatePresent = host != nullptr && host->hasGlobal("onActivate");
       const bool onConfigChangedPresent = host != nullptr && host->hasGlobal("onConfigChanged");
       const bool onScrollPresent = host != nullptr && host->hasGlobal("onScroll");
+      const bool onKeyPresent = host != nullptr && host->hasGlobal("onKey");
+      const bool updatePresent = host != nullptr && host->hasGlobal("update");
       {
         std::scoped_lock lock(mutex);
         hasOnIpc = result.hasOnIpc;
@@ -727,17 +1085,35 @@ namespace scripting {
         hasOnConfigChangedKnown = true;
         hasOnScroll = onScrollPresent;
         hasOnScrollKnown = true;
+        hasOnKey = onKeyPresent;
+        hasOnKeyKnown = true;
+        hasUpdate = updatePresent;
+        hasUpdateKnown = true;
       }
       return result;
     }
 
-    void teardownHost(int signal, const ScriptSnapshot& snapshot) {
+    void teardownHost(int signal, ScriptExitReason exitReason = ScriptExitReason::Reload) {
       // Prevent old or newly registered watchers from outliving this VM.
       PluginStateStore::instance().removeWatchers(stateToken);
       if (host != nullptr && host->hasGlobal("onExit")) {
-        bindingContext.beginCall(snapshot);
-        const ScriptArgs args{static_cast<double>(signal)};
-        (void)host->callGlobalWithArgsAndBudget("onExit", args, kCallbackBudget);
+        bindingContext.beginCallback();
+        const char* reason = "reload";
+        switch (exitReason) {
+        case ScriptExitReason::Reload:
+          break;
+        case ScriptExitReason::Disable:
+          reason = "disable";
+          break;
+        case ScriptExitReason::Uninstall:
+          reason = "uninstall";
+          break;
+        case ScriptExitReason::Shutdown:
+          reason = "shutdown";
+          break;
+        }
+        const ScriptArgs args{static_cast<double>(signal), std::string(reason)};
+        host->callGlobalWithArgsAndBudget("onExit", args, kCallBudget);
       }
       PluginStateStore::instance().removeWatchers(stateToken);
       host.reset();
@@ -751,9 +1127,25 @@ namespace scripting {
       result.timedOut = host != nullptr && host->lastCallTimedOut();
       result.patch = bindingContext.patch;
       result.sideEffects = bindingContext.sideEffects;
+      result.contextMenuRequest = bindingContext.contextMenuRequest;
       result.hasOnIpcKnown = false;
       if (!ok) {
-        result.error = result.timedOut ? "script execution timed out" : "script callback failed";
+        // The VM's own message names the failing chunk and line, which for a bad
+        // require() is the whole diagnosis.
+        result.error = "script callback failed";
+        if (result.timedOut) {
+          result.error = "script callback exceeded its CPU budget";
+        } else if (host != nullptr && !host->lastError().empty()) {
+          result.error = host->lastError();
+        }
+      }
+
+      // require() can pull in a module from any callback, not just the load chunk,
+      // so the dependency set is republished whenever it grows.
+      if (host != nullptr && host->loadedModuleCount() != reportedModuleCount) {
+        reportedModuleCount = host->loadedModuleCount();
+        result.modulePathsKnown = true;
+        result.modulePaths = host->loadedModulePaths();
       }
 
       if (result.patch.updateIntervalMs.has_value()) {
@@ -766,8 +1158,8 @@ namespace scripting {
     }
 
     // Health verdict for a finished call. Two independent budgets feed `unhealthy`:
-    // repeated timeouts (a script that won't return) and repeated hard errors (a
-    // script that keeps throwing — including hitting the VM memory ceiling). When
+    // repeated CPU-budget overruns (a script that won't yield) and repeated hard
+    // errors (a script that keeps throwing, including hitting the VM memory ceiling). When
     // either trips, the runtime is auto-disabled (enqueue() drops further events
     // until reload) and the user is notified once.
     void updateHealth(ScriptResult& result) {
@@ -819,7 +1211,7 @@ namespace scripting {
 
     void postResult(ScriptResult result) {
       auto self = shared_from_this();
-      DeferredCall::callLater([self, result = std::move(result)]() mutable { self->deliverResult(std::move(result)); });
+      DeferredCall::callLater([self, result = std::move(result)] mutable { self->deliverResult(std::move(result)); });
     }
 
     void deliverResult(ScriptResult result) {
@@ -840,13 +1232,17 @@ namespace scripting {
         if (result.hasOnIpcKnown) {
           replayState.hasOnIpc = result.hasOnIpc;
         }
+        if (result.modulePathsKnown) {
+          replayState.modulePathsKnown = true;
+          replayState.modulePaths = result.modulePaths;
+        }
         replayState.unhealthy = result.unhealthy;
         replayState.ok = replayState.ok && result.ok;
         replayState.timedOut = replayState.timedOut || result.timedOut;
         replayState.error = result.error;
         replayState.callbackName = result.callbackName;
         replayState.sideEffects.clear();
-        replayStateReady = !replayState.patch.empty() || replayState.hasOnIpcKnown;
+        replayStateReady = !replayState.patch.empty() || replayState.hasOnIpcKnown || replayState.modulePathsKnown;
 
         callbacks.reserve(subscribers.size());
         for (const auto& [id, callback] : subscribers) {
@@ -855,7 +1251,59 @@ namespace scripting {
         }
       }
 
-      dispatchSideEffects(result.sideEffects, clipboard, scriptApi, togglePanelCallback);
+      std::weak_ptr<State> weak = weak_from_this();
+      dispatchSideEffects(
+          result.sideEffects, clipboard, scriptApi, togglePanelCallback,
+          [weak](std::uint64_t hostId, int callbackRef, bool ok, std::string error) {
+            if (auto state = weak.lock()) {
+              state->enqueueSoundLoadResult(hostId, callbackRef, ok, std::move(error));
+            }
+          },
+          [weak](std::uint64_t hostId, int callbackRef) {
+            return [weak, hostId, callbackRef](bool idle) {
+              if (auto state = weak.lock()) {
+                state->enqueueIdleWatchResult(hostId, callbackRef, idle);
+              }
+            };
+          },
+          [weak](std::uint64_t hostId, int callbackRef) {
+            return [weak, hostId, callbackRef](scripting::ScriptNightLightState state) {
+              if (auto runtimeState = weak.lock()) {
+                runtimeState->enqueueNightLightWatchResult(hostId, callbackRef, std::move(state));
+              }
+            };
+          },
+          [weak](std::uint64_t hostId, int callbackRef) {
+            return [weak, hostId, callbackRef](
+                       std::string_view compositorEvent, std::shared_ptr<const compositors::CompositorEventPayload> data
+                   ) {
+              // A runtime that is already gone has nothing to resync; its subscriptions are released with the host.
+              auto runtimeState = weak.lock();
+              return runtimeState == nullptr
+                  || runtimeState->enqueueCompositorEvent(hostId, callbackRef, compositorEvent, std::move(data));
+            };
+          },
+          [weak](std::string onAction, std::optional<ScriptArg> context) -> InternalNotificationActionHandler {
+            return [weak, onAction = std::move(onAction),
+                    context = std::move(context)](const std::string& actionKey, const std::string& activationToken) {
+              auto runtimeState = weak.lock();
+              if (runtimeState == nullptr) {
+                return; // runtime stopped or plugin disabled: the click does nothing
+              }
+              ScriptArgs args{actionKey};
+              if (context.has_value()) {
+                args.push_back(*context);
+              }
+              (void)runtimeState->enqueueNotificationAction(onAction, std::move(args), activationToken);
+            };
+          }
+      );
+      for (const auto& effect : result.sideEffects) {
+        if (effect.kind == ScriptSideEffectKind::CopyToClipboard) {
+          result.copiedToClipboard = true;
+          break;
+        }
+      }
       result.sideEffects.clear();
 
       for (auto& callback : callbacks) {
@@ -866,6 +1314,24 @@ namespace scripting {
     }
   };
 
+  PluginExitReasonScope::PluginExitReasonScope(std::string_view pluginId, ScriptExitReason reason)
+      : m_pluginId(pluginId) {
+    std::scoped_lock lock(g_pluginExitReasonsMutex);
+    if (const auto it = g_pluginExitReasons.find(m_pluginId); it != g_pluginExitReasons.end()) {
+      m_previous = it->second;
+    }
+    g_pluginExitReasons[m_pluginId] = reason;
+  }
+
+  PluginExitReasonScope::~PluginExitReasonScope() {
+    std::scoped_lock lock(g_pluginExitReasonsMutex);
+    if (m_previous.has_value()) {
+      g_pluginExitReasons[m_pluginId] = *m_previous;
+    } else {
+      g_pluginExitReasons.erase(m_pluginId);
+    }
+  }
+
   ScriptRuntime::ScriptRuntime(
       std::string runtimeName, ScriptSettings settings, ScriptApiContext& api, std::filesystem::path pluginDir,
       HttpClient* httpClient, ClipboardService* clipboard, TogglePanelCallback togglePanelCallback
@@ -875,9 +1341,23 @@ namespace scripting {
                 std::move(runtimeName), std::move(settings), api, std::move(pluginDir), httpClient, clipboard,
                 std::move(togglePanelCallback)
             )
-        ) {}
+        ) {
+    std::weak_ptr<State> weak = m_state;
+    m_state->configListenerId = api.addConfigSnapshotListener(
+        [weak](const std::shared_ptr<const toml::table>& previous, const std::shared_ptr<const toml::table>& current) {
+          if (auto state = weak.lock()) {
+            state->onConfigSnapshotChanged(previous, current);
+          }
+        }
+    );
+  }
 
-  ScriptRuntime::~ScriptRuntime() { stop(); }
+  ScriptRuntime::~ScriptRuntime() {
+    if (m_state != nullptr) {
+      m_state->scriptApi.removeConfigSnapshotListener(m_state->configListenerId);
+    }
+    stop();
+  }
 
   ScriptRuntime::SubscriberId ScriptRuntime::subscribe(ScriptResultCallback callback) {
     return m_state != nullptr ? m_state->subscribe(std::move(callback)) : 0;
@@ -889,9 +1369,15 @@ namespace scripting {
     }
   }
 
-  void ScriptRuntime::stop() {
+  void ScriptRuntime::stop(ScriptExitReason exitReason) {
     if (m_state != nullptr) {
-      m_state->stop(g_shutdownSignal.load(std::memory_order_relaxed));
+      const int signal = g_shutdownSignal.load(std::memory_order_relaxed);
+      if (signal != 0) {
+        exitReason = ScriptExitReason::Shutdown;
+      } else if (exitReason == ScriptExitReason::Reload) {
+        exitReason = pluginExitReasonFor(m_state->runtimeName).value_or(ScriptExitReason::Reload);
+      }
+      m_state->stop(signal, exitReason);
     }
   }
 
@@ -907,13 +1393,18 @@ namespace scripting {
     if (m_state == nullptr) {
       return;
     }
+    {
+      std::scoped_lock lock(m_state->mutex);
+      m_state->lastChunkName = chunkName;
+      m_state->lastSource = source;
+    }
     ScriptEvent event;
     event.kind = ScriptEventKind::Reload;
     event.chunkName = std::move(chunkName);
     event.source = std::move(source);
     event.snapshot = std::move(snapshot);
     event.budget = kLoadBudget;
-    (void)m_state->enqueue(std::move(event));
+    m_state->enqueue(std::move(event));
   }
 
   bool ScriptRuntime::enqueueUpdate(ScriptSnapshot snapshot) {
@@ -921,7 +1412,7 @@ namespace scripting {
     event.kind = ScriptEventKind::Update;
     event.functionName = "update";
     event.snapshot = std::move(snapshot);
-    event.budget = kUpdateBudget;
+    event.budget = kCallBudget;
     return m_state != nullptr && m_state->enqueue(std::move(event));
   }
 
@@ -930,7 +1421,7 @@ namespace scripting {
     event.kind = ScriptEventKind::Call;
     event.functionName = std::move(functionName);
     event.snapshot = std::move(snapshot);
-    event.budget = kCallbackBudget;
+    event.budget = kCallBudget;
     return m_state != nullptr && m_state->enqueue(std::move(event));
   }
 
@@ -942,8 +1433,9 @@ namespace scripting {
     event.functionName = std::move(functionName);
     event.args = std::move(args);
     event.snapshot = std::move(snapshot);
-    event.budget = kCallbackBudget;
+    event.budget = kCallBudget;
     event.coalesce = options.coalesce;
+    event.coalesceKey = options.coalesceKey.empty() ? event.functionName : std::move(options.coalesceKey);
     event.droppable = options.droppable;
     return m_state != nullptr && m_state->enqueue(std::move(event));
   }
@@ -955,28 +1447,23 @@ namespace scripting {
   }
 
   bool ScriptRuntime::enqueueCallStrings(
-      std::string functionName, std::string first, std::string second, ScriptSnapshot snapshot, bool coalesce
+      std::string functionName, std::string first, std::string second, ScriptSnapshot snapshot, bool coalesce,
+      std::string coalesceKey
   ) {
     return enqueueCallArgs(
-        std::move(functionName), {std::move(first), std::move(second)}, std::move(snapshot), {.coalesce = coalesce}
+        std::move(functionName), {std::move(first), std::move(second)}, std::move(snapshot),
+        {.coalesce = coalesce, .coalesceKey = std::move(coalesceKey)}
     );
   }
 
-  bool ScriptRuntime::enqueueAsyncCommandResult(std::uint64_t hostId, int callbackRef, process::RunResult result) {
-    if (m_state == nullptr) {
-      return false;
-    }
-    m_state->enqueueAsyncResult(hostId, callbackRef, std::move(result));
-    return true;
-  }
-
   bool ScriptRuntime::enqueueSettingsChanged(ScriptSettings newSettings, ScriptSnapshot snapshot) {
-    ScriptEvent event;
-    event.kind = ScriptEventKind::SettingsChanged;
-    event.newSettings = std::move(newSettings);
-    event.snapshot = std::move(snapshot);
-    event.budget = kCallbackBudget;
-    return m_state != nullptr && m_state->enqueue(std::move(event));
+    return m_state != nullptr
+        && m_state->enqueue({
+            .kind = ScriptEventKind::SettingsChanged,
+            .newSettings = std::move(newSettings),
+            .snapshot = std::move(snapshot),
+            .budget = kCallBudget,
+        });
   }
 
   bool ScriptRuntime::hasOnIpc() const {
@@ -1009,6 +1496,22 @@ namespace scripting {
     }
     std::scoped_lock lock(m_state->mutex);
     return m_state->hasOnScrollKnown && m_state->hasOnScroll;
+  }
+
+  bool ScriptRuntime::hasOnKey() const {
+    if (m_state == nullptr) {
+      return false;
+    }
+    std::scoped_lock lock(m_state->mutex);
+    return m_state->hasOnKeyKnown && m_state->hasOnKey;
+  }
+
+  bool ScriptRuntime::loadedWithoutUpdate() const {
+    if (m_state == nullptr) {
+      return false;
+    }
+    std::scoped_lock lock(m_state->mutex);
+    return m_state->hasUpdateKnown && !m_state->hasUpdate;
   }
 
   bool ScriptRuntime::unhealthy() const {

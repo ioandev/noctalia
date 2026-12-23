@@ -4,6 +4,7 @@
 #include "i18n/i18n.h"
 #include "notification/notifications.h"
 #include "scripting/plugin_runtime_context.h"
+#include "ui/builders.h"
 #include "ui/controls/flex.h"
 
 #include <cstdlib>
@@ -31,7 +32,7 @@ namespace {
 
 PluginDesktopWidget::PluginDesktopWidget(scripting::PluginRuntimeContext context, std::string outputName)
     : m_entryId(std::move(context.entryId)), m_sourcePath(std::move(context.sourcePath)),
-      m_pluginDir(m_sourcePath.parent_path()), m_outputName(std::move(outputName)), m_scriptApi(context.scriptApi),
+      m_pluginDir(std::move(context.pluginDir)), m_outputName(std::move(outputName)), m_scriptApi(context.scriptApi),
       m_settings(std::move(context.settings)), m_fileWatcher(context.fileWatcher), m_httpClient(context.httpClient),
       m_clipboard(context.clipboard) {
   scripting::PluginIpcRouter::instance().registerEndpoint(this);
@@ -52,7 +53,7 @@ PluginDesktopWidget::~PluginDesktopWidget() {
 }
 
 void PluginDesktopWidget::create() {
-  auto flex = std::make_unique<Flex>();
+  auto flex = ui::column({});
   flex->setDirection(FlexDirection::Vertical);
   m_flex = flex.get();
   setRoot(std::move(flex));
@@ -60,7 +61,7 @@ void PluginDesktopWidget::create() {
   m_reconciler.setCallbackSink([this](const ui::UiTreeReconciler::ControlCallback& callback) {
     if (m_runtime != nullptr) {
       (void)m_runtime->enqueueCallStrings(
-          callback.fn, callback.arg1, callback.arg2, makeScriptSnapshot(), callback.coalesce
+          callback.fn, callback.arg1, callback.arg2, makeScriptSnapshot(), callback.coalesce, callback.coalesceKey
       );
     }
   });
@@ -86,7 +87,10 @@ void PluginDesktopWidget::create() {
     if (token == nullptr || !*token) {
       return;
     }
-    handleScriptResult(std::move(result));
+    if (result.modulePathsKnown) {
+      m_scriptWatcher.setModulePaths(result.modulePaths);
+    }
+    handleScriptResult(result);
   });
 
   m_runtime->start(m_sourcePath.string(), std::move(source), makeScriptSnapshot());
@@ -100,7 +104,7 @@ void PluginDesktopWidget::doLayout(Renderer& renderer) {
   }
   if (m_tree.has_value()) {
     m_reconciler.setScale(contentScale());
-    (void)m_reconciler.reconcile(*m_flex, *m_tree, renderer);
+    m_reconciler.reconcile(*m_flex, *m_tree, renderer);
     m_treeDirty = false;
   }
   m_flex->layout(renderer);
@@ -122,7 +126,7 @@ void PluginDesktopWidget::onFrameTick(float deltaMs, Renderer& renderer) {
   }
   // Coalesced like onAudioSpectrum: a slow script only ever sees the latest frame.
   (void)m_runtime->enqueueCallStrings(
-      "onFrameTick", std::format("{:.3f}", deltaMs), {}, makeScriptSnapshot(), /*coalesce=*/true
+      "onFrameTick", std::format("{:.3F}", deltaMs), {}, makeScriptSnapshot(), /*coalesce=*/true
   );
   requestRedraw(); // keep the frame loop alive while animating
 }
@@ -130,20 +134,21 @@ void PluginDesktopWidget::onFrameTick(float deltaMs, Renderer& renderer) {
 PluginDesktopWidget::DispatchResult PluginDesktopWidget::dispatchIpc(
     std::string_view event, std::string_view payload, const scripting::ScriptSnapshot& snapshot
 ) {
-  (void)snapshot;
   if (m_runtime == nullptr) {
     return DispatchResult::MissingHost;
   }
   if (m_hasOnIpcKnown && !m_hasOnIpc) {
     return DispatchResult::MissingCallback;
   }
-  if (!m_runtime->enqueueCallStrings("onIpc", std::string(event), std::string(payload), makeScriptSnapshot())) {
+  auto ipcSnapshot = makeScriptSnapshot();
+  ipcSnapshot.focusedOutputName = snapshot.focusedOutputName;
+  if (!m_runtime->enqueueCallStrings("onIpc", std::string(event), std::string(payload), std::move(ipcSnapshot))) {
     return DispatchResult::Failed;
   }
   return DispatchResult::Handled;
 }
 
-void PluginDesktopWidget::handleScriptResult(scripting::ScriptResult result) {
+void PluginDesktopWidget::handleScriptResult(const scripting::ScriptResult& result) {
   if (result.hasOnIpcKnown) {
     m_hasOnIpc = result.hasOnIpc;
     m_hasOnIpcKnown = true;
@@ -151,6 +156,7 @@ void PluginDesktopWidget::handleScriptResult(scripting::ScriptResult result) {
 
   if (result.unhealthy) {
     m_updateTimer.stop();
+    m_needsFrameTick = false;
     kLog.warn("plugin desktop widget '{}' disabled after repeated timeouts", m_entryId);
   }
 
@@ -165,6 +171,10 @@ void PluginDesktopWidget::handleScriptResult(scripting::ScriptResult result) {
       requestFrameTick();
     }
   }
+  if (patch.visible.has_value() && *patch.visible != m_scriptVisible) {
+    m_scriptVisible = *patch.visible;
+    applyVisibility();
+  }
   if (patch.updateIntervalMs.has_value()) {
     m_updateIntervalMs = std::max(16, *patch.updateIntervalMs);
     startUpdateTimer();
@@ -174,6 +184,17 @@ void PluginDesktopWidget::handleScriptResult(scripting::ScriptResult result) {
     m_treeDirty = true;
     requestLayout();
   }
+}
+
+void PluginDesktopWidget::applyVisibility() {
+  Node* node = presentationRoot();
+  if (node == nullptr) {
+    return;
+  }
+  // Hiding keeps the content laid out, so the widget keeps its place and size while hidden.
+  node->setOpacity(m_scriptVisible ? 1.0F : 0.0F);
+  node->setVisible(m_scriptVisible);
+  requestLayout();
 }
 
 scripting::ScriptSnapshot PluginDesktopWidget::makeScriptSnapshot() const {
@@ -211,19 +232,10 @@ void PluginDesktopWidget::startUpdateTimer() {
 }
 
 void PluginDesktopWidget::setupScriptWatch() {
-  if (m_sourcePath.empty() || m_fileWatcher == nullptr) {
-    return;
-  }
-  m_watchId = m_fileWatcher->watch(m_sourcePath, [this] { reloadScript(); }, FileWatcher::WatchTrigger::WriteCompleted);
+  m_scriptWatcher.start(m_fileWatcher, m_sourcePath, [this] { reloadScript(); });
 }
 
-void PluginDesktopWidget::teardownScriptWatch() {
-  if (m_watchId == 0 || m_fileWatcher == nullptr) {
-    return;
-  }
-  m_fileWatcher->unwatch(m_watchId);
-  m_watchId = 0;
-}
+void PluginDesktopWidget::teardownScriptWatch() { m_scriptWatcher.stop(); }
 
 void PluginDesktopWidget::reloadScript() {
   std::string source = readFile(m_sourcePath);
@@ -238,6 +250,8 @@ void PluginDesktopWidget::reloadScript() {
   // them. The current tree stays visible until the new render() lands.
   m_wantsSecondTicks = false;
   m_needsFrameTick = false;
+  m_scriptVisible = true;
+  applyVisibility();
   m_updateIntervalMs = kDefaultUpdateIntervalMs;
   m_hasOnIpc = false;
   m_hasOnIpcKnown = false;

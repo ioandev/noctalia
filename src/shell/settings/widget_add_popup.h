@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ui/controls/search_picker.h"
-#include "ui/dialogs/dialog_popup_host.h"
+#include "shell/controls/search_picker.h"
+#include "shell/dialogs/dialog_popup_host.h"
 #include "ui/popup_parent.h"
 
 #include <functional>
@@ -32,7 +32,7 @@ namespace settings {
     XdgPopupParent parent;
     std::vector<std::string> lanePath;
     const Config& config;
-    float scale = 1.0f;
+    float scale = 1.0F;
   };
 
   class WidgetAddPopup final : public DialogPopupHost {
@@ -43,7 +43,7 @@ namespace settings {
     )>;
 
     WidgetAddPopup() = default;
-    ~WidgetAddPopup();
+    ~WidgetAddPopup() override;
 
     void initialize(WaylandConnection& wayland, ConfigService& config, RenderContext& renderContext);
 
@@ -53,25 +53,18 @@ namespace settings {
     void open(WidgetAddPopupRequest request);
     void close();
 
-    [[nodiscard]] bool isOpen() const noexcept;
-    [[nodiscard]] bool onPointerEvent(const PointerEvent& event);
-    void onKeyboardEvent(const KeyboardEvent& event);
-    [[nodiscard]] wl_surface* wlSurface() const noexcept;
-    void requestLayout();
-    void requestRedraw();
-
   protected:
     void populateContent(Node* contentParent, std::uint32_t width, std::uint32_t height) override;
     void layoutSheet(float contentWidth, float contentHeight) override;
     void cancelToFacade() override;
-    [[nodiscard]] InputArea* initialFocusArea() override;
+    InputArea* initialFocusArea() override;
     void onSheetClose() override;
 
   private:
     std::vector<SearchPickerOption> m_normalOptions;
     std::vector<SearchPickerOption> m_instanceOptions;
     std::unordered_set<std::string> m_pluginEntries; // picker values that are plugin entry ids (one-click add)
-    float m_scale = 1.0f;
+    float m_scale = 1.0F;
     const Config* m_config = nullptr;
     std::vector<std::string> m_lanePath;
     Flex* m_root = nullptr;
@@ -89,10 +82,10 @@ namespace settings {
     void beginCreateFlow(const SearchPickerOption& option);
     void finishCreateFlow();
     void reopenForCurrentMode();
-    [[nodiscard]] std::string instanceFormTitle() const;
-    [[nodiscard]] std::pair<float, float> popupSize() const;
-    [[nodiscard]] std::string suggestedInstanceId(std::string_view type) const;
-    [[nodiscard]] bool canCreateInstanceId(std::string_view id) const;
+    std::string instanceFormTitle() const;
+    std::pair<float, float> popupSize() const;
+    std::string suggestedInstanceId(std::string_view type) const;
+    bool canCreateInstanceId(std::string_view id) const;
 
     XdgPopupParent m_parent;
     bool m_internalReopen = false;

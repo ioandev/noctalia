@@ -1,8 +1,7 @@
 #pragma once
 
-#include "render/core/cached_layer.h"
-#include "render/wallpaper_renderer.h"
-#include "wayland/layer_surface.h"
+#include "shell/backdrop/wallpaper_renderer.h"
+#include "shell/wayland/layer_surface.h"
 
 #include <cstdint>
 
@@ -11,7 +10,6 @@ class GlSharedContext;
 class BackdropSurface : public LayerSurface {
 public:
   using LayerSurface::LayerSurface;
-  ~BackdropSurface() override;
 
   void setSharedGl(GlSharedContext* shared) noexcept { m_shared = shared; }
   void setBlurIntensity(float v) noexcept;
@@ -23,7 +21,7 @@ public:
   void restoreAfterGraphicsReset();
   void finishGraphicsResetRecovery() noexcept;
 
-  [[nodiscard]] WallpaperRenderer* wallpaperRenderer() noexcept { return &m_wallpaperRenderer; }
+  WallpaperRenderer* wallpaperRenderer() noexcept { return &m_wallpaperRenderer; }
 
 protected:
   bool createWlSurface() override;
@@ -33,15 +31,15 @@ protected:
 
 private:
   WallpaperRenderer m_wallpaperRenderer;
-  CachedLayer m_layer;
+  bool m_contentDirty = true;
 
   std::uint32_t m_bufW = 0;
   std::uint32_t m_bufH = 0;
 
   GlSharedContext* m_shared = nullptr;
-  float m_blurIntensity = 0.5f;
-  float m_tintIntensity = 0.3f;
-  float m_tintR = 0.0f;
-  float m_tintG = 0.0f;
-  float m_tintB = 0.0f;
+  float m_blurIntensity = 0.5F;
+  float m_tintIntensity = 0.3F;
+  float m_tintR = 0.0F;
+  float m_tintG = 0.0F;
+  float m_tintB = 0.0F;
 };

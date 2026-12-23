@@ -6,8 +6,10 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 class Box;
+class Button;
 class Flex;
 class InputArea;
 class Glyph;
@@ -15,12 +17,13 @@ class Image;
 class Label;
 class Renderer;
 class ScreenTimeService;
+class ConfigService;
 class ScrollView;
 class Segmented;
 
 class ScreenTimeTab : public Tab {
 public:
-  explicit ScreenTimeTab(ScreenTimeService* screenTime);
+  ScreenTimeTab(ScreenTimeService* screenTime, ConfigService* config);
 
   std::unique_ptr<Flex> create() override;
   void onClose() override;
@@ -40,22 +43,31 @@ private:
   void cancelRangeSlide();
   void syncEnabledUi();
   void syncDayLabelHover();
-  [[nodiscard]] std::string resolveIconPath(const std::string& appKey) const;
+  void openDayDetail(std::size_t bucketIndex);
+  void clearDayDetail();
+  std::string resolveIconPath(const std::string& appKey) const;
 
   ScreenTimeService* m_screenTime = nullptr;
+  ConfigService* m_config = nullptr;
+  Signal<>::ScopedConnection m_appIconColorizeConn;
   bool m_active = false;
   int m_rangeDays = 1;
+  std::string m_detailDayKey;
+  std::vector<std::string> m_bucketDayKeys;
   std::string m_lastSnapshotKey;
   int m_rangeSlideDirection = 0;
   int m_pendingRangeDays = 1;
   bool m_startRangeSlideIn = false;
   AnimationManager::Id m_rangeSlideAnimId = 0;
-  float m_scrollBaseX = 0.0f;
-  float m_scrollBaseY = 0.0f;
+  float m_scrollBaseX = 0.0F;
+  float m_scrollBaseY = 0.0F;
 
   Flex* m_root = nullptr;
   Flex* m_usageCard = nullptr;
+  Flex* m_detailBar = nullptr;
   Label* m_disabledLabel = nullptr;
+  Label* m_detailTitle = nullptr;
+  Button* m_detailBackButton = nullptr;
   Segmented* m_rangePicker = nullptr;
   ScrollView* m_scroll = nullptr;
   Flex* m_chartPlotRow = nullptr;
@@ -75,6 +87,7 @@ private:
     Flex* plotColumn = nullptr;
     Box* track = nullptr;
     Label* label = nullptr;
+    InputArea* labelHit = nullptr;
     Flex* labelCell = nullptr;
     std::array<InputArea*, kMaxChartSeries> segmentHits{};
     std::array<Box*, kMaxChartSeries> segments{};
@@ -94,7 +107,7 @@ private:
     Flex* barHost = nullptr;
     Box* barTrack = nullptr;
     Box* barFill = nullptr;
-    float barFillRatio = 0.0f;
+    float barFillRatio = 0.0F;
     std::string iconPath;
   };
   std::array<AppRowWidgets, kMaxAppRows> m_appRows{};

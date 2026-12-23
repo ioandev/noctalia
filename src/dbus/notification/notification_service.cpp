@@ -4,11 +4,19 @@
 #include "core/log.h"
 #include "dbus/session_bus.h"
 #include "i18n/i18n.h"
+#include "net/uri.h"
 #include "notification/notification_manager.h"
+#include "render/core/image_decoder.h"
+#include "util/file_utils.h"
 #include "util/string_utils.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <sdbus-c++/Error.h>
+#include <sdbus-c++/Types.h>
+#include <string>
 #include <tuple>
+#include <unistd.h>
 
 namespace {
   constexpr Logger kLog("notification");
@@ -17,6 +25,8 @@ namespace {
 static const sdbus::ServiceName kBusName{notification_dbus::kFreedesktopNotificationsBusName};
 static const sdbus::ObjectPath kObjectPath{"/org/freedesktop/Notifications"};
 static constexpr auto kInterface = "org.freedesktop.Notifications";
+static constexpr auto kSignalNotificationReplied = "NotificationReplied";
+static constexpr auto kSignalActivationToken = "ActivationToken";
 
 namespace {
 
@@ -37,7 +47,7 @@ namespace {
     return sdbus::createProxy(connection, kDbusBusName, kDbusObjectPath);
   }
 
-  [[nodiscard]] uint32_t notificationNameRequestFlags() {
+  uint32_t notificationNameRequestFlags() {
     if (compositors::isKde()) {
       return kNameFlagAllowReplacement | kNameFlagReplaceExisting | kNameFlagDoNotQueue;
     }
@@ -106,17 +116,17 @@ NotificationService::NotificationService(SessionBus& bus, NotificationManager& m
                   return onNotify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout);
                 }),
 
-            sdbus::registerMethod("GetCapabilities").withOutputParamNames("capabilities").implementedAs([this]() {
+            sdbus::registerMethod("GetCapabilities").withOutputParamNames("capabilities").implementedAs([this] {
               return onGetCapabilities();
             }),
 
             sdbus::registerMethod("GetNotifications")
                 .withOutputParamNames("active_notifications")
-                .implementedAs([this]() { return onGetNotifications(); }),
+                .implementedAs([this] { return onGetNotifications(); }),
 
             sdbus::registerMethod("GetServerInformation")
                 .withOutputParamNames("name", "vendor", "version", "spec_version")
-                .implementedAs([this]() { return onGetServerInformation(); }),
+                .implementedAs([this] { return onGetServerInformation(); }),
 
             sdbus::registerMethod("CloseNotification").withInputParamNames("id").implementedAs([this](uint32_t id) {
               onCloseNotification(id);
@@ -128,19 +138,33 @@ NotificationService::NotificationService(SessionBus& bus, NotificationManager& m
 
             sdbus::registerSignal("NotificationClosed").withParameters<uint32_t, uint32_t>("id", "reason"),
 
-            sdbus::registerSignal("ActionInvoked").withParameters<uint32_t, std::string>("id", "action_key")
+            sdbus::registerSignal(kSignalActivationToken)
+                .withParameters<uint32_t, std::string>("id", "activation_token"),
+
+            sdbus::registerSignal("ActionInvoked").withParameters<uint32_t, std::string>("id", "action_key"),
+
+            sdbus::registerSignal(kSignalNotificationReplied).withParameters<uint32_t, std::string>("id", "text")
         )
         .forInterface(kInterface);
 
     notification_dbus::acquireBusName(m_bus.connection());
     m_nameAcquired = true;
-    m_manager.setActionInvokeCallback([this](uint32_t id, const std::string& actionKey) {
-      emitActionInvoked(id, actionKey);
+    m_manager.setActionInvokeCallback([this](
+                                          uint32_t id, const std::string& actionKey, const std::string& activationToken,
+                                          const std::string& sender
+                                      ) { emitActionInvoked(id, actionKey, activationToken, sender); });
+    m_manager.setCloseCallback([this](uint32_t id, CloseReason reason, const std::string& sender) {
+      emitClose(id, reason, sender);
     });
-    m_manager.setCloseCallback([this](uint32_t id, CloseReason reason) { emitClose(id, reason); });
+    m_manager.setReplyCallback(
+        [this](uint32_t id, const std::string& text, const std::string& activationToken, const std::string& sender) {
+          emitNotificationReplied(id, text, activationToken, sender);
+        }
+    );
   } catch (...) {
     m_manager.setCloseCallback(nullptr);
     m_manager.setActionInvokeCallback(nullptr);
+    m_manager.setReplyCallback(nullptr);
     if (m_nameAcquired) {
       try {
         m_bus.connection().releaseName(kBusName);
@@ -156,6 +180,7 @@ NotificationService::NotificationService(SessionBus& bus, NotificationManager& m
 NotificationService::~NotificationService() {
   m_manager.setCloseCallback(nullptr);
   m_manager.setActionInvokeCallback(nullptr);
+  m_manager.setReplyCallback(nullptr);
 
   if (m_nameAcquired) {
     try {
@@ -175,12 +200,7 @@ NotificationService::~NotificationService() {
   }
 }
 
-void NotificationService::processExpired() {
-  const std::vector<uint32_t> ids = m_manager.expiredIds();
-  for (const uint32_t id : ids) {
-    (void)m_manager.close(id, CloseReason::Expired);
-  }
-}
+void NotificationService::processExpired() { m_manager.processExpired(); }
 
 bool NotificationService::isHealthy() const {
   if (!m_nameAcquired) {
@@ -262,6 +282,16 @@ namespace notification_dbus {
     return icon;
   }
 
+  bool notifyIconIsAppIcon(const std::string& appIcon, const std::map<std::string, sdbus::Variant>& hints) {
+    return !appIcon.empty()
+        && !uri::isRemoteUrl(appIcon)
+        && !hints.contains("image-path")
+        && !hints.contains("image_path")
+        && !hints.contains("image-data")
+        && !hints.contains("image_data")
+        && !hints.contains("icon_data");
+  }
+
   std::optional<std::string> notifyCategoryFromHints(const std::map<std::string, sdbus::Variant>& hints) {
     if (auto it = hints.find("category"); it != hints.end()) {
       try {
@@ -320,6 +350,48 @@ namespace notification_dbus {
       return std::nullopt;
     }
 
+    std::optional<NotificationImageData> decodeImageDataFromImagePath(std::string_view imagePath) {
+      // Many screenshot tools (e.g. HyprCap) provide a single temp file via "image-path" which gets
+      // overwritten on every new capture. Snapshot it into `imageData` so history thumbnails stay
+      // immutable.
+      const std::string normalizedPath = uri::normalizeFileUrl(imagePath);
+      if (normalizedPath.empty() || normalizedPath.front() != '/') {
+        return std::nullopt;
+      }
+      if (access(normalizedPath.c_str(), R_OK) != 0) {
+        return std::nullopt;
+      }
+
+      // Decoded synchronously on the main thread, so keep both the file and the pixel buffer small.
+      constexpr std::uintmax_t kMaxImageFileBytes = 16ULL * 1024ULL * 1024ULL;
+      constexpr std::size_t kMaxImagePixels = 4096ULL * 4096ULL;
+      std::error_code ec;
+      const std::uintmax_t fileSize = std::filesystem::file_size(normalizedPath, ec);
+      if (ec || fileSize > kMaxImageFileBytes) {
+        return std::nullopt;
+      }
+
+      const auto bytes = FileUtils::readBinaryFile(normalizedPath);
+      if (bytes.empty() || bytes.size() > kMaxImageFileBytes) {
+        return std::nullopt;
+      }
+
+      const auto decoded = decodeRasterImage(bytes.data(), bytes.size(), kMaxImagePixels);
+      if (!decoded) {
+        return std::nullopt;
+      }
+
+      NotificationImageData out;
+      out.width = decoded->width;
+      out.height = decoded->height;
+      out.rowStride = decoded->width * 4;
+      out.hasAlpha = true;
+      out.bitsPerSample = 8;
+      out.channels = 4;
+      out.data = decoded->pixels;
+      return out;
+    }
+
   } // namespace
 
   std::optional<NotificationImageData> notifyImageDataFromHints(const std::map<std::string, sdbus::Variant>& hints) {
@@ -335,13 +407,37 @@ namespace notification_dbus {
       }
     }
 
+    // Fallback: some notifiers only provide a path to a changing screenshot file (e.g. HyprCap).
+    // If we can decode it immediately, persist pixels via `imageData`.
+    for (const char* key : {"image-path", "image_path"}) {
+      const auto it = hints.find(key);
+      if (it == hints.end()) {
+        continue;
+      }
+      try {
+        const auto path = it->second.get<std::string>();
+        if (path.empty()) {
+          continue;
+        }
+        const std::string truncated = StringUtils::truncateUtf8(path, kMaxStringLen);
+        if (truncated.empty()) {
+          continue;
+        }
+        if (std::optional<NotificationImageData> decoded = decodeImageDataFromImagePath(truncated);
+            decoded.has_value()) {
+          return decoded;
+        }
+      } catch (...) {
+      }
+    }
+
     return std::nullopt;
   }
 
   uint32_t ingestNotify(
       NotificationManager& manager, const std::string& app_name, uint32_t replaces_id, const std::string& app_icon,
       const std::string& summary, const std::string& body, const std::vector<std::string>& actions,
-      const std::map<std::string, sdbus::Variant>& hints, int32_t expire_timeout
+      const std::map<std::string, sdbus::Variant>& hints, int32_t expire_timeout, const std::string& sender
   ) {
     const int32_t timeout = normalizeNotifyExpireTimeout(expire_timeout);
     const auto sanitizedActions = sanitizeNotifyActions(actions);
@@ -350,14 +446,16 @@ namespace notification_dbus {
         NotificationRequest{
             .replacesId = replaces_id,
             .appName = StringUtils::truncateUtf8(app_name, kMaxStringLen),
-            .summary = StringUtils::sanitizeMarkup(StringUtils::truncateUtf8(summary, kMaxStringLen)),
+            .summary = StringUtils::truncateUtf8(summary, kMaxStringLen),
             .body = StringUtils::sanitizeMarkup(StringUtils::truncateUtf8(body, kMaxStringLen)),
+            .sender = sender,
             .urgency = notifyUrgencyFromHints(hints),
             .timeout = timeout,
             .origin = NotificationOrigin::External,
             .transient = notifyTransientFromHints(hints),
             .actions = sanitizedActions,
             .icon = notifyIcon(app_name, app_icon, hints),
+            .iconIsAppIcon = notifyIconIsAppIcon(app_icon, hints),
             .imageData = notifyImageDataFromHints(hints),
             .category = notifyCategoryFromHints(hints),
             .desktopEntry = notifyDesktopEntryFromHints(hints),
@@ -372,13 +470,14 @@ uint32_t NotificationService::onNotify(
     const std::string& body, const std::vector<std::string>& actions,
     const std::map<std::string, sdbus::Variant>& hints, int32_t expire_timeout
 ) {
+  const std::string sender = m_object->getCurrentlyProcessedMessage().getSender();
   return notification_dbus::ingestNotify(
-      m_manager, app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout
+      m_manager, app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout, sender
   );
 }
 
 std::vector<std::string> NotificationService::onGetCapabilities() {
-  return {"actions", "body", "persistence", "inline-reply"};
+  return {"actions", "activation-token", "body", "persistence", "inline-reply"};
 }
 
 std::vector<std::map<std::string, sdbus::Variant>> NotificationService::onGetNotifications() {
@@ -408,7 +507,7 @@ void NotificationService::onCloseNotification(uint32_t id) {
   }
 }
 
-void NotificationService::emitClose(uint32_t id, CloseReason reason) {
+void NotificationService::emitClose(uint32_t id, CloseReason reason, const std::string& sender) {
   if (m_object == nullptr) {
     return;
   }
@@ -419,7 +518,18 @@ void NotificationService::emitClose(uint32_t id, CloseReason reason) {
     // dispatching the next queued incoming Notify/CloseNotification re-enters the
     // manager mid-mutation — invalidating live references/indices and crashing
     // under a notification burst. The poll loop flushes the queued signal.
-    m_object->emitSignal("NotificationClosed").onInterface(kInterface).withArguments(id, static_cast<uint32_t>(reason));
+    // Like ActionInvoked, address the signal to the notification's owner: other clients must not
+    // see (and act on) closes of notifications they never sent.
+    if (sender.empty()) {
+      m_object->emitSignal("NotificationClosed")
+          .onInterface(kInterface)
+          .withArguments(id, static_cast<uint32_t>(reason));
+      return;
+    }
+    auto signal = m_object->createSignal(sdbus::InterfaceName{kInterface}, sdbus::SignalName{"NotificationClosed"});
+    signal.setDestination(sender);
+    signal << id << static_cast<uint32_t>(reason);
+    m_object->emitSignal(signal);
   } catch (const sdbus::Error& e) {
     kLog.debug("notification #{}: NotificationClosed emit failed: {}", id, e.what());
   }
@@ -443,23 +553,81 @@ void NotificationService::onInvokeAction(uint32_t id, const std::string& actionK
   kLog.debug("notification action #{} key='{}'", id, sanitizedKey);
 }
 
-void NotificationService::emitActionInvoked(uint32_t id, const std::string& actionKey) {
+void NotificationService::emitActionInvoked(
+    uint32_t id, const std::string& actionKey, const std::string& activationToken, const std::string& sender
+) {
   if (actionKey == "inline-reply") {
     kLog.warn("notification #{}: ActionInvoked with bare inline-reply (missing reply text)", id);
-  } else if (actionKey.starts_with("inline-reply::")) {
-    kLog.debug("notification #{}: inline-reply action invoked ({} bytes)", id, actionKey.size());
   } else {
     kLog.debug("notification #{}: action '{}'", id, actionKey);
   }
   if (m_object == nullptr) {
     return;
   }
+  if (!activationToken.empty()) {
+    emitActivationToken(id, activationToken, sender);
+  }
   try {
     // See emitClose(): never re-enter the bus dispatch from inside a manager
     // callback. Queue the signal; the poll loop flushes it.
-    m_object->emitSignal("ActionInvoked").onInterface(kInterface).withArguments(id, actionKey);
+    // Address it to the notification's owner: clients that don't check the id would otherwise treat
+    // a click on another app's notification as their own (and e.g. request window activation).
+    if (sender.empty()) {
+      m_object->emitSignal("ActionInvoked").onInterface(kInterface).withArguments(id, actionKey);
+      return;
+    }
+    auto signal = m_object->createSignal(sdbus::InterfaceName{kInterface}, sdbus::SignalName{"ActionInvoked"});
+    signal.setDestination(sender);
+    signal << id << actionKey;
+    m_object->emitSignal(signal);
   } catch (const sdbus::Error& e) {
     kLog.debug("notification #{}: ActionInvoked emit failed key='{}': {}", id, actionKey, e.what());
+  }
+}
+
+void NotificationService::emitActivationToken(
+    uint32_t id, const std::string& activationToken, const std::string& sender
+) {
+  if (m_object == nullptr || activationToken.empty()) {
+    return;
+  }
+  try {
+    if (sender.empty()) {
+      m_object->emitSignal(kSignalActivationToken).onInterface(kInterface).withArguments(id, activationToken);
+      kLog.debug("notification #{}: ActivationToken sender is empty", id);
+      return;
+    }
+    auto signal = m_object->createSignal(sdbus::InterfaceName{kInterface}, sdbus::SignalName{kSignalActivationToken});
+    signal.setDestination(sender);
+    signal << id << activationToken;
+    m_object->emitSignal(signal);
+  } catch (const sdbus::Error& e) {
+    kLog.debug("notification #{}: ActivationToken emit failed: {}", id, e.what());
+  }
+}
+
+void NotificationService::emitNotificationReplied(
+    uint32_t id, const std::string& text, const std::string& activationToken, const std::string& sender
+) {
+  if (m_object == nullptr || text.empty()) {
+    return;
+  }
+  if (!activationToken.empty()) {
+    emitActivationToken(id, activationToken, sender);
+  }
+  if (sender.empty()) {
+    kLog.debug("notification #{}: NotificationReplied sender is empty", id);
+    return;
+  }
+  try {
+    auto signal =
+        m_object->createSignal(sdbus::InterfaceName{kInterface}, sdbus::SignalName{kSignalNotificationReplied});
+    signal.setDestination(sender);
+    signal << id << text;
+    m_object->emitSignal(signal);
+    kLog.debug("notification #{}: NotificationReplied emitted ({} bytes)", id, text.size());
+  } catch (const sdbus::Error& e) {
+    kLog.debug("notification #{}: NotificationReplied emit failed: {}", id, e.what());
   }
 }
 

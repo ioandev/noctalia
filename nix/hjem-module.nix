@@ -61,7 +61,7 @@ in
       default = { };
       description = ''
         Configuration written to {file}`$XDG_CONFIG_HOME/noctalia/config.toml`.
-        See <https://docs.noctalia.dev/v5> for more information and examples.
+        See <https://docs.noctalia.dev/noctalia/configuration/> for more information and examples.
       '';
       example = lib.literalExpression ''
         shell = {
@@ -82,7 +82,7 @@ in
       default = { };
       description = ''
         Custom color palettes written to {file}`$XDG_CONFIG_HOME/noctalia/palettes/<name>.json`.
-        See <https://docs.noctalia.dev/v5/theming/#custom_palette> for more information.
+        See <https://docs.noctalia.dev/noctalia/theming/palette/#custom-palette-files> for more information.
       '';
       example = lib.literalExpression ''
         cherry-blossom = {
@@ -102,9 +102,15 @@ in
 
     systemd.services.noctalia = mkIf (cfg.systemd.enable) {
       description = "Noctalia - A lightweight Wayland shell and bar";
-      documentation = [ "https://docs.noctalia.dev/v5/" ];
+      documentation = [ "https://docs.noctalia.dev/noctalia/" ];
       partOf = [ cfg.systemd.target ];
-      after = [ cfg.systemd.target ];
+      after = [
+        "niri.service"
+        "plasma-kwin_wayland.service"
+        "umbriel.service"
+        "wayland-session-waitenv.service"
+      ];
+      before = [ "graphical-session.target" ];
       wantedBy = [ cfg.systemd.target ];
       # without this the service will have the default
       # Environment="PATH=coreutils:…", clobbering the PATH that the DE
@@ -116,6 +122,7 @@ in
       ++ optional (cfg.settings != { }) configToml
       ++ attrValues paletteFiles;
       serviceConfig = {
+        Type = "notify";
         ExecStart = lib.getExe cfg.package;
         Restart = "on-failure";
       };

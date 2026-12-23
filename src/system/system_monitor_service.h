@@ -7,7 +7,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,9 +23,11 @@ struct SystemStats {
   };
 
   std::chrono::steady_clock::time_point sampledAt;
+  std::chrono::system_clock::time_point sampledAtWall;
   double cpuUsagePercent{0.0};
-  // Per-core usage, indexed by the /proc/stat "cpuN" order. Empty unless a consumer
-  // has called retainCpuCores(); sampled on its own fixed 1s cadence.
+  // Per-core usage in /proc/stat order. Empty unless a consumer holds a retainCpuCores()
+  // reference; sampled on its own fixed 1s cadence. Offline cores are absent from /proc/stat,
+  // so the length can change and an entry's position is not its core id.
   std::vector<double> cpuCoreUsagePercent;
   double ramUsagePercent{0.0};
   std::uint64_t ramUsedMb{0};
@@ -35,6 +36,9 @@ struct SystemStats {
   std::uint64_t swapTotalMb{0};
   std::optional<double> cpuTempC;
   bool cpuTempAvailable{false};
+  double cpuFreqMhz{0.0};
+  std::optional<double> cpuMaxFreqMhz;
+  bool cpuFreqAvailable{false};
   std::optional<double> gpuTempC;
   std::optional<double> gpuUsagePercent;
   std::optional<std::uint64_t> gpuVramUsedBytes;
@@ -47,10 +51,14 @@ struct SystemStats {
   double loadAvg15{0.0};
 };
 
-class SystemMonitorService {
-  // Reaches the private static /proc/stat parsers, which have no public surface.
-  friend class SystemMonitorServiceTestAccess;
+struct DiskStats {
+  float usagePercent{0.0F};
+  std::uint64_t totalBytes{0};
+  std::uint64_t freeBytes{0};
+  std::uint64_t availableBytes{0};
+};
 
+class SystemMonitorService {
 public:
   explicit SystemMonitorService(const SystemConfig::MonitorConfig& config = {});
   ~SystemMonitorService();
@@ -59,15 +67,18 @@ public:
   SystemMonitorService& operator=(const SystemMonitorService&) = delete;
 
   static constexpr int kHistorySize = 120;
+  // Per-core CPU sampling cadence. Fixed rather than configurable: it is opt-in via
+  // retainCpuCores(), and its only consumers want per-second resolution.
+  static constexpr std::chrono::seconds kCpuCoreInterval{1};
 
-  [[nodiscard]] bool isRunning() const noexcept;
+  bool isRunning() const noexcept;
   void applyConfig(const SystemConfig::MonitorConfig& config);
   void setEnabled(bool enabled);
-  [[nodiscard]] SystemStats latest() const;
-  [[nodiscard]] std::vector<SystemStats> history(int windowSize = kHistorySize) const;
-  [[nodiscard]] std::chrono::steady_clock::duration historySampleInterval() const noexcept;
-  [[nodiscard]] double netRxBytesPerSec(std::string_view interfaceName = {}) const;
-  [[nodiscard]] double netTxBytesPerSec(std::string_view interfaceName = {}) const;
+  SystemStats latest() const;
+  std::vector<SystemStats> history(int windowSize = kHistorySize) const;
+  std::chrono::steady_clock::duration historySampleInterval() const noexcept;
+  double netRxBytesPerSec(std::string_view interfaceName = {}) const;
+  double netTxBytesPerSec(std::string_view interfaceName = {}) const;
 
   void retainCpuTemp();
   void releaseCpuTemp();
@@ -81,23 +92,28 @@ public:
   void releaseGpuVram();
   void retainDiskPath(const std::string& path);
   void releaseDiskPath(const std::string& path);
-  [[nodiscard]] float diskUsagePercent(const std::string& path) const;
-  [[nodiscard]] std::vector<float> diskHistory(const std::string& path, int windowSize = kHistorySize) const;
+  float diskUsagePercent(const std::string& path) const;
+  std::optional<DiskStats> diskStats(const std::string& path) const;
+  std::vector<float> diskHistory(const std::string& path, int windowSize = kHistorySize) const;
+  std::uint64_t diskTotalBytes(const std::string& path) const;
+  std::uint64_t diskFreeBytes(const std::string& path) const;
+  std::uint64_t diskAvailBytes(const std::string& path) const;
 
 private:
+  friend class SystemMonitorServiceTestAccess;
+  void releaseGpuRef(std::atomic<int>& refs);
+
   struct NvidiaNvmlReader;
   struct AmdRsmiReader;
   struct IntelGpuReader;
 
   struct DiskHistory {
     int refs = 0;
-    float latestPercent = 0.0f;
+    float latestPercent = 0.0F;
+    std::uint64_t latestTotalBytes = 0;
+    std::uint64_t latestFreeBytes = 0;
+    std::uint64_t latestAvailBytes = 0;
     std::array<float, kHistorySize> history{};
-  };
-
-  struct CpuTotals {
-    std::uint64_t total{0};
-    std::uint64_t idle{0};
   };
 
   struct GpuVramData {
@@ -123,51 +139,34 @@ private:
   void stop();
   void samplingLoop();
   void logDetectedSources();
+  void releaseGpuReaders();
 
-  // Parses one "/proc/stat" cpu row into idle/total jiffies. `expectedLabel` pins which row is
-  // accepted ("cpu" for the aggregate, "cpuN" for a core), so a caller cannot mistake the
-  // aggregate for core 0. guest/guest_nice are deliberately not read: the kernel already folds
-  // them into user/nice.
-  [[nodiscard]] static std::optional<CpuTotals>
-  parseCpuStatLine(const std::string& line, std::string_view expectedLabel);
-  // Busy percentage between two samples, or nullopt when the window contains no jiffies.
-  [[nodiscard]] static std::optional<double> cpuUsageBetween(const CpuTotals& prev, const CpuTotals& current);
-  // The stat path is a parameter so tests can feed fixtures instead of the live /proc,
-  // matching cpu_temp::read()'s hwmonRoot/thermalRoot seam.
-  [[nodiscard]] static std::optional<CpuTotals> readCpuTotals(const std::filesystem::path& statPath = "/proc/stat");
-  // Per-core totals in /proc/stat order, skipping the leading aggregate "cpu" row.
-  [[nodiscard]] static std::optional<std::vector<CpuTotals>>
-  readCpuCoreTotals(const std::filesystem::path& statPath = "/proc/stat");
   struct MemData {
     std::uint64_t totalKb{0};
     std::uint64_t usedKb{0};
     std::uint64_t swapTotalKb{0};
     std::uint64_t swapUsedKb{0};
   };
-  [[nodiscard]] static std::optional<MemData> readMemoryKb();
-  [[nodiscard]] static std::optional<double> readCpuTempCelsius(const SystemConfig::MonitorConfig& config);
-  [[nodiscard]] static NvidiaDisplayDeviceState detectNvidiaPciDisplayDeviceState();
-  [[nodiscard]] NvidiaNvmlReader& ensureNvmlReader();
-  [[nodiscard]] AmdRsmiReader& ensureAmdRsmiReader();
-  [[nodiscard]] IntelGpuReader& ensureIntelGpuReader();
-  [[nodiscard]] GpuTempData readGpuTempData(NvidiaDisplayDeviceState nvidiaDisplayState);
-  [[nodiscard]] GpuUsageData readGpuUsageData(NvidiaDisplayDeviceState nvidiaDisplayState);
-  [[nodiscard]] GpuUsageData readIntelGpuUsageData();
-  [[nodiscard]] std::optional<GpuVramData> readIntelGpuVram();
-  [[nodiscard]] std::optional<GpuVramData> readGpuVramData(NvidiaDisplayDeviceState nvidiaDisplayState);
-  [[nodiscard]] std::optional<double> readGpuTempCelsius();
-  [[nodiscard]] std::optional<double> readGpuUsagePercent();
-  [[nodiscard]] std::optional<GpuVramData> readGpuVram();
-  [[nodiscard]] static float readDiskUsagePercent(const std::string& path);
+  static std::optional<MemData> readMemoryKb();
+  static std::optional<double> readCpuTempCelsius(const SystemConfig::MonitorConfig& config);
+  static NvidiaDisplayDeviceState detectNvidiaPciDisplayDeviceState();
+  NvidiaNvmlReader& ensureNvmlReader();
+  AmdRsmiReader& ensureAmdRsmiReader();
+  IntelGpuReader& ensureIntelGpuReader();
+  GpuTempData readGpuTempData(NvidiaDisplayDeviceState nvidiaDisplayState);
+  GpuUsageData readGpuUsageData(NvidiaDisplayDeviceState nvidiaDisplayState);
+  GpuUsageData readIntelGpuUsageData();
+  std::optional<GpuVramData> readIntelGpuVram();
+  std::optional<GpuVramData> readGpuVramData(NvidiaDisplayDeviceState nvidiaDisplayState);
 
   struct NetIfaceBytes {
     std::uint64_t rx{0};
     std::uint64_t tx{0};
   };
-  [[nodiscard]] static std::optional<std::unordered_map<std::string, NetIfaceBytes>> readNetBytes();
-  [[nodiscard]] static std::optional<std::array<double, 3>> readLoadAvg();
+  static std::optional<std::unordered_map<std::string, NetIfaceBytes>> readNetBytes();
+  static std::optional<std::array<double, 3>> readLoadAvg();
 
-  [[nodiscard]] SystemConfig::MonitorConfig pollConfig() const;
+  SystemConfig::MonitorConfig pollConfig() const;
 
   std::atomic<bool> m_running{false};
   std::atomic<int> m_cpuTempRefs{0};
@@ -178,6 +177,9 @@ private:
   std::thread m_thread;
   std::mutex m_wakeMutex;
   std::condition_variable m_wakeCv;
+  // Bumped under m_wakeMutex so a config change, or a metric being retained for the first time,
+  // interrupts the sampling loop's wait instead of leaving it parked on a stale deadline.
+  std::atomic<std::uint64_t> m_wakeGeneration{0};
 
   mutable std::mutex m_configMutex;
   SystemConfig::MonitorConfig m_pollConfig;
@@ -189,6 +191,8 @@ private:
   int m_historyHead = 0;
   std::unordered_map<std::string, DiskHistory> m_diskHistories;
   std::unordered_map<std::string, NetIfaceBytes> m_prevNetBytes;
+  // Sampling thread only.
+  bool m_gpuSourcesLogged = false;
   std::unique_ptr<NvidiaNvmlReader> m_nvidiaNvmlReader;
   std::unique_ptr<AmdRsmiReader> m_amdRsmiReader;
   std::unique_ptr<IntelGpuReader> m_intelGpuReader;

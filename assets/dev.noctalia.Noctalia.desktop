@@ -1,13 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Noctalia
-Comment=Wayland desktop shell
+Comment=A sleek, customizable desktop shell crafted for Wayland.
 Exec=noctalia --daemon
 Icon=noctalia
 Terminal=false
 Categories=Settings;DesktopSettings;
 StartupNotify=false
 Actions=Settings;
+Keywords=desktop;shell;wayland;
 
 [Desktop Action Settings]
 Name=Open Settings

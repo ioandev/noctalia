@@ -1,33 +1,32 @@
-#include "i18n/i18n_service.h"
+#include "shell/settings/supported_languages.h"
+#include "tests/test_check.h"
 
 #include <cstdio>
 #include <filesystem>
+#include <print>
 #include <set>
 #include <string>
 
-namespace {
-
-  bool fail(const char* message, const std::string& value) {
-    std::fprintf(stderr, "i18n_supported_languages_test: %s: %s\n", message, value.c_str());
-    return false;
+int main(int argc, char* argv[]) {
+  if (argc != 2) {
+    std::println(stderr, "i18n_supported_languages_test: expected translations directory");
+    return 1;
   }
 
-} // namespace
-
-int main() {
-  const std::filesystem::path translationsDir = std::filesystem::path(NOCTALIA_SOURCE_ASSETS_DIR) / "translations";
+  const std::filesystem::path translationsDir(argv[1]);
 
   std::set<std::string> supported;
-  for (const auto& language : i18n::kSupportedLanguages) {
+  for (const auto& language : settings::kSupportedLanguages) {
     supported.insert(std::string(language.code));
   }
 
-  bool ok = true;
-  for (const auto& language : i18n::kSupportedLanguages) {
+  for (const auto& language : settings::kSupportedLanguages) {
     const std::filesystem::path path = translationsDir / (std::string(language.code) + ".json");
-    if (!std::filesystem::is_regular_file(path)) {
-      ok = fail("supported language has no catalog", std::string(language.code)) && ok;
+    const bool hasCatalog = std::filesystem::is_regular_file(path);
+    if (!hasCatalog) {
+      std::println(stderr, "i18n_supported_languages_test: supported language has no catalog: {}", language.code);
     }
+    TEST_CHECK(hasCatalog);
   }
 
   for (const auto& entry : std::filesystem::directory_iterator(translationsDir)) {
@@ -35,10 +34,12 @@ int main() {
       continue;
     }
     const std::string code = entry.path().stem().string();
-    if (!supported.contains(code)) {
-      ok = fail("catalog is missing from kSupportedLanguages", code) && ok;
+    const bool isSupported = supported.contains(code);
+    if (!isSupported) {
+      std::println(stderr, "i18n_supported_languages_test: catalog is missing from kSupportedLanguages: {}", code);
     }
+    TEST_CHECK(isSupported);
   }
 
-  return ok ? 0 : 1;
+  return 0;
 }

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <sdbus-c++/IProxy.h>
 #include <sdbus-c++/Types.h>
 #include <string>
@@ -32,18 +33,36 @@ namespace {
   template <typename T>
   T getPropertyOr(sdbus::IProxy& proxy, std::string_view iface, std::string_view prop, T fallback) {
     try {
-      return proxy.getProperty(prop).onInterface(std::string(iface)).template get<T>();
+      return proxy.getProperty(prop).onInterface(iface).template get<T>();
     } catch (const sdbus::Error&) {
       return fallback;
     }
   }
 
   std::uint8_t signalToPercent(std::int16_t dBm) {
-    if (dBm <= -100)
+    if (dBm <= -100) {
       return 0;
-    if (dBm >= -50)
+    }
+    if (dBm >= -50) {
       return 100;
+    }
     return static_cast<std::uint8_t>(2 * (dBm + 100));
+  }
+
+  // wpa_supplicant quotes D-Bus string values for "ssid" itself; a byte array is taken verbatim.
+  sdbus::Variant ssidVariant(const std::string& ssid) {
+    return sdbus::Variant{std::vector<std::uint8_t>{ssid.begin(), ssid.end()}};
+  }
+
+  // Persisting the config file is best-effort: on hosts where wpa_supplicant.conf
+  // is not writable the call fails, but by then the network is already added (and
+  // selected), so a SaveConfig error must not fail the whole activation or forget.
+  void saveConfigBestEffort(sdbus::IProxy& iface) {
+    try {
+      iface.callMethod("SaveConfig").onInterface(kWpaIfaceInterface);
+    } catch (const sdbus::Error& e) {
+      kLog.debug("SaveConfig failed (non-fatal): {}", e.what());
+    }
   }
 
   // Read all BSS properties in one GetAll round-trip.
@@ -63,11 +82,13 @@ namespace {
           .storeResultsTo(all);
 
       const auto ssidIt = all.find("SSID");
-      if (ssidIt == all.end())
+      if (ssidIt == all.end()) {
         return std::nullopt;
+      }
       const auto ssidBytes = ssidIt->second.get<std::vector<std::uint8_t>>();
-      if (ssidBytes.empty())
+      if (ssidBytes.empty()) {
         return std::nullopt;
+      }
 
       BssInfo info;
       info.ssid = {reinterpret_cast<const char*>(ssidBytes.data()), ssidBytes.size()};
@@ -121,14 +142,11 @@ WpaSupplicantService::WpaSupplicantService(SystemBus& bus) : m_bus(bus) {
     scheduleRebuild();
   });
 
-  try {
-    const auto ifaces =
-        m_wpa->getProperty("Interfaces").onInterface(kWpaInterface).get<std::vector<sdbus::ObjectPath>>();
-    for (const auto& p : ifaces) {
-      subscribeInterface(std::string(p));
-    }
-  } catch (const sdbus::Error& e) {
-    kLog.warn("failed to enumerate interfaces: {}", e.what());
+  // An instance this user cannot enumerate is another daemon's private backend (NetworkManager's,
+  // typically), so it cannot serve as the network service.
+  const auto ifaces = m_wpa->getProperty("Interfaces").onInterface(kWpaInterface).get<std::vector<sdbus::ObjectPath>>();
+  for (const auto& p : ifaces) {
+    subscribeInterface(std::string(p));
   }
 
   rebuildState();
@@ -139,8 +157,9 @@ WpaSupplicantService::~WpaSupplicantService() = default;
 void WpaSupplicantService::setChangeCallback(ChangeCallback callback) { m_changeCallback = std::move(callback); }
 
 void WpaSupplicantService::subscribeInterface(const std::string& ifacePath) {
-  if (m_interfaces.contains(ifacePath))
+  if (m_interfaces.contains(ifacePath)) {
     return;
+  }
   try {
     auto proxy = sdbus::createProxy(m_bus.connection(), kWpaBusName, sdbus::ObjectPath{ifacePath});
 
@@ -172,20 +191,27 @@ void WpaSupplicantService::subscribeInterface(const std::string& ifacePath) {
     });
 
     // Pre-populate BSS cache for already-visible BSSes.
-    try {
-      const auto bssPaths =
-          proxy->getProperty("BSSs").onInterface(kWpaIfaceInterface).get<std::vector<sdbus::ObjectPath>>();
-      for (const auto& bssPath : bssPaths) {
-        const std::string& key{bssPath};
-        if (!m_bssProxies.contains(key)) {
+    proxy->getPropertyAsync("BSSs")
+        .onInterface(kWpaIfaceInterface)
+        // Keep by value: sdbus-c++ 2.1 (Fedora 44) fails to compile a const& error-first callback.
+        .uponReplyInvoke([this](
+                             std::optional<sdbus::Error> error, // NOLINT(performance-unnecessary-value-param)
+                             const sdbus::Variant& value
+                         ) {
+          if (error.has_value()) {
+            return;
+          }
           try {
-            m_bssProxies.emplace(key, sdbus::createProxy(m_bus.connection(), kWpaBusName, bssPath));
+            for (const auto& bssPath : value.get<std::vector<sdbus::ObjectPath>>()) {
+              const std::string& key{bssPath};
+              if (!m_bssProxies.contains(key)) {
+                m_bssProxies.emplace(key, sdbus::createProxy(m_bus.connection(), kWpaBusName, bssPath));
+              }
+            }
           } catch (const sdbus::Error&) {
           }
-        }
-      }
-    } catch (const sdbus::Error&) {
-    }
+          scheduleRebuild();
+        });
 
     auto& ref = *proxy;
     m_interfaces.emplace(ifacePath, std::move(proxy));
@@ -196,8 +222,9 @@ void WpaSupplicantService::subscribeInterface(const std::string& ifacePath) {
 }
 
 void WpaSupplicantService::scheduleRebuild() {
-  if (m_rebuildPending)
+  if (m_rebuildPending) {
     return;
+  }
   m_rebuildPending = true;
   // Rebuild is deferred to the next poll-loop dispatch via refresh().
   // For immediate correctness on the first call we also rebuild now,
@@ -207,9 +234,11 @@ void WpaSupplicantService::scheduleRebuild() {
 }
 
 void WpaSupplicantService::loadSavedNetworks(const std::string& /*ifacePath*/, sdbus::IProxy& proxy) {
-  if (&proxy != firstInterface())
+  if (&proxy != firstInterface()) {
     return;
+  }
   m_savedNetworks.clear();
+  m_pendingNetworks.clear();
   try {
     const auto paths =
         proxy.getProperty("Networks").onInterface(kWpaIfaceInterface).get<std::vector<sdbus::ObjectPath>>();
@@ -244,8 +273,9 @@ bool WpaSupplicantService::hasSavedConnection(const std::string& ssid) const { r
 
 bool WpaSupplicantService::activateAccessPoint(const AccessPointInfo& ap) {
   auto* iface = firstInterface();
-  if (iface == nullptr)
+  if (iface == nullptr) {
     return false;
+  }
   if (const auto it = m_savedNetworks.find(ap.ssid); it != m_savedNetworks.end()) {
     try {
       iface->callMethod("SelectNetwork").onInterface(kWpaIfaceInterface).withArguments(sdbus::ObjectPath{it->second});
@@ -258,12 +288,16 @@ bool WpaSupplicantService::activateAccessPoint(const AccessPointInfo& ap) {
   try {
     using VariantMap = std::map<std::string, sdbus::Variant>;
     VariantMap args;
-    args["ssid"] = sdbus::Variant{'"' + ap.ssid + '"'};
+    args["ssid"] = ssidVariant(ap.ssid);
     args["key_mgmt"] = sdbus::Variant{std::string{"NONE"}};
     sdbus::ObjectPath netPath;
     iface->callMethod("AddNetwork").onInterface(kWpaIfaceInterface).withArguments(args).storeResultsTo(netPath);
     iface->callMethod("SelectNetwork").onInterface(kWpaIfaceInterface).withArguments(netPath);
-    iface->callMethod("SaveConfig").onInterface(kWpaIfaceInterface);
+    saveConfigBestEffort(*iface);
+    // Promote to m_savedNetworks only once the interface reaches State=completed
+    // (see rebuildState): wpa_supplicant accepts any 8-63 char PSK up front, so
+    // marking it saved here would stop the panel from re-prompting after a typo.
+    m_pendingNetworks[std::string(netPath)] = ap.ssid;
     return true;
   } catch (const sdbus::Error& e) {
     kLog.warn("activateAccessPoint (open) failed: {}", e.what());
@@ -273,17 +307,19 @@ bool WpaSupplicantService::activateAccessPoint(const AccessPointInfo& ap) {
 
 bool WpaSupplicantService::activateAccessPoint(const AccessPointInfo& ap, const std::string& psk) {
   auto* iface = firstInterface();
-  if (iface == nullptr)
+  if (iface == nullptr) {
     return false;
+  }
   try {
     using VariantMap = std::map<std::string, sdbus::Variant>;
     VariantMap args;
-    args["ssid"] = sdbus::Variant{'"' + ap.ssid + '"'};
+    args["ssid"] = ssidVariant(ap.ssid);
     args["psk"] = sdbus::Variant{psk}; // raw passphrase, no quotes
     sdbus::ObjectPath netPath;
     iface->callMethod("AddNetwork").onInterface(kWpaIfaceInterface).withArguments(args).storeResultsTo(netPath);
     iface->callMethod("SelectNetwork").onInterface(kWpaIfaceInterface).withArguments(netPath);
-    iface->callMethod("SaveConfig").onInterface(kWpaIfaceInterface);
+    saveConfigBestEffort(*iface);
+    m_pendingNetworks[std::string(netPath)] = ap.ssid;
     return true;
   } catch (const sdbus::Error& e) {
     kLog.warn("activateAccessPoint (psk) failed: {}", e.what());
@@ -293,8 +329,9 @@ bool WpaSupplicantService::activateAccessPoint(const AccessPointInfo& ap, const 
 
 void WpaSupplicantService::disconnect() {
   auto* iface = firstInterface();
-  if (iface == nullptr)
+  if (iface == nullptr) {
     return;
+  }
   try {
     iface->callMethod("Disconnect").onInterface(kWpaIfaceInterface);
   } catch (const sdbus::Error& e) {
@@ -302,9 +339,7 @@ void WpaSupplicantService::disconnect() {
   }
 }
 
-void WpaSupplicantService::setWirelessEnabled(bool enabled) {
-  m_wirelessEnabledOverride = enabled;
-
+void WpaSupplicantService::setWirelessEnabled(bool enabled, WirelessEnabledCompletion onComplete) {
   const bool softBlocked = !enabled;
   bool rfkillDone = false;
   for (const auto& [ifacePath, proxy] : m_interfaces) {
@@ -315,8 +350,7 @@ void WpaSupplicantService::setWirelessEnabled(bool enabled) {
     }
     const RfkillSwitchResult result = setRfkillSoftBlockedForNetInterface(ifname, softBlocked);
     if (result.hardBlocked) {
-      kLog.warn("setWirelessEnabled: rfkill hard block on {}", ifname);
-      break;
+      kLog.warn("setWirelessEnabled: rfkill reports a hard block on {}", ifname);
     }
     if (result.success) {
       rfkillDone = true;
@@ -327,41 +361,54 @@ void WpaSupplicantService::setWirelessEnabled(bool enabled) {
   if (!rfkillDone) {
     const RfkillSwitchResult fallback = setRfkillSoftBlocked(RfkillDeviceType::Wlan, softBlocked);
     if (fallback.hardBlocked) {
-      kLog.warn("setWirelessEnabled: wlan rfkill hard block is active");
-    } else if (fallback.success) {
+      kLog.warn("setWirelessEnabled: wlan rfkill reports a hard block");
+    }
+    if (fallback.success) {
       rfkillDone = true;
     } else if (!fallback.detail.empty()) {
       kLog.debug("setWirelessEnabled: wlan rfkill fallback: {}", fallback.detail);
     }
   }
 
+  bool fallbackCommandSucceeded = false;
   if (!rfkillDone) {
     auto* iface = firstInterface();
     if (iface != nullptr) {
       try {
-        if (enabled)
+        if (enabled) {
           iface->callMethod("Reconnect").onInterface(kWpaIfaceInterface);
-        else
+        } else {
           iface->callMethod("Disconnect").onInterface(kWpaIfaceInterface);
+        }
+        fallbackCommandSucceeded = true;
       } catch (const sdbus::Error& e) {
         kLog.warn("setWirelessEnabled({}) fallback failed: {}", enabled, e.what());
       }
     }
   }
 
+  const bool success = rfkillDone || fallbackCommandSucceeded;
+  if (success) {
+    m_wirelessEnabledOverride = enabled;
+  }
   rebuildState();
+  if (onComplete) {
+    onComplete(success);
+  }
 }
 
 void WpaSupplicantService::forgetSsid(const std::string& ssid) {
   auto* iface = firstInterface();
-  if (iface == nullptr)
+  if (iface == nullptr) {
     return;
+  }
   const auto it = m_savedNetworks.find(ssid);
-  if (it == m_savedNetworks.end())
+  if (it == m_savedNetworks.end()) {
     return;
+  }
   try {
     iface->callMethod("RemoveNetwork").onInterface(kWpaIfaceInterface).withArguments(sdbus::ObjectPath{it->second});
-    iface->callMethod("SaveConfig").onInterface(kWpaIfaceInterface);
+    saveConfigBestEffort(*iface);
     m_savedNetworks.erase(it);
   } catch (const sdbus::Error& e) {
     kLog.warn("forgetSsid failed: {}", e.what());
@@ -374,6 +421,10 @@ void WpaSupplicantService::rebuildState() {
 
   std::vector<AccessPointInfo> aps;
   std::string activeBssPath;
+  // Set when a pending network is promoted to the saved set this rebuild: the
+  // promotion is an observable change (hasSavedConnection) even when the
+  // NetworkState itself is unchanged, e.g. associated -> completed.
+  bool promotedSavedNetwork = false;
 
   for (const auto& [ifacePath, proxy] : m_interfaces) {
     const auto state = getPropertyOr<std::string>(*proxy, kWpaIfaceInterface, "State", "inactive");
@@ -403,6 +454,14 @@ void WpaSupplicantService::rebuildState() {
         const auto currentNetwork =
             proxy->getProperty("CurrentNetwork").onInterface(kWpaIfaceInterface).get<sdbus::ObjectPath>();
         if (std::string(currentNetwork) != "/") {
+          // Auth completed for a network added this session: promote it to saved.
+          if (state == kStateCompleted) {
+            if (const auto pit = m_pendingNetworks.find(std::string(currentNetwork)); pit != m_pendingNetworks.end()) {
+              m_savedNetworks[pit->second] = pit->first;
+              m_pendingNetworks.erase(pit);
+              promotedSavedNetwork = true;
+            }
+          }
           auto netProxy = sdbus::createProxy(m_bus.connection(), kWpaBusName, currentNetwork);
           using VariantMap = std::map<std::string, sdbus::Variant>;
           const auto props =
@@ -439,8 +498,9 @@ void WpaSupplicantService::rebuildState() {
         }
 
         const auto info = readBssInfo(*cacheIt->second);
-        if (!info)
+        if (!info) {
           continue;
+        }
 
         const bool active = (key == activeBssPath);
         const std::uint8_t pct = signalToPercent(info->signal);
@@ -448,8 +508,9 @@ void WpaSupplicantService::rebuildState() {
         auto existing = std::ranges::find(aps, info->ssid, &AccessPointInfo::ssid);
         if (existing != aps.end()) {
           existing->strength = std::max(pct, existing->strength);
-          if (active)
+          if (active) {
             existing->active = true;
+          }
         } else {
           AccessPointInfo ap;
           ap.path = key;
@@ -468,18 +529,20 @@ void WpaSupplicantService::rebuildState() {
       if (const auto it = m_bssProxies.find(activeBssPath); it != m_bssProxies.end()) {
         const auto signal = getPropertyOr<std::int16_t>(*it->second, kWpaBssInterface, "Signal", std::int16_t{-100});
         next.signalStrength = signalToPercent(signal);
+        next.frequencyMhz = getPropertyOr<std::uint16_t>(*it->second, kWpaBssInterface, "Frequency", std::uint16_t{0});
       }
     }
   }
 
   std::ranges::sort(aps, [](const AccessPointInfo& a, const AccessPointInfo& b) {
-    if (a.active != b.active)
+    if (a.active != b.active) {
       return a.active > b.active;
+    }
     return a.strength > b.strength;
   });
 
   m_accessPoints = std::move(aps);
-  emitChangedIfNeeded(std::move(next));
+  emitChangedIfNeeded(std::move(next), promotedSavedNetwork);
 }
 
 void WpaSupplicantService::refresh() { rebuildState(); }
@@ -495,12 +558,12 @@ void WpaSupplicantService::requestScan() {
   }
 }
 
-void WpaSupplicantService::emitChangedIfNeeded(NetworkState next) {
+void WpaSupplicantService::emitChangedIfNeeded(NetworkState next, bool forceNotify) {
   const bool firstSnapshot = !m_hasStateSnapshot;
   const bool stateChanged = next != m_state;
   m_state = std::move(next);
   m_hasStateSnapshot = true;
-  if ((firstSnapshot || stateChanged) && m_changeCallback) {
+  if ((firstSnapshot || stateChanged || forceNotify) && m_changeCallback) {
     m_changeCallback(m_state, NetworkChangeOrigin::External);
   }
 }

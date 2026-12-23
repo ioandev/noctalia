@@ -39,12 +39,14 @@ namespace noctalia::bar {
     std::optional<double> step;
     std::vector<WidgetSettingChoice<T>> choices;
     std::optional<settings::WidgetSettingPresentation> presentation = settings::WidgetSettingPresentation{};
+    std::function<WidgetSettingValue(const Config&)> defaultFromConfig;
   };
 
   template <typename Options> struct WidgetDefinitionField {
     config::schema::WidgetSettingField schema;
     std::optional<settings::WidgetSettingPresentation> presentation;
     std::function<void(Options&, const WidgetConfig*, std::string_view)> resolve;
+    std::function<bool(const Options&, const Options&)> valuesEqual;
   };
 
   namespace detail {
@@ -62,6 +64,7 @@ namespace noctalia::bar {
         || std::is_floating_point_v<T>
         || std::is_same_v<T, std::string>
         || std::is_same_v<T, std::vector<std::string>>
+        || std::is_same_v<T, WidgetSettingStringMap>
         || std::is_same_v<T, ColorSpec>;
 
     template <typename T>
@@ -77,6 +80,8 @@ namespace noctalia::bar {
         return config::schema::WidgetSettingType::Double;
       } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
         return config::schema::WidgetSettingType::StringList;
+      } else if constexpr (std::is_same_v<T, WidgetSettingStringMap>) {
+        return config::schema::WidgetSettingType::StringMap;
       } else if constexpr (std::is_same_v<T, ColorSpec>) {
         return config::schema::WidgetSettingType::Color;
       } else {
@@ -89,6 +94,9 @@ namespace noctalia::bar {
         const std::vector<WidgetSettingChoice<T>>& choices,
         const std::optional<settings::WidgetSettingPresentation>& presentation
     ) {
+      if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+        return settings::WidgetControlKind::StringList;
+      }
       if (!choices.empty()
           || std::is_enum_v<T>
           || (presentation.has_value()
@@ -102,8 +110,8 @@ namespace noctalia::bar {
         return settings::WidgetControlKind::Int;
       } else if constexpr (std::is_floating_point_v<T>) {
         return settings::WidgetControlKind::Double;
-      } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-        return settings::WidgetControlKind::StringList;
+      } else if constexpr (std::is_same_v<T, WidgetSettingStringMap>) {
+        return settings::WidgetControlKind::StringMap;
       } else if constexpr (std::is_same_v<T, ColorSpec>) {
         return settings::WidgetControlKind::ColorSpec;
       } else {
@@ -392,8 +400,8 @@ namespace noctalia::bar {
   template <auto Member>
   auto field(WidgetFieldSpec<typename detail::MemberPointerTraits<decltype(Member)>::ValueType> spec) {
     using Traits = detail::MemberPointerTraits<decltype(Member)>;
-    using Options = typename Traits::OptionsType;
-    using T = typename Traits::ValueType;
+    using Options = Traits::OptionsType;
+    using T = Traits::ValueType;
 
     if (spec.key.empty()) {
       throw std::logic_error("widget field key cannot be empty");
@@ -418,6 +426,7 @@ namespace noctalia::bar {
         .minValue = effectiveRange.schemaMin,
         .maxValue = effectiveRange.schemaMax,
         .step = spec.step,
+        .defaultValueCountsAsOverride = static_cast<bool>(spec.defaultFromConfig),
     };
     schema.enumValues.reserve(spec.choices.size());
     std::ranges::transform(
@@ -426,6 +435,9 @@ namespace noctalia::bar {
     );
 
     if (spec.presentation.has_value()) {
+      if (spec.defaultFromConfig) {
+        spec.presentation->defaultFromConfig = std::move(spec.defaultFromConfig);
+      }
       spec.presentation->control = spec.control.value_or(detail::defaultControl(spec.choices, spec.presentation));
       if (!spec.choices.empty() && spec.choices.front().configValue.index() == 0) {
         spec.presentation->integerValue = true;
@@ -450,14 +462,19 @@ namespace noctalia::bar {
       }
     }
 
-    return WidgetDefinitionField<Options>{
+    WidgetDefinitionField<Options> definitionField{
         .schema = std::move(schema),
         .presentation = std::move(spec.presentation),
-        .resolve = [key, defaultValue, choices = std::move(spec.choices),
-                    effectiveRange](Options& options, const WidgetConfig* config, std::string_view context) {
+        .resolve = [=, choices = std::move(spec.choices)](
+                       Options& options, const WidgetConfig* config, std::string_view context
+                   ) {
           T value = defaultValue;
           if (config != nullptr) {
-            if (const auto* configured = config->findSetting(key)) {
+            if constexpr (std::is_same_v<T, WidgetSettingStringMap>) {
+              if (const auto configured = config->tables.find(key); configured != config->tables.end()) {
+                value = configured->second;
+              }
+            } else if (const auto* configured = config->findSetting(key)) {
               const std::string fieldContext = context.empty() ? key : std::format("{}.{}", context, key);
               if (auto decoded = detail::settingValueAs<T>(*configured, choices, effectiveRange, fieldContext)) {
                 value = std::move(*decoded);
@@ -467,15 +484,47 @@ namespace noctalia::bar {
           options.*Member = std::move(value);
         },
     };
+    definitionField.valuesEqual = [](const Options& left, const Options& right) {
+      return left.*Member == right.*Member;
+    };
+    return definitionField;
   }
 
-  template <typename Options, typename Context> struct WidgetDefinition {
+  // Retunes one of the registry-owned common widget settings for a single widget
+  // type. A definition may adjust a common setting's default and presentation; it
+  // can neither add nor remove common settings. The registry rejects a key that
+  // does not name exactly one common setting. `defaultValue`, `descriptionKey`,
+  // and `replaceVisibleWhen` replace; `visibleWhen` refines and must declare `all`
+  // conditions only, which are appended to the common setting's own conditions.
+  struct WidgetCommonSettingOverride {
+    std::string_view key;
+    std::optional<WidgetSettingValue> defaultValue;
+    std::string_view descriptionKey;
+    std::optional<settings::WidgetSettingVisibility> visibleWhen;
+    std::optional<settings::WidgetSettingVisibility> replaceVisibleWhen;
+  };
+
+  template <typename Options, typename Context = std::monostate> struct WidgetDefinition {
+    using ContextType = Context;
+
     std::string_view type;
     std::vector<WidgetDefinitionField<Options>> fields;
     std::function<void(Options&, const Context&)> finalize;
+    // Optional picker-glyph hook. It receives options resolved with a default context;
+    // an empty result uses the widget type's static glyph.
+    std::function<std::string(const Options&)> glyph;
+    // Optional cross-field semantic check on resolved options. A returned string
+    // describes the invalid combination; nullopt means the options are valid.
+    std::function<std::optional<std::string>(const Options&)> validateOptions;
+    std::vector<WidgetCommonSettingOverride> commonOverrides;
 
-    [[nodiscard]] Options
-    resolve(const WidgetConfig* config, std::string_view settingContext, const Context& context) const {
+    Options resolve(const WidgetConfig* config, std::string_view settingContext) const
+      requires std::is_same_v<Context, std::monostate>
+    {
+      return resolve(config, settingContext, std::monostate{});
+    }
+
+    Options resolve(const WidgetConfig* config, std::string_view settingContext, const Context& context) const {
       validate();
       // WidgetConfig comes from ConfigService's schema-validated configuration.
       // Resolution still falls back to the semantic Options default if a value
@@ -490,7 +539,14 @@ namespace noctalia::bar {
       return options;
     }
 
-    [[nodiscard]] config::schema::WidgetSettingSchema schemaFields() const {
+    bool fieldValuesEqual(const Options& left, const Options& right) const {
+      validate();
+      return std::ranges::all_of(fields, [&](const WidgetDefinitionField<Options>& field) {
+        return field.valuesEqual(left, right);
+      });
+    }
+
+    config::schema::WidgetSettingSchema schemaFields() const {
       validate();
       config::schema::WidgetSettingSchema schema;
       schema.reserve(fields.size());
@@ -501,7 +557,7 @@ namespace noctalia::bar {
       return schema;
     }
 
-    [[nodiscard]] std::vector<settings::WidgetSettingSpec> presentedSettingSpecs() const {
+    std::vector<settings::WidgetSettingSpec> presentedSettingSpecs() const {
       validate();
       return fields
           | std::views::filter([](const WidgetDefinitionField<Options>& definitionField) {
@@ -522,10 +578,27 @@ namespace noctalia::bar {
         throw std::logic_error("widget definition type cannot be empty");
       }
       for (std::size_t i = 0; i < fields.size(); ++i) {
+        if (!fields[i].resolve || !fields[i].valuesEqual) {
+          throw std::logic_error(
+              std::format("widget definition '{}' field '{}' was not built by field<>()", type, fields[i].schema.key)
+          );
+        }
         for (std::size_t j = i + 1; j < fields.size(); ++j) {
           if (fields[i].schema.key == fields[j].schema.key) {
             throw std::logic_error(
                 std::format("widget definition '{}' has duplicate field '{}'", type, fields[i].schema.key)
+            );
+          }
+        }
+      }
+      for (std::size_t i = 0; i < commonOverrides.size(); ++i) {
+        if (commonOverrides[i].key.empty()) {
+          throw std::logic_error(std::format("widget definition '{}' has a common override without a key", type));
+        }
+        for (std::size_t j = i + 1; j < commonOverrides.size(); ++j) {
+          if (commonOverrides[i].key == commonOverrides[j].key) {
+            throw std::logic_error(
+                std::format("widget definition '{}' has duplicate common override '{}'", type, commonOverrides[i].key)
             );
           }
         }

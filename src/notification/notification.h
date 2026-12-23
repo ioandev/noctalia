@@ -24,6 +24,12 @@ enum class NotificationOrigin : uint8_t {
   Internal = 1,
 };
 
+enum class NotificationDndPolicy : uint8_t {
+  Respect = 0,
+  ShowToast = 1,
+  Bypass = 2,
+};
+
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 using WallClock = std::chrono::system_clock;
@@ -41,18 +47,36 @@ struct NotificationImageData {
   bool operator==(const NotificationImageData&) const = default;
 };
 
+// Large image shown under the body of an internal notification, such as a screenshot.
+struct NotificationPreview {
+  std::string path;
+  std::int32_t width = 0;
+  std::int32_t height = 0;
+
+  bool operator==(const NotificationPreview&) const = default;
+};
+
 struct Notification {
   uint32_t id;
   NotificationOrigin origin;
+  NotificationDndPolicy dndPolicy = NotificationDndPolicy::Respect;
   bool transient = false;
+  // Opt-in for internal notifications that must survive being missed. External notifications are
+  // already kept; internal ones are toast-only unless they set this.
+  bool persistInHistory = false;
   std::string appName;
   std::string summary;
   std::string body;
+  std::string sender;
   int32_t timeout;
   Urgency urgency;
   std::vector<std::string> actions; // pairs: [key, label, key, label, ...]
   std::optional<std::string> icon;
+  bool iconIsAppIcon = false;
   std::optional<NotificationImageData> imageData;
+  // Internal origin only: action keys are glyph names, drawn as icon buttons with the label as tooltip.
+  bool actionIcons = false;
+  std::optional<NotificationPreview> preview;
   std::optional<std::string> category;
   std::optional<std::string> desktopEntry;
   TimePoint receivedTime;              // add/replace time used for duplicate burst suppression

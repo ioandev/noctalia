@@ -1,26 +1,22 @@
 #include "shell/wallpaper/panel/wallpaper_scanner.h"
 
 #include "core/log.h"
+#include "system/directory_scanner.h"
+#include "util/file_utils.h"
+#include "util/string_utils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cerrno>
+#include <string>
 #include <sys/eventfd.h>
 #include <system_error>
 #include <unistd.h>
+#include <unordered_set>
 #include <utility>
 
 namespace {
 
   constexpr Logger kLog("wp-scan");
-
-  bool hasImageExtension(const std::filesystem::path& p) {
-    auto ext = p.extension().string();
-    for (char& c : ext) {
-      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp" || ext == ".bmp" || ext == ".gif";
-  }
 
   // Pull the entry's modification time from the cached directory_entry metadata
   // so date sorting later never has to stat again.
@@ -34,36 +30,27 @@ namespace {
   }
 
   void collectFlat(const std::filesystem::path& dir, std::vector<WallpaperEntry>& out) {
-    std::error_code ec;
-    for (auto it = std::filesystem::recursive_directory_iterator(
-             dir, std::filesystem::directory_options::skip_permission_denied, ec
-         );
-         !ec && it != std::filesystem::end(it); it.increment(ec)) {
-      if (ec) {
-        break;
-      }
-      const auto& entry = *it;
-      if (entry.path().filename().string().starts_with('.')) {
-        if (entry.is_directory()) {
-          it.disable_recursion_pending();
+    FileUtils::walkDirectoryTree(
+        dir,
+        [](const std::filesystem::directory_entry& entry) {
+          return !entry.path().filename().string().starts_with('.');
+        },
+        [&out](const std::filesystem::directory_entry& entry) {
+          if (entry.path().filename().string().starts_with('.')) {
+            return;
+          }
+          std::error_code typeEc;
+          if (!entry.is_regular_file(typeEc) || typeEc || !DirectoryScanner::isImagePath(entry.path())) {
+            return;
+          }
+          WallpaperEntry e;
+          e.name = entry.path().filename().string();
+          e.absPath = entry.path();
+          e.isDir = false;
+          cacheMtime(entry, e);
+          out.push_back(std::move(e));
         }
-        continue;
-      }
-
-      std::error_code typeEc;
-      if (!entry.is_regular_file(typeEc) || typeEc) {
-        continue;
-      }
-      if (!hasImageExtension(entry.path())) {
-        continue;
-      }
-      WallpaperEntry e;
-      e.name = entry.path().filename().string();
-      e.absPath = entry.path();
-      e.isDir = false;
-      cacheMtime(entry, e);
-      out.push_back(std::move(e));
-    }
+    );
   }
 
   void collectShallow(const std::filesystem::path& dir, std::vector<WallpaperEntry>& out) {
@@ -86,7 +73,7 @@ namespace {
         out.push_back(std::move(e));
         continue;
       }
-      if (entry.is_regular_file(typeEc) && !typeEc && hasImageExtension(entry.path())) {
+      if (entry.is_regular_file(typeEc) && !typeEc && DirectoryScanner::isImagePath(entry.path())) {
         WallpaperEntry e;
         e.name = entry.path().filename().string();
         e.absPath = entry.path();
@@ -98,21 +85,12 @@ namespace {
   }
 
   void sortEntries(std::vector<WallpaperEntry>& entries) {
-    // Directories first, then files; both sorted case-insensitively by name.
+    // Directories first, then files; natural case-insensitive name order.
     std::ranges::sort(entries, [](const WallpaperEntry& a, const WallpaperEntry& b) {
       if (a.isDir != b.isDir) {
         return a.isDir;
       }
-      const auto& as = a.name;
-      const auto& bs = b.name;
-      for (std::size_t i = 0; i < as.size() && i < bs.size(); ++i) {
-        const auto ac = std::tolower(static_cast<unsigned char>(as[i]));
-        const auto bc = std::tolower(static_cast<unsigned char>(bs[i]));
-        if (ac != bc) {
-          return ac < bc;
-        }
-      }
-      return as.size() < bs.size();
+      return StringUtils::naturalCaseInsensitiveLess(a.name, b.name);
     });
   }
 
@@ -137,7 +115,7 @@ WallpaperScanner::WallpaperScanner() {
   if (m_eventFd < 0) {
     kLog.warn("failed to create eventfd; wallpaper scans will not wake the loop");
   }
-  m_worker = std::thread([this]() { workerLoop(); });
+  m_worker = std::thread([this] { workerLoop(); });
 }
 
 WallpaperScanner::~WallpaperScanner() {
@@ -257,7 +235,7 @@ void WallpaperScanner::workerLoop() {
     Job job;
     {
       std::unique_lock<std::mutex> lock(m_queueMutex);
-      m_queueCv.wait(lock, [this]() { return m_shutdown.load() || !m_jobQueue.empty(); });
+      m_queueCv.wait(lock, [this] { return m_shutdown.load() || !m_jobQueue.empty(); });
       if (m_shutdown.load()) {
         return;
       }

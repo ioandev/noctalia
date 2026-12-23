@@ -2,7 +2,8 @@
 
 #include "config/config_service.h"
 #include "core/ui_phase.h"
-#include "ui/controls/screen_corner.h"
+#include "shell/render/shell_render_styles.h"
+#include "shell/screen_corners/screen_corner.h"
 #include "wayland/wayland_connection.h"
 
 #include <algorithm>
@@ -64,11 +65,12 @@ void ScreenCorners::onConfigReload() {
   // The bar and dock share the Top layer with the corners, and wlr-layer-shell stacks
   // same-layer surfaces by creation order with no way to restack afterwards. A config
   // change that makes either recreate its surfaces (a bar corner radius resizes the
-  // surface, for instance) puts them above the corners, which then get clipped away
-  // wherever the bar sits. Recreate ours too so they climb back on top; this callback is
-  // registered after the bar's, so the rebuild lands last.
+  // surface, or a shadow change alters bar/dock surface metrics, for instance) puts
+  // them above the corners, which then get clipped away wherever the bar sits.
+  // Recreate ours too so they climb back on top; this callback is registered after
+  // the bar's, so the rebuild lands last.
   const auto& changed = m_config->lastChange();
-  const bool stackingMayHaveChanged = changed.bars || changed.widgets || changed.dock;
+  const bool stackingMayHaveChanged = changed.bars || changed.widgets || changed.dock || changed.shell;
 
   if (cfg.enabled != m_lastEnabled
       || cfg.size != m_lastSize
@@ -185,10 +187,9 @@ void ScreenCorners::buildCornerScene(Corner& corner, std::uint32_t width, std::u
 
   auto root = std::make_unique<ScreenCorner>();
   root->setSize(logicalWidth, logicalHeight);
-  root->setColor(Color{0.0f, 0.0f, 0.0f, 1.0f});
+  root->setColor(Color{0.0F, 0.0F, 0.0F, 1.0F});
   root->setCorner(cornerPosition(cornerIndex));
-  root->setExponent(4.0f);
-  root->setSoftness(1.5f);
+  root->setExponent(4.0F);
 
   corner.sceneRoot = std::move(root);
   corner.builtWidth = width;

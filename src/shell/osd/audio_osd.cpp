@@ -7,21 +7,23 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace {
   constexpr auto kVolumeSoundCooldown = std::chrono::milliseconds(70);
   constexpr auto kSuppressInputOsdAfterOutput = std::chrono::milliseconds(500);
-  constexpr float kVolumeChangeEpsilon = 0.003f;
+  constexpr float kVolumeChangeEpsilon = 0.003F;
+  constexpr auto kConnectSettle = std::chrono::milliseconds(2000);
 
-  [[nodiscard]] bool volumeChanged(float a, float b) { return std::abs(a - b) > kVolumeChangeEpsilon; }
+  bool volumeChanged(float a, float b) { return std::abs(a - b) > kVolumeChangeEpsilon; }
 
   OsdContent makeOutputContent(float volume, bool muted) {
-    const int percent = static_cast<int>(std::round(std::max(0.0f, volume) * 100.0f));
+    const int percent = static_cast<int>(std::round(std::max(0.0F, volume) * 100.0F));
     return OsdContent{
         .kind = OsdKind::Volume,
         .icon = audioVolumeGlyph(volume, muted, false),
         .value = std::to_string(percent) + "%",
-        .progress = std::clamp(volume, 0.0f, 1.0f),
+        .progress = std::clamp(volume, 0.0F, 1.0F),
         .overLimit = percent > 100,
         .inactive = muted,
     };
@@ -30,7 +32,7 @@ namespace {
   OsdContent makeOutputNameContent(std::string name, bool muted) {
     return OsdContent{
         .kind = OsdKind::Volume,
-        .icon = audioVolumeGlyph(1.0f, muted, false),
+        .icon = audioVolumeGlyph(1.0F, muted, false),
         .value = std::move(name),
         .showProgress = false,
         .inactive = muted,
@@ -38,12 +40,12 @@ namespace {
   }
 
   OsdContent makeInputContent(float volume, bool muted) {
-    const int percent = static_cast<int>(std::round(std::max(0.0f, volume) * 100.0f));
+    const int percent = static_cast<int>(std::round(std::max(0.0F, volume) * 100.0F));
     return OsdContent{
         .kind = OsdKind::Microphone,
         .icon = audioVolumeGlyph(volume, muted, true),
         .value = std::to_string(percent) + "%",
-        .progress = std::clamp(volume, 0.0f, 1.0f),
+        .progress = std::clamp(volume, 0.0F, 1.0F),
         .overLimit = percent > 100,
         .inactive = muted,
     };
@@ -52,7 +54,7 @@ namespace {
   OsdContent makeInputNameContent(std::string name, bool muted) {
     return OsdContent{
         .kind = OsdKind::Microphone,
-        .icon = audioVolumeGlyph(1.0f, muted, true),
+        .icon = audioVolumeGlyph(1.0F, muted, true),
         .value = std::move(name),
         .showProgress = false,
         .inactive = muted,
@@ -63,22 +65,6 @@ namespace {
 
 void AudioOsd::bindOverlay(OsdOverlay& overlay) { m_overlay = &overlay; }
 void AudioOsd::setSoundPlayer(SoundPlayer* soundPlayer) { m_soundPlayer = soundPlayer; }
-
-void AudioOsd::primeFromService(const PipeWireService& service) {
-  if (const auto* sink = service.defaultSink(); sink != nullptr) {
-    m_lastSinkId = sink->id;
-    m_lastSinkVolume = sink->volume;
-    m_lastSinkPercent = static_cast<int>(std::round(std::max(0.0f, sink->volume) * 100.0f));
-    m_lastSinkMuted = sink->muted;
-  }
-
-  if (const auto* source = service.defaultSource(); source != nullptr) {
-    m_lastSourceId = source->id;
-    m_lastSourceVolume = source->volume;
-    m_lastSourcePercent = static_cast<int>(std::round(std::max(0.0f, source->volume) * 100.0f));
-    m_lastSourceMuted = source->muted;
-  }
-}
 
 void AudioOsd::suppressFor(std::chrono::milliseconds duration) {
   m_suppressUntil = std::chrono::steady_clock::now() + duration;
@@ -95,12 +81,12 @@ void AudioOsd::showOutput(std::uint32_t sinkId, float volume, bool muted, bool p
     m_currentKind = OsdKind::Volume;
   }
   if (playFeedback && m_soundPlayer != nullptr && now - m_lastSoundAt >= kVolumeSoundCooldown) {
-    m_soundPlayer->play("volume-change");
+    m_soundPlayer->play(SoundPlayer::kEventVolumeChange);
     m_lastSoundAt = now;
   }
   m_lastSinkId = sinkId;
   m_lastSinkVolume = volume;
-  m_lastSinkPercent = static_cast<int>(std::round(std::max(0.0f, volume) * 100.0f));
+  m_lastSinkPercent = static_cast<int>(std::round(std::max(0.0F, volume) * 100.0F));
   m_lastSinkMuted = muted;
 }
 
@@ -116,7 +102,7 @@ void AudioOsd::showOutputName(std::string name, bool muted) {
   }
 }
 
-void AudioOsd::showInput(std::uint32_t sourceId, float volume, bool muted, bool playFeedback) {
+void AudioOsd::showInput(std::uint32_t sourceId, float volume, bool muted) {
   const auto now = std::chrono::steady_clock::now();
   if (now < m_suppressUntil) {
     return;
@@ -125,13 +111,9 @@ void AudioOsd::showInput(std::uint32_t sourceId, float volume, bool muted, bool 
     m_overlay->show(makeInputContent(volume, muted));
     m_currentKind = OsdKind::Microphone;
   }
-  if (playFeedback && m_soundPlayer != nullptr && now - m_lastSoundAt >= kVolumeSoundCooldown) {
-    m_soundPlayer->play("volume-change");
-    m_lastSoundAt = now;
-  }
   m_lastSourceId = sourceId;
   m_lastSourceVolume = volume;
-  m_lastSourcePercent = static_cast<int>(std::round(std::max(0.0f, volume) * 100.0f));
+  m_lastSourcePercent = static_cast<int>(std::round(std::max(0.0F, volume) * 100.0F));
   m_lastSourceMuted = muted;
 }
 
@@ -146,20 +128,44 @@ void AudioOsd::showInputName(std::string name, bool muted) {
   }
 }
 
+void AudioOsd::showOutputValue(float volume, bool muted) {
+  if (m_overlay == nullptr) {
+    return;
+  }
+  m_overlay->show(makeOutputContent(volume, muted));
+  m_currentKind = OsdKind::Volume;
+}
+
+void AudioOsd::showInputValue(float volume, bool muted) {
+  if (m_overlay == nullptr) {
+    return;
+  }
+  m_overlay->show(makeInputContent(volume, muted));
+  m_currentKind = OsdKind::Microphone;
+}
+
 void AudioOsd::onAudioStateChanged(const PipeWireService& service) {
+  if (!service.hasConnected()) {
+    return;
+  }
+  if (!std::exchange(m_hasConnected, true)) {
+    // Devices and defaults arrive over several events after connecting; they set the baseline.
+    suppressFor(kConnectSettle);
+  }
+
   const auto* sink = service.defaultSink();
   const auto* source = service.defaultSource();
 
   const std::uint32_t sinkId = sink != nullptr ? sink->id : 0;
   const std::string sinkName = sink != nullptr ? audioDeviceLabel(*sink) : "";
-  const float sinkVolume = sink != nullptr ? sink->volume : 0.0f;
-  const int sinkPercent = sink != nullptr ? static_cast<int>(std::round(std::max(0.0f, sinkVolume) * 100.0f)) : 0;
+  const float sinkVolume = sink != nullptr ? sink->volume : 0.0F;
+  const int sinkPercent = sink != nullptr ? static_cast<int>(std::round(std::max(0.0F, sinkVolume) * 100.0F)) : 0;
   const bool sinkMuted = sink != nullptr ? sink->muted : false;
 
   const std::uint32_t sourceId = source != nullptr ? source->id : 0;
   const std::string sourceName = source != nullptr ? audioDeviceLabel(*source) : "";
-  const float sourceVolume = source != nullptr ? source->volume : 0.0f;
-  const int sourcePercent = source != nullptr ? static_cast<int>(std::round(std::max(0.0f, sourceVolume) * 100.0f)) : 0;
+  const float sourceVolume = source != nullptr ? source->volume : 0.0F;
+  const int sourcePercent = source != nullptr ? static_cast<int>(std::round(std::max(0.0F, sourceVolume) * 100.0F)) : 0;
   const bool sourceMuted = source != nullptr ? source->muted : false;
 
   const auto now = std::chrono::steady_clock::now();
@@ -210,7 +216,7 @@ void AudioOsd::onAudioStateChanged(const PipeWireService& service) {
     } else if (sourceRouteChanged && now >= m_suppressAutoInputOsdUntil) {
       showInputName(sourceName, sourceMuted);
     } else if ((sourceVolumeChanged || sourceMuteChanged) && now >= m_suppressAutoInputOsdUntil) {
-      showInput(source->id, source->volume, sourceMuted, sourceVolumeChanged && !sourceMuted);
+      showInput(source->id, source->volume, sourceMuted);
     }
   }
 

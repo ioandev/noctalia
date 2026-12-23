@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/config_types.h"
+#include "scripting/plugin_layer_config.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace scripting {
@@ -20,6 +22,7 @@ namespace scripting {
     Double,
     String,
     StringList,
+    StringMap,
     File,
     Folder,
     Glyph,
@@ -51,6 +54,7 @@ namespace scripting {
     double numberDefault = 0.0;
     std::string stringDefault;
     std::vector<std::string> stringListDefault;
+    WidgetSettingStringMap stringMapDefault;
 
     std::optional<double> minValue;
     std::optional<double> maxValue;
@@ -58,10 +62,13 @@ namespace scripting {
     std::vector<ManifestSelectOption> options;
     std::vector<std::string> extensions;
     bool advanced = false;
+    // The value is a credential (API key, token, password): `noctalia config export --credentials`
+    // omits or blanks it. Only valid on string, string_list, and string_map settings.
+    bool secret = false;
     std::optional<ManifestVisibility> visibleWhen;
 
     // The declared default mapped to a settings value.
-    [[nodiscard]] WidgetSettingValue defaultValue() const;
+    WidgetSettingValue defaultValue() const;
   };
 
   // Entry types a plugin may declare. P0 routes only Widget to a surface; the rest
@@ -73,6 +80,7 @@ namespace scripting {
     DesktopWidget,
     LauncherProvider,
     Service,
+    Layer,
   };
 
   // A launcher result category, declared statically on a [[launcher_provider]]
@@ -87,6 +95,16 @@ namespace scripting {
     std::string id;    // unique within the plugin
     std::string entry; // relative .luau filename
     std::vector<ManifestField> settings;
+
+    // Bar gesture defaults declared by a [[widget]] entry, as raw gesture-key/action pairs
+    // ("middle" -> "exec playerctl pause"). They feed the same defaults layer built-in widget
+    // types use, so `[widget.<name>.actions]` still overrides them. Kept as strings here: the
+    // gesture vocabulary and action grammar belong to the bar, not to the manifest parser.
+    std::vector<std::pair<std::string, std::string>> widgetActions;
+
+    // Whether the bar draws its whole-widget hover highlight over this [[widget]] entry
+    // (`hover_highlight`, plugin_api >= 34). False when the widget draws its own per-item hover.
+    bool widgetHoverHighlight = true;
 
     // Launcher-provider routing metadata (parsed only for LauncherProvider entries);
     // static so the launcher routes/filters without invoking the plugin.
@@ -108,17 +126,45 @@ namespace scripting {
     double panelHeight = 0.0;
     bool panelWidthFill = false;
     bool panelHeightFill = false;
-    // Host-standard shell placement settings (see plugin_panel_shell.*). Parsed from
-    // optional [[panel]] keys; injected settings use "{id}_placement" etc.
+    // height = "content": the panel's height follows its rendered tree, capped at
+    // panelMaxHeight (required with it).
+    bool panelHeightContent = false;
+    double panelMaxHeight = 0.0;
+    // Host-standard shell settings (see plugin_panel_shell.*). Optional
+    // [[panel]] keys provide defaults; injected settings use "{id}_placement",
+    // "{id}_layer", and the corresponding canonical suffixes.
     std::string panelPlacementDefault = "floating";
     std::string panelPositionDefault = "auto";
     bool panelOpenNearClickDefault = false;
+    // The floating layer setting defaults to Follow to use the configured
+    // floating panel layer. An attached panel always follows its host bar's layer.
+    std::string panelLayerDefault = "follow";
+    // false: keep open on outside click (auth prompts)
+    bool panelDismissOnOutsideClick = true;
+    // Keyboard focus policy: "on_demand" (focus on click), "exclusive" (focus on
+    // open), or "none" (never focus, so the panel can drive the app the user is
+    // actually typing into). "none" requires panelDismissOnOutsideClick = false.
+    std::string panelKeyboardFocus = "on_demand";
+    // true: live outside PanelManager's single active-panel slot, so opening another
+    // panel leaves this one on screen. Requires panelDismissOnOutsideClick = false.
+    bool panelPersistent = false;
+    // Key chord specs ("space", "ctrl+r") this panel takes over while it holds keyboard
+    // focus. Each is validated as a chord at parse time. While focused, a matching press
+    // or release is delivered to the script's onKey(chord, pressed) and not handled by
+    // the host, so the panel can drive its own key interactions. Verbatim spec strings:
+    // the script is called back with the same text declared here.
+    std::vector<std::string> panelCaptureKeys;
+
+    // Surface defaults of a [[layer]] entry (plugin_api >= 36); noctalia.layer.configure() changes
+    // them at runtime. `layerVisible` shows the layer as soon as its plugin loads.
+    PluginLayerConfig layerConfig;
+    bool layerVisible = false;
   };
 
   struct PluginManifest {
-    std::string id;   // "author/plugin"
-    std::string name; // mandatory display name
-    std::string version;
+    std::string id;                     // "author/plugin"
+    std::string name;                   // mandatory display name
+    std::string version;                // mandatory MAJOR.MINOR.PATCH
     std::uint32_t pluginApiVersion = 0; // mandatory
     std::string author;
     std::string license = "MIT";
@@ -133,22 +179,22 @@ namespace scripting {
     // per-entry instance setting; seeded into all of the plugin's runtimes.
     std::vector<ManifestField> settings;
 
-    [[nodiscard]] const PluginEntry* findEntry(std::string_view entryId) const;
+    const PluginEntry* findEntry(std::string_view entryId) const;
   };
 
-  // The TOML array-table name for each entry kind (e.g. "widget" -> [[widget]]).
-  [[nodiscard]] std::string_view pluginEntryTableName(PluginEntryKind kind);
+  // Canonical plugin version: three non-negative decimal components without leading zeros.
+  bool isValidPluginVersion(std::string_view version);
 
   // Build the runtime settings for an instance: every declared field seeded with
   // its manifest default, then overlaid by the instance's configured values.
   // Only declared keys are emitted, so a `getConfig` of an undeclared key stays a
   // loud miss rather than silently resolving from a stray override.
-  [[nodiscard]] std::unordered_map<std::string, WidgetSettingValue>
+  std::unordered_map<std::string, WidgetSettingValue>
   seedEntrySettings(const PluginEntry& entry, const std::unordered_map<std::string, WidgetSettingValue>& overrides);
 
   // Overlay the plugin-level settings (manifest defaults, then `pluginOverrides`)
   // onto an already-seeded entry settings map. A key already present (an entry-level
-  // setting) is left untouched — entry-level wins over plugin-level.
+  // setting) is left untouched: entry-level wins over plugin-level.
   void mergePluginSettings(
       const PluginManifest& manifest, const std::unordered_map<std::string, WidgetSettingValue>& pluginOverrides,
       std::unordered_map<std::string, WidgetSettingValue>& seeded
@@ -156,15 +202,17 @@ namespace scripting {
 
   // Settings-map equality with int/double coercion (matches config override
   // comparison), so reseeding a service from an unchanged config is a no-op.
-  [[nodiscard]] bool settingsEqual(
+  bool settingsEqual(
       const std::unordered_map<std::string, WidgetSettingValue>& a,
       const std::unordered_map<std::string, WidgetSettingValue>& b
   );
 
   // Parse a plugin.toml. Returns nullopt and sets `error` on a hard failure:
-  // unreadable file, TOML parse error, or a missing mandatory `id` / `name` / `plugin_api`.
-  // Entry ids are validated for uniqueness within the plugin.
-  [[nodiscard]] std::optional<PluginManifest>
-  parsePluginManifest(const std::filesystem::path& manifestPath, std::string* error);
+  // unreadable file, TOML parse error, invalid mandatory metadata, or invalid entries/settings.
+  // With `problems` (`noctalia plugins lint`), also collects the mistakes the runtime tolerates
+  // silently: unknown keys, wrongly typed values it ignores, skipped entries and settings.
+  std::optional<PluginManifest> parsePluginManifest(
+      const std::filesystem::path& manifestPath, std::string* error, std::vector<std::string>* problems = nullptr
+  );
 
 } // namespace scripting

@@ -13,6 +13,9 @@ struct SessionActionHooks {
   std::function<bool()> onLogout;
   std::function<bool()> onReboot;
   std::function<bool()> onShutdown;
+  // Armed before Noctalia-initiated suspend so PrepareForSleep can skip lock-before-sleep.
+  std::function<void()> onBeforePlainSuspend;
+  std::function<void()> onPlainSuspendAborted;
 };
 
 class SessionActionRunner {
@@ -22,17 +25,15 @@ public:
   void setHooks(SessionActionHooks hooks);
   void setPowerConfig(const ShellSessionConfig::ShellSessionPowerConfig& power);
   void invoke(const SessionPanelActionConfig& cfg) const;
-  [[nodiscard]] bool lock() const;
-  [[nodiscard]] bool requestSuspendDetached() const;
-  [[nodiscard]] bool requestRebootDetached() const;
-  [[nodiscard]] bool requestShutdownDetached() const;
-  [[nodiscard]] bool lockThenSuspendDetached() const;
+  bool lock() const;
+  bool requestSuspendDetached() const;
+  bool requestRebootDetached() const;
+  bool requestRebootUefiDetached() const;
+  bool requestShutdownDetached() const;
+  bool lockThenSuspendDetached() const;
 
 private:
-  [[nodiscard]] std::function<bool()> hookFor(std::string_view action) const;
-  [[nodiscard]] bool suspendBlocking() const;
-  [[nodiscard]] bool rebootBlocking() const;
-  [[nodiscard]] bool shutdownBlocking() const;
+  std::function<bool()> hookFor(std::string_view action) const;
 
   CompositorPlatform& m_platform;
   LockScreen& m_lockScreen;
@@ -48,5 +49,6 @@ private:
   // Auto-detection cache: where to start scanning fallback variants next time.
   mutable std::optional<std::size_t> m_cachedSuspendAutoStartIdx;
   mutable std::optional<std::size_t> m_cachedRebootAutoStartIdx;
+  mutable std::optional<std::size_t> m_cachedRebootUefiAutoStartIdx;
   mutable std::optional<std::size_t> m_cachedShutdownAutoStartIdx;
 };

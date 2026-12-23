@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/timer_manager.h"
-#include "render/core/thumbnail_service.h"
 #include "shell/panel/panel.h"
 
 #include <cstddef>
@@ -15,6 +14,7 @@ class Button;
 class AsyncTextureCache;
 class ClipboardService;
 class Flex;
+class Glyph;
 class Image;
 class Input;
 class InputArea;
@@ -28,24 +28,20 @@ struct ClipboardEntry;
 
 class ClipboardPanel : public Panel {
 public:
-  ClipboardPanel(
-      ClipboardService* clipboard, ConfigService* config, ThumbnailService* thumbnails, AsyncTextureCache* asyncTextures
-  );
+  ClipboardPanel(ClipboardService* clipboard, ConfigService* config, AsyncTextureCache* asyncTextures);
   ~ClipboardPanel() override;
   void setActivateCallback(std::function<void(const ClipboardEntry&)> callback);
-  void clearHistoryFromIpc();
 
   void create() override;
   void onOpen(std::string_view context) override;
   void onClose() override;
 
-  [[nodiscard]] float preferredWidth() const override { return scaled(720.0f); }
-  [[nodiscard]] float preferredHeight() const override { return scaled(560.0f); }
-  [[nodiscard]] LayerShellLayer layer() const override { return LayerShellLayer::Overlay; }
-  [[nodiscard]] LayerShellKeyboard keyboardMode() const override { return LayerShellKeyboard::Exclusive; }
-  [[nodiscard]] bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit) override;
-  [[nodiscard]] InputArea* initialFocusArea() const override;
-  [[nodiscard]] PanelPlacement panelPlacement() const noexcept override;
+  float preferredWidth() const override { return scaled(720.0F); }
+  float preferredHeight() const override { return scaled(560.0F); }
+  LayerShellKeyboard keyboardMode() const override { return LayerShellKeyboard::Exclusive; }
+  bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool repeat) override;
+  InputArea* initialFocusArea() const override;
+  PanelPlacement panelPlacement() const noexcept override;
 
 private:
   void doLayout(Renderer& renderer, float width, float height) override;
@@ -56,7 +52,8 @@ private:
   void updatePreviewActions();
   void rebuildPreview(Renderer& renderer, float width, float height);
   void selectIndex(std::size_t index);
-  void activateSelected();
+  void selectByStorageId(const std::string& storageId);
+  void activateSelected(bool paste = true);
   void togglePinSelected();
   void runImageAction();
   void requestClearUnpinnedHistory();
@@ -73,12 +70,11 @@ private:
   void resetClearConfirmation();
   void applyFilter();
   void onFilterChanged(const std::string& text);
-  [[nodiscard]] std::size_t selectedHistoryIndex() const;
+  std::size_t selectedHistoryIndex() const;
 
   ClipboardService* m_clipboard = nullptr;
   std::function<void(const ClipboardEntry&)> m_activateCallback;
   ConfigService* m_config = nullptr;
-  ThumbnailService* m_thumbnails = nullptr;
   AsyncTextureCache* m_asyncTextures = nullptr;
 
   InputArea* m_focusArea = nullptr;
@@ -110,6 +106,7 @@ private:
   ScrollView* m_previewScrollView = nullptr;
   Flex* m_previewContent = nullptr;
   Image* m_previewImage = nullptr;
+  Glyph* m_previewPlaceholder = nullptr;
 
   std::size_t m_selectedIndex = 0;
   std::size_t m_previewPayloadIndex = static_cast<std::size_t>(-1);
@@ -120,12 +117,9 @@ private:
   std::string m_deleteConfirmStorageId;
   std::uint64_t m_lastChangeSerial = 0;
   bool m_clearConfirm = false;
-  float m_lastWidth = 0.0f;
-  float m_lastHeight = 0.0f;
-  float m_lastPreviewWidth = -1.0f;
-  float m_lastPreviewHeight = -1.0f;
-  float m_listRowHeight = 0.0f;
+  float m_lastWidth = 0.0F;
+  float m_lastHeight = 0.0F;
+  float m_lastPreviewWidth = -1.0F;
+  float m_lastPreviewHeight = -1.0F;
   bool m_pendingScrollToSelected = false;
-  bool m_thumbnailRefreshPending = false;
-  ThumbnailService::Subscription m_thumbnailPendingSub;
 };

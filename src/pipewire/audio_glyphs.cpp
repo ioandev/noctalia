@@ -5,20 +5,18 @@
 
 namespace {
 
-  [[nodiscard]] int displayedVolumePercent(float volume) {
-    return static_cast<int>(std::round(std::max(0.0f, volume) * 100.0f));
-  }
+  int displayedVolumePercent(float volume) { return static_cast<int>(std::round(std::max(0.0F, volume) * 100.0F)); }
 
 } // namespace
 
 const char* audioVolumeGlyph(float volume, bool muted, bool isInput) {
   if (isInput) {
-    return muted ? "microphone-mute" : "microphone";
+    return (muted || displayedVolumePercent(volume) == 0) ? "microphone-mute" : "microphone";
   }
   if (muted || displayedVolumePercent(volume) == 0) {
     return "volume-mute";
   }
-  if (volume < 0.4f) {
+  if (volume < 0.4F) {
     return "volume-low";
   }
   return "volume-high";

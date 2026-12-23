@@ -4,15 +4,24 @@
 #include "core/log.h"
 #include "ipc/ipc_arg_parse.h"
 #include "ipc/ipc_service.h"
+#include "pipewire/audio_media_class.h"
+#include "pipewire/audio_route_selection.h"
+#include "pipewire/pipewire_context.h"
+#include "pipewire/pipewire_error.h"
+#include "pipewire/privacy_capture_classification.h"
 #include "pipewire/wireplumber_mixer.h"
+#include "system/v4l2_camera.h"
 #include "util/string_utils.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <climits>
 #include <cmath>
+#include <concepts>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -34,11 +43,17 @@
 #include <string_view>
 #include <tuple>
 
+// SPA's parse/build macros (spa_pod_parse_object, spa_pod_builder_add_object) expand to GNU
+// statement expressions in this file; Clang reports them under -Wpedantic, GCC does not.
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Wgnu-statement-expression-from-macro-expansion"
+#endif
+
 namespace {
 
   // Volume change thresholds.
-  constexpr auto kVolumeStepDefault = 0.05f;
-  constexpr auto kVolumeChangeEpsilon = 0.0001f;
+  constexpr auto kVolumeStepDefault = 0.05F;
+  constexpr auto kVolumeChangeEpsilon = 0.0001F;
 
   // Held-key relative adjustment: accumulate a gesture-local target so async read-back echoes
   // can't rubber-band the ramp; a gap past the window or a direction change restarts the gesture.
@@ -47,7 +62,69 @@ namespace {
 
   // Write guard: keep optimistic local volume briefly and ignore echoes within epsilon.
   constexpr auto kVolumeWriteGuardDuration = std::chrono::milliseconds(400);
-  constexpr auto kVolumeWriteGuardEpsilon = 0.02f;
+  constexpr auto kVolumeWriteGuardEpsilon = 0.02F;
+  constexpr auto kReconnectInitialDelay = std::chrono::milliseconds(250);
+  constexpr auto kReconnectMaxDelay = std::chrono::seconds(5);
+  // Camera node opens and closes come in bursts (browsers probe every device), and procfs may not
+  // list the new descriptor yet when IN_OPEN arrives, so scans run once the burst has settled.
+  constexpr auto kCameraScanDelay = std::chrono::milliseconds(500);
+  constexpr auto kCameraScanCheckInterval = std::chrono::milliseconds(50);
+  // Applications such as Discord briefly open every camera to query its capabilities. A direct
+  // V4L2 user is reported only once it has held the device this long, so probes never show.
+  constexpr auto kCameraHoldTime = std::chrono::seconds(3);
+
+  // Milliseconds until deadline, rounded up and clamped to [0, INT_MAX].
+  int pollMsUntil(std::chrono::steady_clock::time_point deadline, std::chrono::steady_clock::time_point now) noexcept {
+    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now);
+    return static_cast<int>(
+        std::clamp(remaining, std::chrono::milliseconds::zero(), std::chrono::milliseconds{INT_MAX}).count()
+    );
+  }
+
+  bool pipeWireVersionSupportsPassiveFollow(std::string_view version) {
+    const auto majorEnd = version.find('.');
+    if (majorEnd == std::string_view::npos) {
+      return false;
+    }
+
+    std::uint32_t major = 0;
+    const auto* const begin = version.data();
+    const auto* const majorEndPtr = begin + majorEnd;
+    const auto [majorPtr, majorError] = std::from_chars(begin, majorEndPtr, major);
+    if (majorError != std::errc{} || majorPtr != majorEndPtr) {
+      return false;
+    }
+
+    std::uint32_t minor = 0;
+    const auto* const minorBegin = majorEndPtr + 1;
+    const auto* const end = begin + version.size();
+    const auto [minorPtr, minorError] = std::from_chars(minorBegin, end, minor);
+    if (minorError != std::errc{} || minorPtr == minorBegin) {
+      return false;
+    }
+
+    return major > 1 || (major == 1 && minor >= 7);
+  }
+
+  void onCoreInfo(void* data, const pw_core_info* info) {
+    auto* svc = static_cast<PipeWireService*>(data);
+    svc->onCoreInfo(info);
+  }
+  void onCoreDone(void* data, std::uint32_t id, int sequence) {
+    auto* svc = static_cast<PipeWireService*>(data);
+    svc->onCoreDone(id, sequence);
+  }
+  void onCoreError(void* data, std::uint32_t id, int sequence, int result, const char* message) {
+    auto* svc = static_cast<PipeWireService*>(data);
+    svc->onCoreError(id, sequence, result, message);
+  }
+
+  const pw_core_events kCoreEvents = {
+      .version = PW_VERSION_CORE_EVENTS,
+      .info = onCoreInfo,
+      .done = onCoreDone,
+      .error = onCoreError,
+  };
 
   // Registry events.
   void onRegistryGlobal(
@@ -166,20 +243,38 @@ namespace {
     spa_hook* listener = nullptr;
   };
 
-  int onMetadataProperty(void* data, std::uint32_t, const char* key, const char*, const char* value) {
-    if (key == nullptr || value == nullptr) {
+  constexpr Logger kLog("pipewire");
+
+  // Deprecated per-stream routing key in the "default" metadata; PipeWire ships no PW_KEY_* for it.
+  constexpr auto kMetadataTargetNodeKey = "target.node";
+
+  int onMetadataProperty(void* data, std::uint32_t subject, const char* key, const char*, const char* value) {
+    auto* md = static_cast<MetadataData*>(data);
+    if (key == nullptr) {
+      // PipeWire cleared every key for this subject, including target.object.
+      md->service->onTargetObjectMetadata(subject, {});
       return 0;
     }
-    auto* md = static_cast<MetadataData*>(data);
+
     if (std::strcmp(key, "default.audio.sink") == 0 || std::strcmp(key, "default.audio.source") == 0) {
+      if (value == nullptr) {
+        return 0;
+      }
       const std::string name = extractDefaultMetadataNodeName(std::string_view(value));
       if (!name.empty()) {
-        spa_dict_item items[1];
-        items[0] = SPA_DICT_ITEM_INIT(key, name.c_str());
-        spa_dict dict = SPA_DICT_INIT(items, 1);
+        spa_dict_item items[] = {{.key = key, .value = name.c_str()}};
+        spa_dict dict{.flags = 0, .n_items = 1, .items = items};
         md->service->parseDefaultNodes(&dict);
       }
+      return 0;
     }
+
+    if (std::strcmp(key, PW_KEY_TARGET_OBJECT) == 0) {
+      // value == nullptr means the property was cleared (route reset to default).
+      md->service->onTargetObjectMetadata(subject, value != nullptr ? std::string(value) : std::string{});
+      return 0;
+    }
+
     return 0;
   }
 
@@ -200,7 +295,7 @@ namespace {
     return dict != nullptr && spa_dict_lookup(dict, key) != nullptr;
   }
 
-  [[nodiscard]] bool isTruthyPipeWireProp(std::string_view value) { return value == "true" || value == "1"; }
+  bool isTruthyPipeWireProp(std::string_view value) { return value == "true" || value == "1"; }
 
   bool applyStreamFilterPropsFromDict(PipeWireService::NodeData& nd, const spa_dict* props, bool mergeOnly) {
     if (props == nullptr) {
@@ -220,43 +315,38 @@ namespace {
     };
 
     updateStringField(nd.linkGroup, PW_KEY_NODE_LINK_GROUP);
+    updateStringField(nd.targetObject, PW_KEY_TARGET_OBJECT);
+    updateStringField(nd.nodeTarget, "node.target");
 
-    const bool hasTargetObject = dictHas(props, PW_KEY_TARGET_OBJECT);
-    const bool hasNodeTarget = dictHas(props, "node.target");
-    if (!mergeOnly || hasTargetObject || hasNodeTarget) {
-      std::string target = dictGet(props, PW_KEY_TARGET_OBJECT);
-      if (target.empty()) {
-        target = dictGet(props, "node.target");
+    auto updateBoolField = [&](bool& field, const char* key) {
+      if (mergeOnly && !dictHas(props, key)) {
+        return;
       }
-      if (nd.targetObject != target) {
-        nd.targetObject = std::move(target);
+      const bool value = isTruthyPipeWireProp(dictGet(props, key));
+      if (field != value) {
+        field = value;
         changed = true;
       }
-    }
-
-    if (!mergeOnly || dictHas(props, PW_KEY_NODE_PASSIVE)) {
-      const bool passive = isTruthyPipeWireProp(dictGet(props, PW_KEY_NODE_PASSIVE));
-      if (nd.nodePassive != passive) {
-        nd.nodePassive = passive;
-        changed = true;
-      }
-    }
-
-    if (!mergeOnly || dictHas(props, "stream.capture.sink")) {
-      const bool captureSink = isTruthyPipeWireProp(dictGet(props, "stream.capture.sink"));
-      if (nd.streamCaptureSink != captureSink) {
-        nd.streamCaptureSink = captureSink;
+    };
+    updateBoolField(nd.nodePassive, PW_KEY_NODE_PASSIVE);
+    updateBoolField(nd.streamCaptureSink, "stream.capture.sink");
+    if (nd.mediaClass == "Audio/Sink") {
+      // Native null adapters can omit node.virtual. Honor an explicit value either way.
+      if (dictHas(props, PW_KEY_NODE_VIRTUAL)) {
+        updateBoolField(nd.nodeVirtual, PW_KEY_NODE_VIRTUAL);
+      } else if (!nd.nodeVirtual && dictGet(props, PW_KEY_FACTORY_NAME) == "support.null-audio-sink") {
+        nd.nodeVirtual = true;
         changed = true;
       }
     }
     return changed;
   }
 
-  std::uint32_t parseUint32Or(const std::string& value, std::uint32_t fallback = 0) {
+  template <std::integral T> T parseIntegerOr(const std::string& value, T fallback) {
     if (value.empty()) {
       return fallback;
     }
-    std::uint32_t out = fallback;
+    T out = fallback;
     const auto* begin = value.data();
     const auto* end = value.data() + value.size();
     const auto [ptr, ec] = std::from_chars(begin, end, out);
@@ -264,6 +354,18 @@ namespace {
       return fallback;
     }
     return out;
+  }
+
+  std::uint32_t parseUint32Or(const std::string& value, std::uint32_t fallback = 0) {
+    return parseIntegerOr(value, fallback);
+  }
+
+  std::uint64_t parseUint64Or(const std::string& value, std::uint64_t fallback = 0) {
+    return parseIntegerOr(value, fallback);
+  }
+
+  std::int32_t parseInt32Or(const std::string& value, std::int32_t fallback = kAnyProfileDevice) {
+    return parseIntegerOr(value, fallback);
   }
 
   std::optional<float> parseFloat(const std::string& value) {
@@ -341,10 +443,10 @@ namespace {
       const std::uint32_t elemType = SPA_POD_ARRAY_VALUE_TYPE(arr);
       if (n > 0 && elemType == SPA_TYPE_Float && elemSize == sizeof(float)) {
         const auto* samples = static_cast<const float*>(SPA_POD_ARRAY_VALUES(arr));
-        float maxVol = 0.0f;
+        float maxVol = 0.0F;
         for (std::uint32_t i = 0; i < n; ++i) {
           const float cubic = samples[i];
-          const float linear = std::cbrt(std::max(0.0f, cubic));
+          const float linear = std::cbrt(std::max(0.0F, cubic));
           maxVol = std::max(linear, maxVol);
         }
         outVolume = maxVol;
@@ -354,9 +456,9 @@ namespace {
         return;
       }
     }
-    float cubic = 0.0f;
+    float cubic = 0.0F;
     if (spa_pod_get_float(inner, &cubic) == 0) {
-      outVolume = std::cbrt(std::max(0.0f, cubic));
+      outVolume = std::cbrt(std::max(0.0F, cubic));
       if (outChannelCount != nullptr) {
         *outChannelCount = 1;
       }
@@ -364,9 +466,9 @@ namespace {
   }
 
   struct ParsedPropsVolumes {
-    float channelVol = 1.0f;
-    float scalarVol = 1.0f;
-    float softVol = 1.0f;
+    float channelVol = 1.0F;
+    float scalarVol = 1.0F;
+    float softVol = 1.0F;
     std::uint32_t channelCount = 0;
     bool hasChannel = false;
     bool hasScalar = false;
@@ -381,8 +483,8 @@ namespace {
     if (propsPod == nullptr) {
       return;
     }
-    auto* obj = reinterpret_cast<spa_pod_object*>(const_cast<spa_pod*>(propsPod));
-    spa_pod_prop* prop = nullptr;
+    const auto* obj = reinterpret_cast<const spa_pod_object*>(propsPod);
+    const spa_pod_prop* prop = nullptr;
     SPA_POD_OBJECT_FOREACH(obj, prop) {
       if (prop->key == SPA_PROP_channelVolumes) {
         parseVolumeArrayProp(prop, out->channelVol, &out->channelCount);
@@ -393,9 +495,9 @@ namespace {
         const spa_pod* inner = spa_pod_get_values(&prop->value, &nVals, &choiceType);
         (void)nVals;
         (void)choiceType;
-        float cubic = 0.0f;
+        float cubic = 0.0F;
         if (inner != nullptr && spa_pod_get_float(inner, &cubic) == 0) {
-          out->scalarVol = std::cbrt(std::max(0.0f, cubic));
+          out->scalarVol = std::cbrt(std::max(0.0F, cubic));
           out->hasScalar = true;
         }
       } else if (prop->key == SPA_PROP_softVolumes) {
@@ -416,7 +518,7 @@ namespace {
     }
   }
 
-  [[nodiscard]] float resolvedVolume(const ParsedPropsVolumes& p) {
+  float resolvedVolume(const ParsedPropsVolumes& p) {
     if (p.hasChannel) {
       return p.channelVol;
     }
@@ -426,11 +528,11 @@ namespace {
     if (p.hasSoft) {
       return p.softVol;
     }
-    return -1.0f;
+    return -1.0F;
   }
 
-  [[nodiscard]] bool shouldRejectVolumeWrite(const PipeWireService::NodeData& nd, float candidateVol) {
-    if (nd.lastWrittenVolume < 0.0f) {
+  bool shouldRejectVolumeWrite(const PipeWireService::NodeData& nd, float candidateVol) {
+    if (nd.lastWrittenVolume < 0.0F) {
       return false;
     }
     const auto now = std::chrono::steady_clock::now();
@@ -441,7 +543,7 @@ namespace {
   }
 
   void confirmVolumeWrite(PipeWireService::NodeData& nd, float candidateVol) {
-    if (nd.lastWrittenVolume < 0.0f) {
+    if (nd.lastWrittenVolume < 0.0F) {
       return;
     }
     if (std::abs(candidateVol - nd.lastWrittenVolume) <= kVolumeWriteGuardEpsilon) {
@@ -451,11 +553,11 @@ namespace {
 
   bool mergeIncomingVolumes(PipeWireService::NodeData& nd, const ParsedPropsVolumes& p) {
     const float candidate = resolvedVolume(p);
-    if (candidate >= 0.0f && shouldRejectVolumeWrite(nd, candidate)) {
+    if (candidate >= 0.0F && shouldRejectVolumeWrite(nd, candidate)) {
       return false;
     }
     mergeParsedVolumesIntoNode(nd, p);
-    if (candidate >= 0.0f) {
+    if (candidate >= 0.0F) {
       confirmVolumeWrite(nd, candidate);
     }
     return true;
@@ -463,7 +565,7 @@ namespace {
 
   // Device ParamRoute updates are per-direction; applying every route's volume to all nodes on the same
   // device.id merges playback and capture on combo hardware (see activeRouteForDirection).
-  [[nodiscard]] bool routeVolumeDirectionMatchesNode(std::string_view mediaClass, std::uint32_t routeDirection) {
+  bool routeVolumeDirectionMatchesNode(std::string_view mediaClass, std::uint32_t routeDirection) {
     if (mediaClass == "Audio/Sink") {
       return routeDirection == SPA_DIRECTION_OUTPUT;
     }
@@ -471,35 +573,6 @@ namespace {
       return routeDirection == SPA_DIRECTION_INPUT;
     }
     return true;
-  }
-
-  [[nodiscard]] bool routeIsSelectable(const PipeWireService::DeviceRouteData& route, std::uint32_t wantDir) {
-    return route.index >= 0 && route.direction == wantDir && route.available != SPA_PARAM_AVAILABILITY_no;
-  }
-
-  [[nodiscard]] bool routeIsBetterCandidate(
-      const PipeWireService::DeviceRouteData& candidate, const PipeWireService::DeviceRouteData& current
-  ) {
-    const bool candidateAvailable = candidate.available == SPA_PARAM_AVAILABILITY_yes;
-    const bool currentAvailable = current.available == SPA_PARAM_AVAILABILITY_yes;
-    if (candidateAvailable != currentAvailable) {
-      return candidateAvailable;
-    }
-    return candidate.priority > current.priority;
-  }
-
-  [[nodiscard]] const PipeWireService::DeviceRouteData*
-  activeRouteForDirection(const std::vector<PipeWireService::DeviceRouteData>& routes, std::uint32_t wantDir) {
-    const PipeWireService::DeviceRouteData* best = nullptr;
-    for (const auto& route : routes) {
-      if (!routeIsSelectable(route, wantDir)) {
-        continue;
-      }
-      if (best == nullptr || routeIsBetterCandidate(route, *best)) {
-        best = &route;
-      }
-    }
-    return best;
   }
 
   void upsertRoute(std::vector<PipeWireService::DeviceRouteData>& routes, PipeWireService::DeviceRouteData route) {
@@ -515,7 +588,7 @@ namespace {
     *existing = route;
   }
 
-  [[nodiscard]] std::uint32_t routeDirectionForMediaClass(std::string_view mediaClass) {
+  std::uint32_t routeDirectionForMediaClass(std::string_view mediaClass) {
     if (mediaClass == "Audio/Source") {
       return SPA_DIRECTION_INPUT;
     }
@@ -525,25 +598,12 @@ namespace {
     return 0;
   }
 
-  constexpr Logger kLog("pipewire");
-
-  constexpr auto kTrackedNodeClasses = std::to_array<std::string_view>({
-      "Audio/Sink",
-      "Audio/Source",
-      "Stream/Output/Audio",
-      "Stream/Input/Audio",
-  });
-
   constexpr auto kPrivacyAudioNodeClasses = std::to_array<std::string_view>({
       "Stream/Input/Audio",
   });
 
   constexpr auto kMicrophoneSourceClasses = std::to_array<std::string_view>({
       "Audio/Source",
-  });
-
-  constexpr auto kAudioCaptureConsumerClasses = std::to_array<std::string_view>({
-      "Stream/Input/Audio",
   });
 
   constexpr auto kCameraSourceClasses = std::to_array<std::string_view>({
@@ -555,6 +615,7 @@ namespace {
   });
 
   constexpr auto kScreenShareNamePrefixes = std::to_array<std::string_view>({
+      "xdpw-stream",
       "xdph-streaming",
       "gsr-default",
       "game capture",
@@ -584,27 +645,17 @@ namespace {
 
   bool isProgramStreamClass(std::string_view mediaClass) { return mediaClass == "Stream/Output/Audio"; }
 
-  [[nodiscard]] bool isTrackedNodeClass(std::string_view mediaClass) {
-    return std::ranges::contains(kTrackedNodeClasses, mediaClass) || mediaClass.contains("Video");
-  }
-
-  [[nodiscard]] bool isPrivacyCandidateClass(std::string_view mediaClass) {
+  bool isPrivacyCandidateClass(std::string_view mediaClass) {
     return std::ranges::contains(kPrivacyAudioNodeClasses, mediaClass)
         || (mediaClass.contains("Video") && !mediaClass.contains("Audio"));
   }
 
-  [[nodiscard]] std::string lowercaseAscii(std::string_view value) {
-    std::string out(value);
-    std::ranges::transform(out, out.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return out;
-  }
-
-  [[nodiscard]] bool matchesScreenShareName(std::string_view mediaName, bool includeWeakPrefixes) {
+  bool matchesScreenShareName(std::string_view mediaName, bool includeWeakPrefixes) {
     if (mediaName.empty()) {
       return false;
     }
 
-    const std::string lower = lowercaseAscii(mediaName);
+    const std::string lower = StringUtils::toLower(mediaName);
     return std::ranges::any_of(
                kScreenShareNamePrefixes, [&lower](std::string_view prefix) { return lower.starts_with(prefix); }
            )
@@ -618,23 +669,28 @@ namespace {
            });
   }
 
-  [[nodiscard]] bool isMicrophoneSource(const PipeWireService::NodeData& nd) {
+  bool isMicrophoneSource(const PipeWireService::NodeData& nd) {
     return std::ranges::contains(kMicrophoneSourceClasses, nd.mediaClass);
   }
 
-  [[nodiscard]] bool isAudioCaptureConsumer(const PipeWireService::NodeData& nd) {
-    return std::ranges::contains(kAudioCaptureConsumerClasses, nd.mediaClass) && !nd.streamCaptureSink;
+  bool isAudioCaptureConsumer(const PipeWireService::NodeData& nd) {
+    return noctalia::pipewire::isPrivacyAudioCaptureConsumer({
+        .mediaClass = nd.mediaClass,
+        .linkGroup = nd.linkGroup,
+        .nodePassive = nd.nodePassive,
+        .streamCaptureSink = nd.streamCaptureSink,
+    });
   }
 
-  [[nodiscard]] bool isCameraSource(const PipeWireService::NodeData& nd) {
+  bool isCameraSource(const PipeWireService::NodeData& nd) {
     return std::ranges::contains(kCameraSourceClasses, nd.mediaClass);
   }
 
-  [[nodiscard]] bool isVideoCaptureConsumer(const PipeWireService::NodeData& nd) {
+  bool isVideoCaptureConsumer(const PipeWireService::NodeData& nd) {
     return std::ranges::contains(kVideoCaptureConsumerClasses, nd.mediaClass);
   }
 
-  [[nodiscard]] bool isScreenSource(const PipeWireService::NodeData& nd) {
+  bool isScreenSource(const PipeWireService::NodeData& nd) {
     if (!nd.mediaClass.contains("Video") || nd.mediaClass.contains("Audio")) {
       return false;
     }
@@ -649,7 +705,7 @@ namespace {
     return matchesScreenShareName(nd.name, true);
   }
 
-  [[nodiscard]] std::string privacyAppName(const PipeWireService::NodeData& nd) {
+  std::string privacyAppName(const PipeWireService::NodeData& nd) {
     if (!nd.applicationName.empty()) {
       return nd.applicationName;
     }
@@ -662,7 +718,7 @@ namespace {
     return nd.name;
   }
 
-  [[nodiscard]] std::optional<PrivacyCaptureKind>
+  std::optional<PrivacyCaptureKind>
   classifyPrivacyCapture(const PipeWireService::NodeData& source, const PipeWireService::NodeData& consumer) {
     if (isMicrophoneSource(source) && isAudioCaptureConsumer(consumer)) {
       return PrivacyCaptureKind::Microphone;
@@ -681,22 +737,29 @@ namespace {
 
   // QEMU's libvirt PipeWire backend (node.name "qemu-system-<arch>") is a program stream that needs
   // special handling: it sets target.object and never sets application.name.
-  [[nodiscard]] bool isQemuStreamNode(const PipeWireService::NodeData& nd) {
+  bool isQemuStreamNode(const PipeWireService::NodeData& nd) {
     return isProgramStreamClass(nd.mediaClass) && nd.name.starts_with("qemu-system-");
   }
 
-  [[nodiscard]] bool isProgramOutputNode(const PipeWireService::NodeData& nd) {
-    // Match the "Streams" pavucontrol shows: Stream/Output/Audio without node.link-group. Loopback/
-    // filter endpoints also expose target.object or node.passive and must not appear as application
-    // volumes. QEMU streams are the exception: they set target.object to name the VM target but are
-    // still user-controllable application volumes.
+  bool hasProgramStreamIdentity(const PipeWireService::NodeData& nd) {
+    if (isQemuStreamNode(nd)) {
+      return true;
+    }
+    return !nd.applicationName.empty() || !nd.applicationId.empty() || !nd.applicationBinary.empty();
+  }
+
+  bool isProgramOutputNode(const PipeWireService::NodeData& nd) {
+    // Match the "Streams" pavucontrol shows: Stream/Output/Audio without node.link-group /
+    // node.passive (loopback and filter endpoints). Streams that pin a sink via target.object
+    // (Telegram/OpenAL, etc.) stay visible when they have client/app identity; anonymous
+    // target.object nodes are still treated as filter plumbing.
     if (!isProgramStreamClass(nd.mediaClass) || !nd.streamClassificationReady) {
       return false;
     }
     if (!nd.linkGroup.empty() || nd.nodePassive) {
       return false;
     }
-    if (!nd.targetObject.empty() && !isQemuStreamNode(nd)) {
+    if (!nd.requestedTarget().empty() && !hasProgramStreamIdentity(nd)) {
       return false;
     }
     return true;
@@ -712,52 +775,98 @@ PipeWireService::PipeWireService() {
     throw std::runtime_error("pipewire: failed to create loop");
   }
 
-  m_context = pw_context_new(m_loop, nullptr, 0);
+  m_context = pw_context_new(
+      m_loop,
+      pw_properties_new(noctalia::pipewire::kContextRtModuleKey, noctalia::pipewire::kContextRtModuleDisabled, nullptr),
+      0
+  );
   if (m_context == nullptr) {
     pw_loop_destroy(m_loop);
     throw std::runtime_error("pipewire: failed to create context");
   }
 
+  pw_loop_enter(m_loop);
+  // Applications may already hold a camera open before the shell starts.
+  m_cameraScanAt = std::chrono::steady_clock::now();
+  if (!connectRemote()) {
+    kLog.warn("PipeWire daemon unavailable at startup; retrying in the background");
+    scheduleReconnect();
+  }
+}
+
+PipeWireService::~PipeWireService() {
+  if (m_cameraScan.valid()) {
+    m_cameraScan.wait();
+  }
+  disconnectRemote(false);
+  if (m_context != nullptr) {
+    pw_context_destroy(m_context);
+  }
+  if (m_loop != nullptr) {
+    pw_loop_leave(m_loop);
+    pw_loop_destroy(m_loop);
+  }
+
+  pw_deinit();
+}
+
+bool PipeWireService::connectRemote() {
+  if (m_core != nullptr || m_context == nullptr || m_loop == nullptr) {
+    return m_core != nullptr;
+  }
+
+  m_connectionLossPending = false;
+  m_serverVersion.clear();
+  m_serverSupportsPassiveFollow = false;
+  m_initialSyncSequence = -1;
+  m_reconnecting = m_hasConnected;
+  m_connectionAnnouncementPending = true;
+
   m_core = pw_context_connect(m_context, nullptr, 0);
   if (m_core == nullptr) {
-    pw_context_destroy(m_context);
-    pw_loop_destroy(m_loop);
-    throw std::runtime_error("pipewire: failed to connect to daemon");
+    return false;
   }
+
+  m_coreListener = new spa_hook{};
+  spa_zero(*m_coreListener);
+  pw_core_add_listener(m_core, m_coreListener, &kCoreEvents, this);
 
   m_registry = pw_core_get_registry(m_core, PW_VERSION_REGISTRY, 0);
   if (m_registry == nullptr) {
-    pw_core_disconnect(m_core);
-    pw_context_destroy(m_context);
-    pw_loop_destroy(m_loop);
-    throw std::runtime_error("pipewire: failed to get registry");
+    disconnectRemote(false);
+    return false;
   }
 
   m_registryListener = new spa_hook{};
   spa_zero(*m_registryListener);
   pw_registry_add_listener(m_registry, m_registryListener, &kRegistryEvents, this);
 
-  // Do initial roundtrip to discover existing objects
-  auto* loop = m_loop;
-  pw_core_sync(m_core, PW_ID_CORE, 0);
-  while (pw_loop_iterate(loop, 0) > 0) {
+  m_initialSyncSequence = pw_core_sync(m_core, PW_ID_CORE, 0);
+  if (m_initialSyncSequence < 0) {
+    disconnectRemote(true);
+    return false;
   }
 
-  enumDefaultAudioDeviceParams();
-  while (pw_loop_iterate(loop, 0) > 0) {
+  m_reconnectAt = {};
+  m_reconnectDelay = kReconnectInitialDelay;
+
+  while (pw_loop_iterate(m_loop, 0) > 0) {
+  }
+  if (m_connectionLossPending) {
+    disconnectRemote(true);
+    return false;
   }
   rebuildState();
-
-  kLog.info("connected (version {})", pw_get_library_version());
-  const auto* sink = defaultSink();
-  if (sink != nullptr) {
-    kLog.info("default sink \"{}\" vol={:.0f}%", sink->description, sink->volume * 100.0f);
-  }
+  return true;
 }
 
-PipeWireService::~PipeWireService() {
-  // Destroy node proxies and their listeners
+void PipeWireService::disconnectRemote(bool notifyState) {
+  m_pendingDefaultAudioDevicePropsEnum = false;
+  m_initialSyncSequence = -1;
+
+  // Destroy node proxies and their listeners.
   for (auto& [id, nd] : m_nodes) {
+    (void)id;
     if (nd->listener != nullptr) {
       spa_hook_remove(nd->listener);
       delete nd->listener;
@@ -769,6 +878,7 @@ PipeWireService::~PipeWireService() {
   m_nodes.clear();
 
   for (auto& [id, client] : m_clients) {
+    (void)id;
     if (client.listener != nullptr) {
       spa_hook_remove(client.listener);
       delete client.listener;
@@ -780,6 +890,7 @@ PipeWireService::~PipeWireService() {
   m_clients.clear();
 
   for (auto& [id, device] : m_devices) {
+    (void)id;
     if (device.listener != nullptr) {
       spa_hook_remove(device.listener);
       delete device.listener;
@@ -789,55 +900,253 @@ PipeWireService::~PipeWireService() {
     }
   }
   m_devices.clear();
+  m_links.clear();
+  m_metadataTargetObjects.clear();
 
   for (auto& cleanup : m_metadataCleanups) {
     cleanup();
   }
   m_metadataCleanups.clear();
+  m_defaultMetadata = nullptr;
+  m_defaultSinkName.clear();
+  m_defaultSourceName.clear();
+
+  if (notifyState) {
+    rebuildState();
+  } else {
+    m_state = {};
+    m_privacyState = {};
+  }
 
   if (m_registryListener != nullptr) {
     spa_hook_remove(m_registryListener);
     delete m_registryListener;
+    m_registryListener = nullptr;
   }
 
   if (m_registry != nullptr) {
     pw_proxy_destroy(reinterpret_cast<pw_proxy*>(m_registry));
+    m_registry = nullptr;
+  }
+  if (m_coreListener != nullptr) {
+    spa_hook_remove(m_coreListener);
+    delete m_coreListener;
+    m_coreListener = nullptr;
   }
   if (m_core != nullptr) {
     pw_core_disconnect(m_core);
-  }
-  if (m_context != nullptr) {
-    pw_context_destroy(m_context);
-  }
-  if (m_loop != nullptr) {
-    pw_loop_destroy(m_loop);
+    m_core = nullptr;
   }
 
-  pw_deinit();
+  m_serverVersion.clear();
+  m_serverSupportsPassiveFollow = false;
+  m_connectionLossPending = false;
+  m_connectionAnnouncementPending = false;
+}
+
+void PipeWireService::onCoreInfo(const pw_core_info* info) {
+  if (info == nullptr || info->version == nullptr) {
+    kLog.warn("received PipeWire core info without a version");
+    return;
+  }
+  m_serverVersion = info->version;
+  m_serverSupportsPassiveFollow = pipeWireVersionSupportsPassiveFollow(m_serverVersion);
+}
+
+void PipeWireService::onCoreDone(std::uint32_t id, int sequence) {
+  if (id == PW_ID_CORE && sequence == m_initialSyncSequence) {
+    enumDefaultAudioDeviceParams();
+    announceConnection();
+  }
+}
+
+void PipeWireService::announceConnection() {
+  if (!m_connectionAnnouncementPending) {
+    return;
+  }
+  m_connectionAnnouncementPending = false;
+  m_hasConnected = true;
+
+  if (m_serverVersion.empty()) {
+    kLog.warn("daemon version unavailable; using node.passive=true for the spectrum stream");
+  } else if (m_reconnecting) {
+    kLog.info("reconnected to daemon {}", m_serverVersion);
+  } else {
+    kLog.info("connected to daemon {} (client library {})", m_serverVersion, pw_get_library_version());
+  }
+  // hasConnected() turns true here even when no node changed.
+  emitChanged();
+}
+
+void PipeWireService::onCoreError(std::uint32_t id, int sequence, int result, const char* message) {
+  const char* const detail = message != nullptr ? message : "unknown";
+  switch (noctalia::pipewire::classifyError(id, result)) {
+  case noctalia::pipewire::ErrorDisposition::Reconnect:
+    kLog.warn("core connection error seq={} result={} ({}): {}", sequence, result, spa_strerror(result), detail);
+    m_connectionLossPending = true;
+    return;
+  case noctalia::pipewire::ErrorDisposition::StaleObject:
+    kLog.debug("request target {} seq={} no longer available: {}", id, sequence, detail);
+    return;
+  case noctalia::pipewire::ErrorDisposition::Report:
+    break;
+  }
+
+  kLog.warn("PipeWire error id={} seq={} result={} ({}): {}", id, sequence, result, spa_strerror(result), detail);
 }
 
 int PipeWireService::fd() const noexcept {
-  if (m_loop == nullptr) {
+  if (m_loop == nullptr || m_core == nullptr) {
     return -1;
   }
   auto* loop = m_loop;
   return pw_loop_get_fd(loop);
 }
 
+int PipeWireService::pollTimeoutMs() const noexcept {
+  const auto now = std::chrono::steady_clock::now();
+  int timeout = m_cameraScanAt.has_value() ? pollMsUntil(*m_cameraScanAt, now) : -1;
+  if (m_core == nullptr && m_reconnectAt.time_since_epoch().count() != 0) {
+    const int reconnect = pollMsUntil(m_reconnectAt, now);
+    timeout = timeout < 0 ? reconnect : std::min(timeout, reconnect);
+  }
+  return timeout;
+}
+
+void PipeWireService::dispatchCamera() {
+  if (m_cameraWatch.drain()) {
+    requestCameraScan(std::chrono::steady_clock::now());
+  }
+}
+
+void PipeWireService::requestCameraScan(std::chrono::steady_clock::time_point now) {
+  if (m_cameraScan.valid()) {
+    m_cameraRescan = true;
+    return;
+  }
+  // Never postpone an existing deadline, so a continuous event stream cannot delay the scan
+  // forever, but pull a later hold confirmation forward so a quick close is not missed.
+  const auto deadline = now + kCameraScanDelay;
+  if (!m_cameraScanAt.has_value() || deadline < *m_cameraScanAt) {
+    m_cameraScanAt = deadline;
+  }
+}
+
+void PipeWireService::pollCameraApps() {
+  const auto now = std::chrono::steady_clock::now();
+  if (!m_cameraScanAt.has_value() || now < *m_cameraScanAt) {
+    return;
+  }
+
+  if (!m_cameraScan.valid()) {
+    try {
+      m_cameraScan = std::async(std::launch::async, [] { return v4l2CameraApps(); });
+      m_cameraScanAt = now + kCameraScanCheckInterval;
+    } catch (const std::exception& e) {
+      kLog.warn("could not start camera scan: {}", e.what());
+      m_cameraScanAt.reset();
+    }
+    return;
+  }
+  if (m_cameraScan.wait_for(std::chrono::milliseconds::zero()) != std::future_status::ready) {
+    m_cameraScanAt = now + kCameraScanCheckInterval;
+    return;
+  }
+
+  // Schedule the follow-up before rebuildState so a change callback sees consistent scan state.
+  m_cameraScanAt.reset();
+  if (m_cameraRescan) {
+    m_cameraRescan = false;
+    m_cameraScanAt = now + kCameraScanDelay;
+  }
+  try {
+    auto apps = m_cameraScan.get();
+    std::vector<std::string> confirmed;
+    std::vector<PendingCameraApp> pending;
+    for (auto& app : apps) {
+      if (std::ranges::binary_search(m_cameraApps, app)) {
+        confirmed.push_back(std::move(app));
+        continue;
+      }
+      // Pending users missing from this scan are dropped, so a reopen starts a new hold.
+      const auto it = std::ranges::find(m_cameraPending, app, &PendingCameraApp::app);
+      const auto firstSeen = it != m_cameraPending.end() ? it->firstSeen : now;
+      if (now - firstSeen >= kCameraHoldTime) {
+        confirmed.push_back(std::move(app));
+      } else {
+        const auto confirmAt = firstSeen + kCameraHoldTime;
+        if (!m_cameraScanAt.has_value() || confirmAt < *m_cameraScanAt) {
+          m_cameraScanAt = confirmAt;
+        }
+        pending.push_back({.app = std::move(app), .firstSeen = firstSeen});
+      }
+    }
+    m_cameraPending = std::move(pending);
+    if (confirmed != m_cameraApps) {
+      m_cameraApps = std::move(confirmed);
+      rebuildState();
+    }
+  } catch (const std::exception& e) {
+    kLog.warn("camera scan failed: {}", e.what());
+  }
+}
+
 void PipeWireService::dispatch() {
+  pollCameraApps();
   if (m_loop == nullptr) {
     return;
   }
-  auto* loop = m_loop;
-  // Process all pending events without blocking
-  while (pw_loop_iterate(loop, 0) > 0) {
+
+  if (m_core == nullptr) {
+    if (m_reconnectAt.time_since_epoch().count() != 0
+        && std::chrono::steady_clock::now() >= m_reconnectAt
+        && !connectRemote()) {
+      scheduleReconnect();
+    }
+
+    return;
   }
+
+  int result = 0;
+  do {
+    result = pw_loop_iterate(m_loop, 0);
+  } while (result > 0 && !m_connectionLossPending);
+  if (result < 0 && result != -EINTR) {
+    kLog.warn("PipeWire dispatch failed: {}", spa_strerror(result));
+    m_connectionLossPending = true;
+  }
+  if (m_connectionLossPending) {
+    handleConnectionLoss();
+    return;
+  }
+
   if (m_pendingDefaultAudioDevicePropsEnum) {
     m_pendingDefaultAudioDevicePropsEnum = false;
     enumDefaultAudioDeviceParams();
-    while (pw_loop_iterate(loop, 0) > 0) {
+    do {
+      result = pw_loop_iterate(m_loop, 0);
+    } while (result > 0 && !m_connectionLossPending);
+    if (result < 0 && result != -EINTR) {
+      kLog.warn("PipeWire parameter dispatch failed: {}", spa_strerror(result));
+      m_connectionLossPending = true;
+    }
+    if (m_connectionLossPending) {
+      handleConnectionLoss();
     }
   }
+}
+
+void PipeWireService::scheduleReconnect() {
+  m_reconnectAt = std::chrono::steady_clock::now() + m_reconnectDelay;
+  kLog.info("retrying PipeWire connection in {}ms", m_reconnectDelay.count());
+  m_reconnectDelay =
+      std::min(m_reconnectDelay * 2, std::chrono::duration_cast<std::chrono::milliseconds>(kReconnectMaxDelay));
+}
+
+void PipeWireService::handleConnectionLoss() {
+  kLog.warn("PipeWire connection lost; audio devices will be unavailable until reconnection");
+  disconnectRemote(true);
+  scheduleReconnect();
 }
 
 void PipeWireService::enumDefaultAudioDeviceParams() {
@@ -849,8 +1158,12 @@ void PipeWireService::enumDefaultAudioDeviceParams() {
     if (nd->mediaClass != "Audio/Sink" && nd->mediaClass != "Audio/Source") {
       continue;
     }
-    pw_node_enum_params(nd->proxy, 0, SPA_PARAM_Props, 0, UINT32_MAX, nullptr);
-    pw_node_enum_params(nd->proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, nullptr);
+    if (nd->hasReadablePropsParam) {
+      pw_node_enum_params(nd->proxy, 0, SPA_PARAM_Props, 0, UINT32_MAX, nullptr);
+    }
+    if (nd->hasReadableRouteParam) {
+      pw_node_enum_params(nd->proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, nullptr);
+    }
   }
 }
 
@@ -919,7 +1232,6 @@ void PipeWireService::onRegistryGlobal(std::uint32_t id, const char* type, std::
         pw_device_add_listener(proxy, stored.listener, &kDeviceEvents, &stored);
         std::uint32_t params[] = {SPA_PARAM_Route};
         pw_device_subscribe_params(proxy, params, 1);
-        pw_device_enum_params(proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, nullptr);
       }
     }
     return;
@@ -940,6 +1252,8 @@ void PipeWireService::onRegistryGlobal(std::uint32_t id, const char* type, std::
   // Track audio nodes and privacy-relevant stream nodes.
   if (std::strcmp(type, PW_TYPE_INTERFACE_Node) == 0) {
     std::string mediaClass = dictGet(props, PW_KEY_MEDIA_CLASS);
+    normalizeAudioMediaClass(mediaClass);
+
     if (!isTrackedNodeClass(mediaClass)) {
       return;
     }
@@ -947,6 +1261,7 @@ void PipeWireService::onRegistryGlobal(std::uint32_t id, const char* type, std::
     auto nd = std::make_unique<NodeData>();
     nd->service = this;
     nd->id = id;
+    nd->serial = parseUint64Or(dictGet(props, PW_KEY_OBJECT_SERIAL));
     nd->name = dictGet(props, PW_KEY_NODE_NAME);
     nd->description = dictGet(props, PW_KEY_NODE_DESCRIPTION);
     if (nd->description.empty()) {
@@ -957,6 +1272,7 @@ void PipeWireService::onRegistryGlobal(std::uint32_t id, const char* type, std::
     }
     nd->clientId = parseUint32Or(dictGet(props, "client.id"));
     nd->deviceId = parseUint32Or(dictGet(props, "device.id"));
+    nd->profileDevice = parseInt32Or(dictGet(props, "card.profile.device"));
     nd->applicationName = dictGet(props, "application.name");
     if (nd->applicationName.empty()) {
       nd->applicationName = dictGet(props, "client.name");
@@ -1009,9 +1325,6 @@ void PipeWireService::onRegistryGlobal(std::uint32_t id, const char* type, std::
       // Subscribe to Props param changes
       std::uint32_t params[] = {SPA_PARAM_Props, SPA_PARAM_Route};
       pw_node_subscribe_params(proxy, params, 2);
-      // Fetch current props so initial UI state does not sit at 100%.
-      pw_node_enum_params(proxy, 0, SPA_PARAM_Props, 0, UINT32_MAX, nullptr);
-      pw_node_enum_params(proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, nullptr);
     }
 
     m_nodes[id] = std::move(nd);
@@ -1037,7 +1350,7 @@ void PipeWireService::onRegistryGlobal(std::uint32_t id, const char* type, std::
         spa_zero(*md->listener);
         pw_metadata_add_listener(proxy, md->listener, &kMetadataEvents, md);
         pw_core_sync(md->service->coreHandle(), PW_ID_CORE, 0);
-        m_metadataCleanups.emplace_back([md]() {
+        m_metadataCleanups.emplace_back([md] {
           if (md->listener != nullptr) {
             spa_hook_remove(md->listener);
             delete md->listener;
@@ -1112,6 +1425,8 @@ void PipeWireService::onRegistryGlobalRemove(std::uint32_t id) {
     pw_proxy_destroy(reinterpret_cast<pw_proxy*>(nd->proxy));
   }
   m_nodes.erase(it);
+  // Node ids are recycled, so a route left in the metadata must not carry over to the next node.
+  m_metadataTargetObjects.erase(id);
   rebuildState();
 }
 
@@ -1130,10 +1445,13 @@ void PipeWireService::onNodeInfo(std::uint32_t id, const pw_node_info* info) {
   const bool wasProgramStream = isProgramStreamClass(nd.mediaClass);
   const bool wasPrivacyCandidate = isPrivacyCandidateClass(nd.mediaClass);
   bool filterPropsChanged = false;
+  bool groupingKeyChanged = false;
+  bool profileDeviceChanged = false;
 
   if (info->props != nullptr) {
     std::string mediaClass = dictGet(info->props, PW_KEY_MEDIA_CLASS);
     if (!mediaClass.empty()) {
+      normalizeAudioMediaClass(mediaClass);
       nd.mediaClass = std::move(mediaClass);
     }
     std::string desc = dictGet(info->props, PW_KEY_NODE_DESCRIPTION);
@@ -1142,6 +1460,7 @@ void PipeWireService::onNodeInfo(std::uint32_t id, const pw_node_info* info) {
     }
     std::string name = dictGet(info->props, PW_KEY_NODE_NAME);
     if (!name.empty()) {
+      groupingKeyChanged = nd.mediaClass == "Audio/Sink" && nd.name != name;
       nd.name = name;
     }
     std::string appName = dictGet(info->props, "application.name");
@@ -1159,13 +1478,20 @@ void PipeWireService::onNodeInfo(std::uint32_t id, const pw_node_info* info) {
       nd.applicationId = appId;
     }
     const std::uint32_t clientId = parseUint32Or(dictGet(info->props, "client.id"), nd.clientId);
-    if (clientId != 0) {
+    if (clientId != 0 && clientId != nd.clientId) {
+      groupingKeyChanged = groupingKeyChanged || wasProgramStream;
       nd.clientId = clientId;
     }
     const std::uint32_t deviceId = parseUint32Or(dictGet(info->props, "device.id"), nd.deviceId);
     if (deviceId != 0) {
       nd.deviceId = deviceId;
     }
+    // card.profile.device is absent from the registry-global props and only arrives here, after the
+    // card already published its routes. It selects which card route drives this node, so a change
+    // must re-derive the cached effective mute.
+    const std::int32_t profileDevice = parseInt32Or(dictGet(info->props, "card.profile.device"), nd.profileDevice);
+    profileDeviceChanged = profileDevice != nd.profileDevice;
+    nd.profileDevice = profileDevice;
     std::string appBinary = dictGet(info->props, "application.process.binary");
     if (!appBinary.empty()) {
       nd.applicationBinary = appBinary;
@@ -1203,19 +1529,36 @@ void PipeWireService::onNodeInfo(std::uint32_t id, const pw_node_info* info) {
   if (isStream) {
     nd.streamClassificationReady = true;
   }
-  if ((isStream && (!wasStreamReady || filterPropsChanged))
+  if (profileDeviceChanged) {
+    recomputeEffectiveMute(nd);
+  }
+  if (profileDeviceChanged
+      || (isStream && (!wasStreamReady || filterPropsChanged))
+      || (!m_applicationVolumeSinks.empty()
+          && (groupingKeyChanged || (nd.mediaClass == "Audio/Sink" && filterPropsChanged)))
       || wasProgramStream != isStream
       || wasPrivacyCandidate
       || isPrivacyCandidate) {
     rebuildState();
   }
 
-  // Request Props param enumeration if changes flagged
+  // Refresh readable parameters when their info changes.
   if ((info->change_mask & PW_NODE_CHANGE_MASK_PARAMS) != 0) {
+    // Route parameters enumerate the current assignments, including port switches and removals.
+    if (!nd.routes.empty()) {
+      nd.routes.clear();
+      recomputeEffectiveMute(nd);
+      rebuildState();
+    }
+    nd.hasReadablePropsParam = false;
+    nd.hasReadableRouteParam = false;
     for (std::uint32_t i = 0; i < info->n_params; ++i) {
-      if (info->params[i].id == SPA_PARAM_Props) {
+      const bool readable = (info->params[i].flags & SPA_PARAM_INFO_READ) != 0;
+      if (info->params[i].id == SPA_PARAM_Props && readable) {
+        nd.hasReadablePropsParam = true;
         pw_node_enum_params(it->second->proxy, 0, SPA_PARAM_Props, 0, UINT32_MAX, nullptr);
-      } else if (info->params[i].id == SPA_PARAM_Route) {
+      } else if (info->params[i].id == SPA_PARAM_Route && readable) {
+        nd.hasReadableRouteParam = true;
         pw_node_enum_params(it->second->proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, nullptr);
       }
     }
@@ -1264,8 +1607,8 @@ void PipeWireService::onNodeParam(
       route.priority = routePriority;
       route.available = routeAvailable;
       if (routeProps != nullptr) {
-        spa_pod_prop* prop = nullptr;
-        auto* propsObj = reinterpret_cast<spa_pod_object*>(const_cast<spa_pod*>(routeProps));
+        const spa_pod_prop* prop = nullptr;
+        const auto* propsObj = reinterpret_cast<const spa_pod_object*>(routeProps);
         SPA_POD_OBJECT_FOREACH(propsObj, prop) {
           if (prop->key == SPA_PROP_mute) {
             bool routeMuted = false;
@@ -1296,8 +1639,19 @@ void PipeWireService::onNodeParam(
     return;
   }
 
-  // Props volume/mute is authoritative only for program streams; device nodes use mixer-api.
+  // Props volume/mute is authoritative only for program streams; device nodes use mixer-api. Route-less
+  // virtual sources still report their monitor-port mute here, which mixer-api does not track.
   if (isDeviceNode) {
+    if (nd.mediaClass == "Audio/Source" && !nd.hasRoute) {
+      if (const spa_pod_prop* prop = spa_pod_find_prop(param, nullptr, SPA_PROP_monitorMute); prop != nullptr) {
+        bool monitorMuted = false;
+        if (spa_pod_get_bool(&prop->value, &monitorMuted) == 0 && monitorMuted != nd.monitorMute) {
+          nd.monitorMute = monitorMuted;
+          recomputeEffectiveMute(nd);
+          rebuildState();
+        }
+      }
+    }
     return;
   }
 
@@ -1309,8 +1663,8 @@ void PipeWireService::onNodeParam(
   ParsedPropsVolumes parsed{};
   parsePropsObjectVolumeFields(param, basis, &parsed);
 
-  auto* obj = reinterpret_cast<spa_pod_object*>(const_cast<spa_pod*>(param));
-  spa_pod_prop* prop = nullptr;
+  const auto* obj = reinterpret_cast<const spa_pod_object*>(param);
+  const spa_pod_prop* prop = nullptr;
   SPA_POD_OBJECT_FOREACH(obj, prop) {
     if (prop->key == SPA_PROP_mute) {
       bool swMuted = false;
@@ -1321,7 +1675,7 @@ void PipeWireService::onNodeParam(
   }
 
   float candidateVol = resolvedVolume(parsed);
-  if (candidateVol >= 0.0f) {
+  if (candidateVol >= 0.0F) {
     mergeIncomingVolumes(nd, parsed);
   }
 
@@ -1362,8 +1716,18 @@ void PipeWireService::onDeviceInfo(std::uint32_t id, const pw_device_info* info)
   }
 
   if ((info->change_mask & PW_DEVICE_CHANGE_MASK_PARAMS) != 0) {
+    // A Route refresh replaces the active assignments; physical port indices can change.
+    if (!it->second.routes.empty()) {
+      it->second.routes.clear();
+      for (auto& [nid, node] : m_nodes) {
+        if (node != nullptr && node->deviceId == id) {
+          recomputeEffectiveMute(*node);
+        }
+      }
+      rebuildState();
+    }
     for (std::uint32_t i = 0; i < info->n_params; ++i) {
-      if (info->params[i].id == SPA_PARAM_Route) {
+      if (info->params[i].id == SPA_PARAM_Route && (info->params[i].flags & SPA_PARAM_INFO_READ) != 0) {
         pw_device_enum_params(it->second.proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, nullptr);
       }
     }
@@ -1404,8 +1768,8 @@ void PipeWireService::onDeviceParam(
 
   bool muted = false;
   if (routeProps != nullptr) {
-    spa_pod_prop* prop = nullptr;
-    auto* propsObj = reinterpret_cast<spa_pod_object*>(const_cast<spa_pod*>(routeProps));
+    const spa_pod_prop* prop = nullptr;
+    const auto* propsObj = reinterpret_cast<const spa_pod_object*>(routeProps);
     SPA_POD_OBJECT_FOREACH(propsObj, prop) {
       if (prop->key == SPA_PROP_mute) {
         bool routeMuted = false;
@@ -1464,10 +1828,7 @@ void PipeWireService::onMixerVolumeChanged(std::uint32_t id, float volume, bool 
     return;
   }
 
-  const float clamped = std::clamp(volume, 0.0f, 1.5f);
-  kLog.debug(
-      "mixer echo node {} vol {:.6f} muted {} (local vol {:.6f} swMute {})", id, clamped, muted, nd.volume, nd.swMute
-  );
+  const float clamped = std::clamp(volume, 0.0F, 1.5F);
   bool changed = false;
   if (std::abs(nd.volume - clamped) >= kVolumeChangeEpsilon) {
     nd.volume = clamped;
@@ -1482,6 +1843,26 @@ void PipeWireService::onMixerVolumeChanged(std::uint32_t id, float volume, bool 
   if (changed || before != nd.muted) {
     rebuildState();
   }
+}
+
+void PipeWireService::onTargetObjectMetadata(std::uint32_t subject, const std::string& target) {
+  if (target.empty() && subject == PW_ID_ANY) {
+    if (m_metadataTargetObjects.empty()) {
+      return;
+    }
+    m_metadataTargetObjects.clear();
+  } else if (target.empty()) {
+    if (m_metadataTargetObjects.erase(subject) == 0) {
+      return;
+    }
+  } else {
+    const auto it = m_metadataTargetObjects.find(subject);
+    if (it != m_metadataTargetObjects.end() && it->second == target) {
+      return;
+    }
+    m_metadataTargetObjects.insert_or_assign(subject, target);
+  }
+  rebuildState();
 }
 
 void PipeWireService::refreshNodeIdentity(NodeData& nd) {
@@ -1512,7 +1893,8 @@ void PipeWireService::refreshNodeIdentity(NodeData& nd) {
   // target.object is populated and would otherwise pin applicationName to "QEMU" for the stream's
   // lifetime; onNodeInfo fills target.object in later.
   if (isQemuStreamNode(nd)) {
-    const std::string renameTo = nd.targetObject.empty() ? std::string{"QEMU"} : nd.targetObject;
+    const auto& target = nd.requestedTarget();
+    const std::string renameTo = target.empty() ? std::string{"QEMU"} : target;
     nd.applicationName = renameTo;
     // Slugify the free-form VM name into a lowercase-hyphenated reverse-DNS suffix.
     std::string idSuffix;
@@ -1536,6 +1918,13 @@ void PipeWireService::refreshNodeIdentity(NodeData& nd) {
       idSuffix = "qemu";
     }
     nd.applicationId = "org.qemu.vm." + idSuffix;
+  }
+}
+
+void PipeWireService::setApplicationVolumeSinks(const std::vector<std::string>& names) {
+  if (names != m_applicationVolumeSinks) {
+    m_applicationVolumeSinks = names;
+    rebuildState();
   }
 }
 
@@ -1600,20 +1989,14 @@ void PipeWireService::rebuildState() {
     // SPA_DIRECTION_INPUT == 0, so `wantDir != 0` would wrongly exclude every Audio/Source; guard on the
     // media class being a device node instead (matches the isDeviceNode check used during route parsing).
     const bool isDeviceNode = nd->mediaClass == "Audio/Sink" || nd->mediaClass == "Audio/Source";
-    const DeviceRouteData* activeRoute = isDeviceNode ? activeRouteForDirection(nd->routes, wantDir) : nullptr;
     const DeviceData* device = nullptr;
     if (nd->deviceId != 0) {
       if (const auto devIt = m_devices.find(nd->deviceId); devIt != m_devices.end()) {
         device = &devIt->second;
-        if (activeRoute == nullptr && isDeviceNode) {
-          activeRoute = activeRouteForDirection(device->routes, wantDir);
-        }
       }
     }
-    const auto matchesDir = [&](const DeviceRouteData& r) { return r.direction == wantDir; };
-    const bool hasDirRoutes = std::ranges::any_of(nd->routes, matchesDir)
-        || (device != nullptr && std::ranges::any_of(device->routes, matchesDir));
-    node.available = activeRoute != nullptr || !hasDirRoutes;
+    const AudioDeviceRoutes deviceRoutes = device != nullptr ? AudioDeviceRoutes{device->routes} : AudioDeviceRoutes{};
+    node.available = !isDeviceNode || audioNodeRouteAvailable(nd->routes, deviceRoutes, wantDir, nd->profileDevice);
 
     if (nd->mediaClass == "Audio/Sink") {
       node.isDefault = (nd->name == m_defaultSinkName);
@@ -1630,6 +2013,22 @@ void PipeWireService::rebuildState() {
     } else if (isProgramOutputNode(*nd)) {
       next.programOutputs.push_back(std::move(node));
     }
+  }
+
+  // A stream whose target.object metadata is set does not follow the default sink. The value is
+  // either an object.serial (what we write) or a node.name, per PipeWire's target.object contract;
+  // "-1" is its "no target" sentinel.
+  for (AudioNode& stream : next.programOutputs) {
+    const auto targetIt = m_metadataTargetObjects.find(stream.id);
+    if (targetIt == m_metadataTargetObjects.end() || targetIt->second == "-1") {
+      continue;
+    }
+    stream.routePinned = true;
+    stream.routeSinkId = resolveTargetSink(targetIt->second, NumericTarget::ObjectSerial);
+  }
+
+  if (!m_applicationVolumeSinks.empty()) {
+    groupApplicationVolumeSinks(next);
   }
 
   for (const LinkData& link : std::views::values(m_links)) {
@@ -1650,6 +2049,24 @@ void PipeWireService::rebuildState() {
     addCapture(*kind, consumer->id, privacyAppName(*consumer));
   }
 
+  for (const auto& app : m_cameraApps) {
+    // Keep PipeWire's richer application label when it already reports this camera client.
+    const bool reported = std::ranges::any_of(nextPrivacy.captures, [&](const PrivacyCapture& capture) {
+      if (capture.kind != PrivacyCaptureKind::Camera) {
+        return false;
+      }
+      if (v4l2CameraSameApp(capture.appName, app)) {
+        return true;
+      }
+      const auto* node = findNode(capture.nodeId);
+      return node != nullptr
+          && (v4l2CameraSameApp(node->applicationBinary, app) || v4l2CameraSameApp(node->applicationName, app));
+    });
+    if (!reported) {
+      addCapture(PrivacyCaptureKind::Camera, 0, app);
+    }
+  }
+
   // Sort by id for stable ordering
   std::ranges::sort(next.sinks, {}, &AudioNode::id);
   std::ranges::sort(next.sources, {}, &AudioNode::id);
@@ -1668,16 +2085,92 @@ void PipeWireService::rebuildState() {
   emitChanged();
 }
 
+void PipeWireService::groupApplicationVolumeSinks(AudioState& state) const {
+  // Links describe the actual route. Multiple channels to one node are fine, multiple destinations
+  // are ambiguous. Only fall back to a requested target for streams without links (e.g. suspended).
+  std::unordered_map<std::uint32_t, std::uint32_t> targets;
+  for (const LinkData& link : std::views::values(m_links)) {
+    auto [it, inserted] = targets.emplace(link.outputNodeId, link.inputNodeId);
+    if (!inserted && it->second != link.inputNodeId) {
+      it->second = 0;
+    }
+  }
+  for (const AudioNode& stream : state.programOutputs) {
+    if (targets.contains(stream.id)) {
+      continue;
+    }
+    if (m_metadataTargetObjects.contains(stream.id)) {
+      targets.emplace(stream.id, stream.routeSinkId);
+    } else if (const auto& node = *m_nodes.at(stream.id); !node.targetObject.empty()) {
+      targets.emplace(stream.id, resolveTargetSink(node.targetObject, NumericTarget::ObjectSerial));
+    } else if (!node.nodeTarget.empty()) {
+      targets.emplace(stream.id, resolveTargetSink(node.nodeTarget, NumericTarget::NodeId));
+    }
+  }
+
+  for (const AudioNode& sink : state.sinks) {
+    if (sink.name.empty()
+        || !std::ranges::contains(m_applicationVolumeSinks, sink.name)
+        || !m_nodes.at(sink.id)->nodeVirtual
+        || !sink.available
+        || std::ranges::count(state.sinks, sink.name, &AudioNode::name) != 1) {
+      continue;
+    }
+
+    // A shared sink would change other clients' volume. Require all inputs to be visible streams
+    // from one known client, including every channel linked to the sink.
+    std::vector<std::uint32_t> members;
+    std::uint32_t clientId = 0;
+    for (const AudioNode& stream : state.programOutputs) {
+      const auto target = targets.find(stream.id);
+      if (!isProgramStreamClass(stream.mediaClass) || target == targets.end() || target->second != sink.id) {
+        continue;
+      }
+      const auto client = m_nodes.at(stream.id)->clientId;
+      if (client == 0 || (clientId != 0 && clientId != client)) {
+        members.clear();
+        break;
+      }
+      clientId = client;
+      members.push_back(stream.id);
+    }
+    if (members.empty() || std::ranges::any_of(std::views::values(m_links), [&](const LinkData& link) {
+          return link.inputNodeId == sink.id && !std::ranges::contains(members, link.outputNodeId);
+        })) {
+      continue;
+    }
+
+    std::erase_if(state.programOutputs, [&](const AudioNode& node) { return std::ranges::contains(members, node.id); });
+    state.programOutputs.push_back(sink);
+  }
+}
+
+std::uint32_t PipeWireService::resolveTargetSink(const std::string& target, NumericTarget numericTarget) const {
+  // Both properties accept names, but numeric node.target and target.object use different identifiers.
+  const std::uint64_t number = parseUint64Or(target);
+  for (const auto& [id, nd] : m_nodes) {
+    if (nd->mediaClass != "Audio/Sink") {
+      continue;
+    }
+    const auto identifier = numericTarget == NumericTarget::NodeId ? id : nd->serial;
+    if (number != 0 ? identifier == number : nd->name == target) {
+      return id;
+    }
+  }
+  return 0;
+}
+
 void PipeWireService::recomputeEffectiveMute(NodeData& nd) {
   const std::uint32_t wantDir = routeDirectionForMediaClass(nd.mediaClass);
   // SPA_DIRECTION_INPUT == 0, so guard on the media class rather than `wantDir != 0` (which would skip sources).
   const bool isDeviceNode = nd.mediaClass == "Audio/Sink" || nd.mediaClass == "Audio/Source";
-  const DeviceRouteData* nodeRoute = isDeviceNode ? activeRouteForDirection(nd.routes, wantDir) : nullptr;
+  const DeviceRouteData* nodeRoute =
+      isDeviceNode ? activeAudioDeviceRoute(nd.routes, wantDir, kAnyProfileDevice) : nullptr;
   const DeviceRouteData* deviceRoute = nullptr;
   if (nd.deviceId != 0 && isDeviceNode) {
     const auto it = m_devices.find(nd.deviceId);
     if (it != m_devices.end()) {
-      deviceRoute = activeRouteForDirection(it->second.routes, wantDir);
+      deviceRoute = activeAudioDeviceRoute(it->second.routes, wantDir, nd.profileDevice);
     }
   }
 
@@ -1697,7 +2190,8 @@ void PipeWireService::recomputeEffectiveMute(NodeData& nd) {
   }
 
   const bool deviceRouteMuted = deviceRoute != nullptr && deviceRoute->muted;
-  nd.muted = nd.swMute || routeMuted || deviceRouteMuted;
+  const bool monitorMuted = nd.mediaClass == "Audio/Source" && nodeRoute == nullptr && nd.monitorMute;
+  nd.muted = nd.swMute || routeMuted || deviceRouteMuted || monitorMuted;
 }
 
 void PipeWireService::applyVolumePropsFromDict(NodeData& nd, const spa_dict* props, bool applyMixerFieldsFromDict) {
@@ -1706,15 +2200,15 @@ void PipeWireService::applyVolumePropsFromDict(NodeData& nd, const spa_dict* pro
   }
 
   if (applyMixerFieldsFromDict) {
-    float candidate = -1.0f;
+    float candidate = -1.0F;
     if (const auto maybeChannelmixVolume = parseFloat(dictGet(props, "channelmix.volume"));
         maybeChannelmixVolume.has_value()) {
-      candidate = std::clamp(*maybeChannelmixVolume, 0.0f, 1.5f);
+      candidate = std::clamp(*maybeChannelmixVolume, 0.0F, 1.5F);
     } else if (const auto maybeVolume = parseFloat(dictGet(props, "volume")); maybeVolume.has_value()) {
-      candidate = std::clamp(*maybeVolume, 0.0f, 1.5f);
+      candidate = std::clamp(*maybeVolume, 0.0F, 1.5F);
     }
 
-    if (candidate >= 0.0f && !shouldRejectVolumeWrite(nd, candidate)) {
+    if (candidate >= 0.0F && !shouldRejectVolumeWrite(nd, candidate)) {
       nd.volume = candidate;
       confirmVolumeWrite(nd, candidate);
     }
@@ -1746,7 +2240,7 @@ bool PipeWireService::applyNodeVolume(std::uint32_t id, float volume) {
     return false;
   }
 
-  volume = std::clamp(volume, 0.0f, 1.5f);
+  volume = std::clamp(volume, 0.0F, 1.5F);
 
   // Device nodes go through WirePlumber's mixer-api so the change lands where pipewire-pulse /
   // pavucontrol read it. A raw node/route write bypasses that and desyncs pavucontrol; see
@@ -1755,14 +2249,12 @@ bool PipeWireService::applyNodeVolume(std::uint32_t id, float volume) {
   const bool isDeviceNode = nd.mediaClass == "Audio/Sink" || nd.mediaClass == "Audio/Source";
   if (isDeviceNode) {
     if (std::abs(nd.volume - volume) >= kVolumeChangeEpsilon) {
-      kLog.debug("volume write node {} {:.6f} (was {:.6f})", id, volume, nd.volume);
       if (m_wpMixer != nullptr) {
         m_wpMixer->setVolume(id, volume);
       }
       nd.volume = volume;
       return true;
     }
-    kLog.debug("volume write node {} {:.6f} skipped, optimistic already {:.6f}", id, volume, nd.volume);
     return false;
   }
 
@@ -1811,13 +2303,13 @@ float PipeWireService::relativeAdjustTarget(
 
   if (!held) {
     // Isolated tap or new gesture: a fixed, granular step from the live volume.
-    m_relativeAdjust.target = std::clamp(current + direction * baseStep, 0.0f, maxVolume);
+    m_relativeAdjust.target = std::clamp(current + direction * baseStep, 0.0F, maxVolume);
     return m_relativeAdjust.target;
   }
 
   // Held: advance the gesture-local target by a flat baseStep on every event, relying on
   // the gesture-local target accumulator to bypass asynchronous read-back echoes.
-  m_relativeAdjust.target = std::clamp(m_relativeAdjust.target + direction * baseStep, 0.0f, maxVolume);
+  m_relativeAdjust.target = std::clamp(m_relativeAdjust.target + direction * baseStep, 0.0F, maxVolume);
   return m_relativeAdjust.target;
 }
 
@@ -1831,7 +2323,7 @@ void PipeWireService::setNodeVolume(std::uint32_t id, float volume) {
     return;
   }
 
-  const float clamped = std::clamp(volume, 0.0f, 1.5f);
+  const float clamped = std::clamp(volume, 0.0F, 1.5F);
 
   const std::string& appBinary = it->second->applicationBinary;
   if (!appBinary.empty()) {
@@ -1854,12 +2346,23 @@ void PipeWireService::setNodeMuted(std::uint32_t id, bool muted) {
     return;
   }
 
-  // Device nodes go through WirePlumber's mixer-api to keep pipewire-pulse / pavucontrol in sync. The
-  // committed mute echoes back through onMixerVolumeChanged; swMute is set optimistically for
-  // immediate UI feedback.
+  // Device nodes go through WirePlumber's mixer-api to keep pipewire-pulse / pavucontrol in sync.
+  // Route-less virtual sources (e.g. EasyEffects) are captured from monitor ports, which ignore the
+  // SPA_PROP_mute that mixer-api writes, so they also need SPA_PROP_monitorMute to stop capture.
   const bool isDeviceNode = nd.mediaClass == "Audio/Sink" || nd.mediaClass == "Audio/Source";
+  const bool isRoutelessSource = nd.mediaClass == "Audio/Source" && !nd.hasRoute;
   if (isDeviceNode && m_wpMixer != nullptr) {
     m_wpMixer->setMuted(id, muted);
+    if (isRoutelessSource) {
+      std::uint8_t monitorBuffer[128];
+      spa_pod_builder monitorBuilder;
+      spa_pod_builder_init(&monitorBuilder, monitorBuffer, sizeof(monitorBuffer));
+      auto* monitorPod = static_cast<spa_pod*>(spa_pod_builder_add_object(
+          &monitorBuilder, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props, SPA_PROP_monitorMute, SPA_POD_Bool(muted)
+      ));
+      pw_node_set_param(nd.proxy, SPA_PARAM_Props, 0, monitorPod);
+      nd.monitorMute = muted;
+    }
     const bool before = nd.muted;
     nd.swMute = muted;
     recomputeEffectiveMute(nd);
@@ -1908,12 +2411,19 @@ void PipeWireService::setNodeMuted(std::uint32_t id, bool muted) {
   spa_pod_builder_push_object(&builder, &frame, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props);
   spa_pod_builder_prop(&builder, SPA_PROP_mute, 0);
   spa_pod_builder_bool(&builder, muted);
+  if (isRoutelessSource) {
+    spa_pod_builder_prop(&builder, SPA_PROP_monitorMute, 0);
+    spa_pod_builder_bool(&builder, muted);
+  }
   auto* pod = static_cast<spa_pod*>(spa_pod_builder_pop(&builder, &frame));
 
   pw_node_set_param(nd.proxy, SPA_PARAM_Props, 0, pod);
 
   const bool before = nd.muted;
   nd.swMute = muted;
+  if (isRoutelessSource) {
+    nd.monitorMute = muted;
+  }
   if (nd.hasRoute && nd.routeIndex >= 0) {
     nd.nodeRouteMute = muted;
   }
@@ -1945,8 +2455,18 @@ void PipeWireService::setSourceVolume(std::uint32_t id, float volume) {
 void PipeWireService::setSourceMuted(std::uint32_t id, bool muted) { setNodeMuted(id, muted); }
 void PipeWireService::setDefaultSource(std::uint32_t id) { setDefaultNode(id, "default.audio.source"); }
 
-void PipeWireService::setProgramOutputVolume(std::uint32_t id, float volume) { setNodeVolume(id, volume); }
-void PipeWireService::setProgramOutputMuted(std::uint32_t id, bool muted) { setNodeMuted(id, muted); }
+// A pending slider write can outlive a grouped row when its sink becomes shared.
+void PipeWireService::setProgramOutputVolume(std::uint32_t id, float volume) {
+  if (std::ranges::contains(m_state.programOutputs, id, &AudioNode::id)) {
+    setNodeVolume(id, volume);
+  }
+}
+
+void PipeWireService::setProgramOutputMuted(std::uint32_t id, bool muted) {
+  if (std::ranges::contains(m_state.programOutputs, id, &AudioNode::id)) {
+    setNodeMuted(id, muted);
+  }
+}
 
 void PipeWireService::setDefaultNode(std::uint32_t id, const char* key) {
   const auto it = m_nodes.find(id);
@@ -1980,7 +2500,7 @@ void PipeWireService::setVolume(float volume) {
     return;
   }
   const std::uint32_t sinkId = sink->id;
-  volume = std::clamp(volume, 0.0f, 1.5f);
+  volume = std::clamp(volume, 0.0F, 1.5F);
   setNodeVolume(sinkId, volume);
   emitVolumePreview(false, sinkId, volume);
 }
@@ -2002,7 +2522,7 @@ void PipeWireService::setMicVolume(float volume) {
     return;
   }
   const std::uint32_t sourceId = source->id;
-  volume = std::clamp(volume, 0.0f, 1.5f);
+  volume = std::clamp(volume, 0.0F, 1.5F);
   setNodeVolume(sourceId, volume);
   emitVolumePreview(true, sourceId, volume);
 }
@@ -2024,8 +2544,7 @@ void PipeWireService::emitVolumePreview(bool isInput, std::uint32_t id, float vo
   }
   const auto it = m_nodes.find(id);
   const bool muted = (it != m_nodes.end()) ? it->second->muted : false;
-  kLog.debug("osd preview node {} vol {:.6f} muted {}", id, std::clamp(volume, 0.0f, 1.5f), muted);
-  m_volumePreviewCallback(isInput, id, std::clamp(volume, 0.0f, 1.5f), muted);
+  m_volumePreviewCallback(isInput, id, std::clamp(volume, 0.0F, 1.5F), muted);
 }
 
 void PipeWireService::emitChanged() {
@@ -2034,169 +2553,207 @@ void PipeWireService::emitChanged() {
   }
 }
 
-void PipeWireService::registerIpc(IpcService& ipc, const ConfigService& config) {
-  const auto maxVolume = [&config] { return config.config().audio.enableOverdrive ? 1.5f : 1.0f; };
-  const auto parseVolumeValueError =
-      "error: invalid volume value (use percent like 65 or 65%, or normalized like 0.65)\n";
-  const auto parseVolumeStepError = "error: invalid volume step (use percent like 5 or 5%, or normalized like 0.05)\n";
+void PipeWireService::moveProgramOutput(std::uint32_t programStreamId, std::uint32_t targetSinkId) {
+  if (m_defaultMetadata == nullptr) {
+    kLog.warn("moveProgramOutput: default metadata not available");
+    return;
+  }
 
-  ipc.registerHandler(
-      "volume-set",
-      [this, maxVolume, parseVolumeValueError](const std::string& args) -> std::string {
+  const auto stream = std::ranges::find(m_state.programOutputs, programStreamId, &AudioNode::id);
+  if (stream == m_state.programOutputs.end() || !isProgramStreamClass(stream->mediaClass)) {
+    kLog.warn("moveProgramOutput: unknown program stream id {}", programStreamId);
+    return;
+  }
+
+  // pipewire-pulse writes the deprecated target.node (an object.id) next to target.object whenever a
+  // Pulse client moves a stream. target.object wins while it is set, so a leftover target.node would
+  // silently re-pin the stream the moment the route is cleared: drop it either way.
+  const auto clearProperty = [this, programStreamId](const char* key) {
+    const int ret = pw_metadata_set_property(m_defaultMetadata, programStreamId, key, nullptr, nullptr);
+    if (ret < 0) {
+      kLog.warn("moveProgramOutput: failed to clear {} for stream {} ({})", key, programStreamId, ret);
+    }
+  };
+
+  if (targetSinkId == 0) {
+    clearProperty(PW_KEY_TARGET_OBJECT);
+    clearProperty(kMetadataTargetNodeKey);
+    return;
+  }
+
+  const auto sinkIt = m_nodes.find(targetSinkId);
+  if (sinkIt == m_nodes.end()) {
+    kLog.warn("moveProgramOutput: unknown target sink id {}", targetSinkId);
+    return;
+  }
+  if (sinkIt->second->serial == 0) {
+    kLog.warn("moveProgramOutput: sink {} has no object.serial", targetSinkId);
+    return;
+  }
+
+  const std::string serial = std::to_string(sinkIt->second->serial);
+  const int ret =
+      pw_metadata_set_property(m_defaultMetadata, programStreamId, PW_KEY_TARGET_OBJECT, "Spa:Id", serial.c_str());
+  if (ret < 0) {
+    kLog.warn("moveProgramOutput: failed to move stream {} to sink {} ({})", programStreamId, targetSinkId, ret);
+    return;
+  }
+  clearProperty(kMetadataTargetNodeKey);
+}
+
+void PipeWireService::registerIpc(IpcService& ipc, const ConfigService& config) {
+  const auto maxVolume = [&config] { return maxAudioVolume(config.config().audio); };
+  const auto* parseVolumeValueError =
+      "error: invalid volume value (use percent like 65 or 65%, or normalized like 0.65)\n";
+  const auto* parseVolumeStepError = "error: invalid volume step (use percent like 5 or 5%, or normalized like 0.05)\n";
+
+  ipc.bind(
+      noctalia::cli::msg::volumeSet, [this, maxVolume, parseVolumeValueError](const std::string& args) -> std::string {
         const auto parts = noctalia::ipc::splitWords(args);
         if (parts.size() != 1) {
           return "error: volume-set requires <value>\n";
         }
         const auto* sink = defaultSink();
-        if (!sink)
+        if (!sink) {
           return "error: no default output\n";
+        }
 
-        const auto amount = noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0f);
+        const auto amount = noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0F);
         if (!amount.has_value()) {
           return parseVolumeValueError;
         }
 
-        setVolume(std::clamp(*amount, 0.0f, maxVolume()));
+        setVolume(std::clamp(*amount, 0.0F, maxVolume()));
         return "ok\n";
-      },
-      "volume-set <value>", "Set speaker volume"
+      }
   );
 
-  ipc.registerHandler(
-      "volume-up",
-      [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
+  ipc.bind(
+      noctalia::cli::msg::volumeUp, [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
         const auto parts = noctalia::ipc::splitWords(args);
         if (parts.size() > 1) {
           return "error: volume-up accepts at most one optional [step]\n";
         }
         const auto* sink = defaultSink();
-        if (!sink)
+        if (!sink) {
           return "error: no default output\n";
+        }
 
         const auto step = parts.empty() ? std::optional<float>(kVolumeStepDefault)
-                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0f);
+                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0F);
         if (!step.has_value()) {
           return parseVolumeStepError;
         }
 
-        setVolume(relativeAdjustTarget(1, *step, 1.0f, sink->volume, maxVolume()));
+        setVolume(relativeAdjustTarget(1, *step, 1.0F, sink->volume, maxVolume()));
         return "ok\n";
-      },
-      "volume-up [step]", "Increase speaker volume"
+      }
   );
 
-  ipc.registerHandler(
-      "volume-down",
-      [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
+  ipc.bind(
+      noctalia::cli::msg::volumeDown, [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
         const auto parts = noctalia::ipc::splitWords(args);
         if (parts.size() > 1) {
           return "error: volume-down accepts at most one optional [step]\n";
         }
         const auto* sink = defaultSink();
-        if (!sink)
+        if (!sink) {
           return "error: no default output\n";
+        }
 
         const auto step = parts.empty() ? std::optional<float>(kVolumeStepDefault)
-                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0f);
+                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0F);
         if (!step.has_value()) {
           return parseVolumeStepError;
         }
 
-        setVolume(relativeAdjustTarget(2, *step, -1.0f, sink->volume, maxVolume()));
+        setVolume(relativeAdjustTarget(2, *step, -1.0F, sink->volume, maxVolume()));
         return "ok\n";
-      },
-      "volume-down [step]", "Decrease speaker volume"
+      }
   );
 
-  ipc.registerHandler(
-      "volume-mute",
-      [this](const std::string&) -> std::string {
-        const auto* sink = defaultSink();
-        if (!sink)
-          return "error: no default output\n";
-        setMuted(!sink->muted);
-        return "ok\n";
-      },
-      "volume-mute", "Toggle speaker mute"
-  );
+  ipc.bind(noctalia::cli::msg::volumeMute, [this](const std::string&) -> std::string {
+    const auto* sink = defaultSink();
+    if (!sink) {
+      return "error: no default output\n";
+    }
+    setMuted(!sink->muted);
+    return "ok\n";
+  });
 
-  ipc.registerHandler(
-      "mic-volume-set",
+  ipc.bind(
+      noctalia::cli::msg::micVolumeSet,
       [this, maxVolume, parseVolumeValueError](const std::string& args) -> std::string {
         const auto parts = noctalia::ipc::splitWords(args);
         if (parts.size() != 1) {
           return "error: mic-volume-set requires <value>\n";
         }
         const auto* source = defaultSource();
-        if (!source)
+        if (!source) {
           return "error: no default input\n";
+        }
 
-        const auto amount = noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0f);
+        const auto amount = noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0F);
         if (!amount.has_value()) {
           return parseVolumeValueError;
         }
 
-        setMicVolume(std::clamp(*amount, 0.0f, maxVolume()));
+        setMicVolume(std::clamp(*amount, 0.0F, maxVolume()));
         return "ok\n";
-      },
-      "mic-volume-set <value>", "Set microphone volume"
+      }
   );
 
-  ipc.registerHandler(
-      "mic-volume-up",
-      [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
+  ipc.bind(
+      noctalia::cli::msg::micVolumeUp, [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
         const auto parts = noctalia::ipc::splitWords(args);
         if (parts.size() > 1) {
           return "error: mic-volume-up accepts at most one optional [step]\n";
         }
         const auto* source = defaultSource();
-        if (!source)
+        if (!source) {
           return "error: no default input\n";
+        }
 
         const auto step = parts.empty() ? std::optional<float>(kVolumeStepDefault)
-                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0f);
+                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0F);
         if (!step.has_value()) {
           return parseVolumeStepError;
         }
 
-        setMicVolume(relativeAdjustTarget(3, *step, 1.0f, source->volume, maxVolume()));
+        setMicVolume(relativeAdjustTarget(3, *step, 1.0F, source->volume, maxVolume()));
         return "ok\n";
-      },
-      "mic-volume-up [step]", "Increase microphone volume"
+      }
   );
 
-  ipc.registerHandler(
-      "mic-volume-down",
+  ipc.bind(
+      noctalia::cli::msg::micVolumeDown,
       [this, maxVolume, parseVolumeStepError](const std::string& args) -> std::string {
         const auto parts = noctalia::ipc::splitWords(args);
         if (parts.size() > 1) {
           return "error: mic-volume-down accepts at most one optional [step]\n";
         }
         const auto* source = defaultSource();
-        if (!source)
+        if (!source) {
           return "error: no default input\n";
+        }
 
         const auto step = parts.empty() ? std::optional<float>(kVolumeStepDefault)
-                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0f);
+                                        : noctalia::ipc::parseNormalizedOrPercent(parts[0], maxVolume() * 100.0F);
         if (!step.has_value()) {
           return parseVolumeStepError;
         }
 
-        setMicVolume(relativeAdjustTarget(4, *step, -1.0f, source->volume, maxVolume()));
+        setMicVolume(relativeAdjustTarget(4, *step, -1.0F, source->volume, maxVolume()));
         return "ok\n";
-      },
-      "mic-volume-down [step]", "Decrease microphone volume"
+      }
   );
 
-  ipc.registerHandler(
-      "mic-mute",
-      [this](const std::string&) -> std::string {
-        const auto* source = defaultSource();
-        if (!source)
-          return "error: no default input\n";
-        setMicMuted(!source->muted);
-        return "ok\n";
-      },
-      "mic-mute", "Toggle microphone mute"
-  );
+  ipc.bind(noctalia::cli::msg::micMute, [this](const std::string&) -> std::string {
+    const auto* source = defaultSource();
+    if (!source) {
+      return "error: no default input\n";
+    }
+    setMicMuted(!source->muted);
+    return "ok\n";
+  });
 }

@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <linux/input-event-codes.h>
 #include <memory>
 
 namespace {
@@ -45,25 +44,14 @@ namespace {
 
 } // namespace
 
-BluetoothWidget::BluetoothWidget(
-    BluetoothService* bluetooth, wl_output* /*output*/, bool showLabel, bool hideWhenNoConnectedDevice
-)
-    : m_bluetooth(bluetooth), m_showLabel(showLabel), m_hideWhenNoConnectedDevice(hideWhenNoConnectedDevice) {}
+BluetoothWidget::BluetoothWidget(BluetoothService* bluetooth, wl_output* /*output*/, Options options)
+    : m_bluetooth(bluetooth), m_showLabel(options.showLabel), m_hideWhenAdapterOff(options.hideWhenAdapterOff),
+      m_hideWhenNoConnectedDevice(options.hideWhenNoConnectedDevice), m_glyphPosition(options.glyphPosition) {
+  setPeek(options.peek, options.peekDelayMs);
+}
 
 void BluetoothWidget::create() {
-  auto area = std::make_unique<InputArea>();
-  area->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
-  area->setOnClick([this](const InputArea::PointerData& data) {
-    if (data.button == BTN_RIGHT) {
-      if (m_bluetooth != nullptr && m_bluetooth->state().adapterPresent) {
-        m_bluetooth->setPowered(!m_bluetooth->state().powered);
-      }
-      return;
-    }
-    if (data.button == BTN_LEFT) {
-      requestPanelToggle("control-center", "bluetooth");
-    }
-  });
+  auto area = ui::inputArea({});
 
   area->addChild(
       ui::glyph({
@@ -78,9 +66,10 @@ void BluetoothWidget::create() {
     area->addChild(
         ui::label({
             .out = &m_label,
-            .fontSize = Style::fontSizeBody * m_contentScale,
+            .fontSize = Style::fontSizeBody * fontScale(),
             .fontWeight = labelFontWeight(),
             .fontFamily = labelFontFamily(),
+            .maxLines = 1,
         })
     );
   }
@@ -88,38 +77,38 @@ void BluetoothWidget::create() {
   setRoot(std::move(area));
 }
 
-void BluetoothWidget::doLayout(Renderer& renderer, float /*containerWidth*/, float /*containerHeight*/) {
+void BluetoothWidget::doLayout(Renderer& renderer, float containerWidth, float containerHeight) {
   auto* rootNode = root();
   if (m_glyph == nullptr || rootNode == nullptr) {
     return;
   }
+  const bool isVertical = containerHeight > containerWidth;
   syncState(renderer);
 
   m_glyph->measure(renderer);
-
-  float totalWidth = m_glyph->width();
-  float contentHeight = m_glyph->height();
   if (m_label != nullptr) {
+    m_label->setMaxWidth(isVertical ? containerWidth : 0.0F);
+    m_label->setTextAlign(isVertical ? TextAlign::Center : TextAlign::Start);
     m_label->measure(renderer);
-    if (m_label->width() > 0.0f) {
-      contentHeight = std::max(contentHeight, m_label->height());
-      m_label->setPosition(m_glyph->width() + Style::spaceXs, std::round((contentHeight - m_label->height()) * 0.5f));
-      totalWidth = m_label->x() + m_label->width();
-    }
   }
-  m_glyph->setPosition(0.0f, std::round((contentHeight - m_glyph->height()) * 0.5f));
-  rootNode->setSize(totalWidth, contentHeight);
+
+  layoutGlyphValue({
+      .glyph = m_glyph,
+      .value = m_label != nullptr && m_label->width() > 0.0F ? m_label : nullptr,
+      .glyphPosition = m_glyphPosition,
+      .vertical = isVertical,
+      .horizontalGap = Style::spaceXs,
+  });
 }
 
 void BluetoothWidget::doUpdate(Renderer& renderer) { syncState(renderer); }
 
 void BluetoothWidget::syncWidgetVisibility(bool showWidget) {
-  if (Node* rootNode = root(); rootNode != nullptr) {
-    if (rootNode->visible() != showWidget || rootNode->participatesInLayout() != showWidget) {
-      rootNode->setVisible(showWidget);
-      rootNode->setParticipatesInLayout(showWidget);
-      requestUpdate();
-    }
+  if (Node* rootNode = root();
+      rootNode != nullptr && (rootNode->visible() != showWidget || rootNode->participatesInLayout() != showWidget)) {
+    rootNode->setVisible(showWidget);
+    rootNode->setParticipatesInLayout(showWidget);
+    requestUpdate();
   }
 }
 
@@ -142,11 +131,12 @@ void BluetoothWidget::syncState(Renderer& renderer) {
   m_lastConnectedAlias = alias;
 
   const bool hasConnectedDevice = numConnected > 0;
-  const bool showWidget = s.adapterPresent && (!m_hideWhenNoConnectedDevice || hasConnectedDevice);
+  const bool showWidget =
+      s.adapterPresent && (!m_hideWhenAdapterOff || s.powered) && (!m_hideWhenNoConnectedDevice || hasConnectedDevice);
   syncWidgetVisibility(showWidget);
   if (!showWidget) {
     if (Node* rootNode = root(); rootNode != nullptr) {
-      rootNode->setOpacity(1.0f);
+      rootNode->setOpacity(1.0F);
       if (s.adapterPresent) {
         static_cast<InputArea*>(rootNode)->clearTooltip();
       }
@@ -157,7 +147,7 @@ void BluetoothWidget::syncState(Renderer& renderer) {
   auto* rootNode = root();
 
   if (rootNode != nullptr) {
-    rootNode->setOpacity(1.0f);
+    rootNode->setOpacity(1.0F);
   }
 
   m_glyph->setGlyph(glyphForState(s, numConnected));

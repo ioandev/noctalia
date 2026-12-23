@@ -6,6 +6,7 @@
 #include "util/file_utils.h"
 #include "util/string_utils.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -28,14 +29,14 @@ namespace {
   constexpr auto kKwinInterface = "org.kde.KWin";
   constexpr auto kKwinScriptingInterface = "org.kde.kwin.Scripting";
 
-  constexpr char kRecordSeparator = '\x1f';
+  constexpr char kRecordSeparator = '\x1F';
   constexpr char kFieldSeparator = '\x1e';
 
   constexpr std::string_view kScriptSource = R"js(
 const BUS = "dev.noctalia.KWinActiveWindow";
 const PATH = "/dev/noctalia/KWinActiveWindow";
 const IFACE = "dev.noctalia.KWinActiveWindow";
-const RECORD_SEP = "\x1f";
+const RECORD_SEP = "\x1F";
 const FIELD_SEP = "\x1e";
 
 function windowUuid(window) {
@@ -162,6 +163,8 @@ function serializeWindow(window) {
     window.caption || "",
     desktopIdsFor(window),
     outputNameFor(window),
+    String(window.minimized),
+    String(window.minimizable),
   ].join(FIELD_SEP);
 }
 
@@ -202,6 +205,8 @@ function wireWindow(window) {
   if (typeof window.outputChanged !== "undefined") {
     window.outputChanged.connect(updateTracked);
   }
+  window.minimizedChanged.connect(updateTracked);
+  window.minimizeableChanged.connect(updateTracked);
 }
 
 workspace.windowActivated.connect(notify);
@@ -240,24 +245,9 @@ syncWindows();
     return true;
   }
 
-  [[nodiscard]] std::string jsStringLiteral(const std::string& value) { return nlohmann::json(value).dump(); }
+  std::string jsStringLiteral(const std::string& value) { return nlohmann::json(value).dump(); }
 
-  [[nodiscard]] std::vector<std::string> splitString(std::string_view value, char separator) {
-    std::vector<std::string> parts;
-    std::size_t start = 0;
-    while (start <= value.size()) {
-      const std::size_t end = value.find(separator, start);
-      if (end == std::string_view::npos) {
-        parts.emplace_back(value.substr(start));
-        break;
-      }
-      parts.emplace_back(value.substr(start, end - start));
-      start = end + 1;
-    }
-    return parts;
-  }
-
-  [[nodiscard]] bool isNoctaliaShellSurface(const std::string& appId, const std::string& title) {
+  bool isNoctaliaShellSurface(const std::string& appId, const std::string& title) {
     const std::string appLower = StringUtils::toLower(appId);
     if (appLower == "noctalia") {
       return true;
@@ -337,11 +327,14 @@ namespace compositors::kde {
 
   std::optional<ActiveToplevel> KwinActiveWindow::current() const { return m_current; }
 
-  std::vector<std::string> KwinActiveWindow::runningAppIds() const {
+  std::vector<std::string> KwinActiveWindow::runningAppIds(std::string_view outputName) const {
     std::vector<std::string> ids;
     std::unordered_set<std::string> seen;
     ids.reserve(m_trackedWindows.size());
     for (const auto& window : m_trackedWindows) {
+      if (!outputName.empty() && !window.outputName.empty() && window.outputName != outputName) {
+        continue;
+      }
       if (window.appId.empty()
           || isNoctaliaShellSurface(window.appId, window.title)
           || !seen.insert(window.appId).second) {
@@ -352,19 +345,20 @@ namespace compositors::kde {
     return ids;
   }
 
-  std::vector<ToplevelInfo>
-  KwinActiveWindow::windowsForApp(const std::string& idLower, const std::string& wmClassLower) const {
+  std::vector<ToplevelInfo> KwinActiveWindow::windowsForApp(
+      const std::string& idLower, const std::string& wmClassLower, std::string_view outputName
+  ) const {
     std::vector<ToplevelInfo> matched;
     matched.reserve(m_trackedWindows.size());
     std::uint64_t order = 0;
     for (const auto& window : m_trackedWindows) {
+      if (!outputName.empty() && !window.outputName.empty() && window.outputName != outputName) {
+        continue;
+      }
       if (window.appId.empty() || isNoctaliaShellSurface(window.appId, window.title)) {
         continue;
       }
-      std::string appLower = window.appId;
-      for (auto& c : appLower) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-      }
+      const std::string appLower = StringUtils::toLower(window.appId);
       if (!app_identity::matchesLower(appLower, idLower, wmClassLower, {})) {
         continue;
       }
@@ -376,6 +370,7 @@ namespace compositors::kde {
               .order = order++,
               .handle = nullptr,
               .extHandle = nullptr,
+              .minimizeState = window.minimizeState,
           }
       );
     }
@@ -401,6 +396,7 @@ namespace compositors::kde {
                 .appId = appId,
                 .title = title,
                 .outputName = window.outputName,
+                .minimizeState = window.minimizeState,
             }
         );
         continue;
@@ -420,6 +416,7 @@ namespace compositors::kde {
                 .appId = appId,
                 .title = title,
                 .outputName = window.outputName,
+                .minimizeState = window.minimizeState,
             }
         );
         continue;
@@ -432,6 +429,7 @@ namespace compositors::kde {
                 .appId = window.appId,
                 .title = title,
                 .outputName = window.outputName,
+                .minimizeState = window.minimizeState,
             }
         );
       }
@@ -458,7 +456,9 @@ namespace compositors::kde {
     return std::nullopt;
   }
 
-  void KwinActiveWindow::activateWindow(const std::string& title, const std::string& appId, const std::string& uuid) {
+  void KwinActiveWindow::activateWindow(
+      const std::string& title, const std::string& appId, const std::string& uuid, bool warpPointer
+  ) {
     if (!m_scriptInstalled) {
       return;
     }
@@ -468,6 +468,16 @@ namespace compositors::kde {
 const targetUuid = {};
 const targetClass = {};
 const targetCaption = {};
+const warpPointer = {};
+function movePointerToFocus() {{
+  callDBus(
+      "org.kde.kglobalaccel",
+      "/component/kwin",
+      "org.kde.kglobalaccel.Component",
+      "invokeShortcut",
+      "MoveMouseToFocus"
+  );
+}}
 for (const window of workspace.windowList()) {{
   if (!window || !window.normalWindow) {{
     continue;
@@ -475,15 +485,21 @@ for (const window of workspace.windowList()) {{
   const uuid = window.internalId === undefined ? "" : String(window.internalId);
   if (targetUuid && uuid === targetUuid) {{
     workspace.activeWindow = window;
+    if (warpPointer) {{
+      movePointerToFocus();
+    }}
     break;
   }}
-  if (window.resourceClass === targetClass && window.caption === targetCaption) {{
+  if (!targetUuid && window.resourceClass === targetClass && window.caption === targetCaption) {{
     workspace.activeWindow = window;
+    if (warpPointer) {{
+      movePointerToFocus();
+    }}
     break;
   }}
 }}
 )js",
-        jsStringLiteral(uuid), jsStringLiteral(appId), jsStringLiteral(title)
+        jsStringLiteral(uuid), jsStringLiteral(appId), jsStringLiteral(title), warpPointer ? "true" : "false"
     );
 
     const std::string label = std::format("noctalia-activate-{}", ++m_transientScriptSerial);
@@ -508,7 +524,7 @@ for (const window of workspace.windowList()) {{
   }}
   const uuid = window.internalId === undefined ? "" : String(window.internalId);
   const byUuid = targetUuid && uuid === targetUuid;
-  const byClassAndCaption = window.resourceClass === targetClass && window.caption === targetCaption;
+  const byClassAndCaption = !targetUuid && window.resourceClass === targetClass && window.caption === targetCaption;
   if (!byUuid && !byClassAndCaption) {{
     continue;
   }}
@@ -529,6 +545,37 @@ for (const window of workspace.windowList()) {{
     }
   }
 
+  std::optional<WindowMinimizeState> KwinActiveWindow::windowMinimizeState(std::string_view uuid) const {
+    if (!m_scriptInstalled) {
+      return std::nullopt;
+    }
+    const auto it = std::ranges::find(m_trackedWindows, uuid, &TrackedWindow::uuid);
+    return it != m_trackedWindows.end() ? it->minimizeState : std::nullopt;
+  }
+
+  bool KwinActiveWindow::minimizeWindow(const std::string& uuid) {
+    const auto state = windowMinimizeState(uuid);
+    if (!state.has_value() || !state->minimizable || state->minimized) {
+      return false;
+    }
+    const std::string script = std::format(
+        R"js(
+const targetUuid = {};
+for (const window of workspace.windowList()) {{
+  if (window && String(window.internalId) === targetUuid) {{
+    if (window.minimizable) {{
+      window.minimized = true;
+    }}
+    break;
+  }}
+}}
+)js",
+        jsStringLiteral(uuid)
+    );
+    const std::string label = std::format("noctalia-minimize-{}", ++m_transientScriptSerial);
+    return runTransientScript(script, label);
+  }
+
   bool KwinActiveWindow::ensureScriptFile(std::string& scriptPath) const {
     const std::string stateDir = FileUtils::stateDir();
     if (stateDir.empty()) {
@@ -545,7 +592,7 @@ for (const window of workspace.windowList()) {{
   }
 
   bool KwinActiveWindow::installScript(const std::string& scriptPath) {
-    auto scriptingProxy = [&]() { return sdbus::createProxy(m_bus.connection(), kKwinBusName, kKwinScriptingPath); };
+    auto scriptingProxy = [&] { return sdbus::createProxy(m_bus.connection(), kKwinBusName, kKwinScriptingPath); };
 
     try {
       scriptingProxy()
@@ -706,25 +753,37 @@ for (const window of workspace.windowList()) {{
 
   void KwinActiveWindow::onNotifyWindowList(const std::string& payload) {
     std::vector<TrackedWindow> next;
-    for (const auto& record : splitString(payload, kRecordSeparator)) {
+    for (const auto record : StringUtils::split(payload, kRecordSeparator)) {
       if (record.empty()) {
         continue;
       }
-      const auto fields = splitString(record, kFieldSeparator);
-      if (fields.size() < 3) {
+      const auto fields = StringUtils::split(record, kFieldSeparator);
+      if (fields.size() != 7) {
+        kLog.warn("window-list snapshot requires exactly seven fields per window");
         continue;
       }
       TrackedWindow window{
-          .uuid = fields[0],
-          .appId = fields[1],
+          .uuid = std::string(fields[0]),
+          .appId = std::string(fields[1]),
           .title = StringUtils::windowTitleSingleLine(fields[2]),
-          .outputName = fields.size() >= 5 ? fields[4] : std::string{},
+          .outputName = std::string(fields[4]),
           .desktopIds = {},
+          .minimizeState = std::nullopt,
       };
-      if (fields.size() >= 4 && !fields[3].empty() && fields[3] != "*") {
-        window.desktopIds = splitString(fields[3], ',');
+      if (!fields[3].empty() && fields[3] != "*") {
+        const auto desktopIds = StringUtils::split(fields[3], ',');
+        window.desktopIds.assign(desktopIds.begin(), desktopIds.end());
       }
-      if (window.uuid.empty() && window.appId.empty()) {
+      if ((fields[5] == "true" || fields[5] == "false") && (fields[6] == "true" || fields[6] == "false")) {
+        window.minimizeState = WindowMinimizeState{
+            .minimized = fields[5] == "true",
+            .minimizable = fields[6] == "true",
+        };
+      } else {
+        kLog.warn("window-list snapshot requires boolean minimized and minimizable fields");
+      }
+      if (window.uuid.empty()) {
+        kLog.warn("window-list snapshot requires a window UUID");
         continue;
       }
       if (isNoctaliaShellSurface(window.appId, window.title)) {
@@ -744,7 +803,8 @@ for (const window of workspace.windowList()) {{
             || lhs.appId != rhs.appId
             || lhs.title != rhs.title
             || lhs.outputName != rhs.outputName
-            || lhs.desktopIds != rhs.desktopIds) {
+            || lhs.desktopIds != rhs.desktopIds
+            || lhs.minimizeState != rhs.minimizeState) {
           return true;
         }
       }

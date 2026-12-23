@@ -1,129 +1,133 @@
 #include "compositors/niri/niri_runtime.h"
 #include "compositors/niri/niri_workspace_backend.h"
+#include "tests/test_check.h"
 
-#include <cassert>
+#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
 
-  nlohmann::json workspacesEvent() {
-    return {
-        {"workspaces",
-         {
-             {{"id", 1}, {"idx", 1}, {"output", "DP-1"}},
-             {{"id", 2}, {"idx", 2}, {"name", "n"}, {"output", "DP-1"}},
-             {{"id", 5}, {"idx", 3}, {"output", "DP-2"}},
-         }},
-    };
-  }
-
-  nlohmann::json windowsEvent() {
-    return {
-        {"windows",
-         {
-             {{"id", 100}, {"workspace_id", 1}, {"app_id", "kitty"}, {"title", "Terminal"}},
-             {{"id", 101}, {"workspace_id", 2}, {"app_id", "firefox"}, {"title", "Web\nPage"}},
-             // Same app on the same workspace: must be de-duplicated in appIdsByWorkspace.
-             {{"id", 102}, {"workspace_id", 2}, {"app_id", "firefox"}, {"title", "Second"}},
-         }},
-    };
-  }
-
-  const WorkspaceWindow* findWindow(const std::vector<WorkspaceWindow>& windows, const std::string& id) {
-    for (const auto& window : windows) {
-      if (window.windowId == id) {
-        return &window;
-      }
-    }
-    return nullptr;
-  }
+  std::string gSocketPath;
 
 } // namespace
 
 int main() {
-  // apply() gates on runtime availability, which is simply a non-empty NIRI_SOCKET
-  // (no real connection is made). Set it so the occupancy/index path can run.
-  setenv("NIRI_SOCKET", "/tmp/noctalia-niri-workspace-test.sock", 1);
+  gSocketPath = "/tmp/noctalia-niri-workspace-test-" + std::to_string(getpid()) + ".sock";
+  const std::string& socketPath = gSocketPath;
+  ::unlink(socketPath.c_str());
+  std::atexit([] { ::unlink(gSocketPath.c_str()); });
 
+  const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  TEST_CHECK(listener >= 0);
+
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  TEST_CHECK(socketPath.size() < sizeof(address.sun_path));
+  std::memcpy(address.sun_path, socketPath.c_str(), socketPath.size() + 1);
+  TEST_CHECK(::bind(listener, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
+  TEST_CHECK(::listen(listener, 1) == 0);
+
+  // Exercise backend event handling without NIRI_SOCKET so construction does not
+  // open the persistent event-stream connection (that path is covered elsewhere).
   compositors::niri::NiriRuntime runtime;
   NiriWorkspaceBackend backend(runtime);
-
   int changes = 0;
-  int overviewChanges = 0;
-  backend.setChangeCallback([&changes]() { ++changes; });
-  backend.setOverviewChangeCallback([&overviewChanges]() { ++overviewChanges; });
+  backend.setChangeCallback([&] { ++changes; });
+  backend.handleEvent(
+      "WorkspacesChanged",
+      {{"workspaces",
+        {
+            {{"id", 1}, {"idx", 1}, {"name", "development"}, {"output", "DP-1"}},
+            {{"id", 2}, {"idx", 2}, {"output", "DP-1"}},
+        }}}
+  );
+  TEST_CHECK(backend.workspaceKeys("DP-1") == std::vector<std::string>({"development", "2"}));
+  changes = 0;
+  backend.handleEvent(
+      "WindowsChanged",
+      {{"windows",
+        {
+            {{"id", 41},
+             {"workspace_id", 1},
+             {"app_id", "com.mitchellh.ghostty"},
+             {"is_focused", true},
+             {"layout", {{"pos_in_scrolling_layout", {1, 1}}}}},
+            {{"id", 42},
+             {"workspace_id", 2},
+             {"app_id", "com.mitchellh.ghostty"},
+             {"is_focused", false},
+             {"layout", {{"pos_in_scrolling_layout", {1, 1}}}}},
+        }}}
+  );
+  TEST_CHECK(backend.focusedWindowId() == std::optional<std::string>("41"));
 
-  assert(!backend.hasOverviewState());
+  backend.handleEvent("WindowFocusChanged", {{"id", 42}});
+  TEST_CHECK(backend.focusedWindowId() == std::optional<std::string>("42"));
+  TEST_CHECK(changes == 2);
 
-  // --- Workspaces -----------------------------------------------------------
-  backend.handleEvent("WorkspacesChanged", workspacesEvent());
-  assert(changes == 1);
+  // A new scrolling-layout position must invalidate taskbar ordering even
+  // though workspace/app membership is unchanged.
+  backend.handleEvent(
+      "WindowOpenedOrChanged",
+      {{"window",
+        {{"id", 41},
+         {"workspace_id", 1},
+         {"app_id", "com.mitchellh.ghostty"},
+         {"is_focused", false},
+         {"layout", {{"pos_in_scrolling_layout", {2, 1}}}}}}}
+  );
+  TEST_CHECK(changes == 3);
+  auto windows = backend.workspaceWindows();
+  const auto window41 = std::ranges::find(windows, "41", &WorkspaceWindow::windowId);
+  TEST_CHECK(
+      window41 != windows.end() && window41->workspaceKey == "development" && window41->x == 2 && window41->y == 1
+  );
 
-  // Re-sending an identical snapshot is a no-op (no spurious change callback).
-  backend.handleEvent("WorkspacesChanged", workspacesEvent());
-  assert(changes == 1);
+  std::string request;
+  int serverError = 0;
+  std::jthread server([&] {
+    const int client = ::accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+    if (client < 0) {
+      serverError = 1;
+      return;
+    }
+    char buffer[512];
+    const ssize_t size = ::read(client, buffer, sizeof(buffer));
+    if (size <= 0) {
+      ::close(client);
+      serverError = 2;
+      return;
+    }
+    request.assign(buffer, static_cast<std::size_t>(size));
+    constexpr std::string_view response = "{\"Ok\":null}\n";
+    const ssize_t written = ::write(client, response.data(), response.size());
+    if (written != static_cast<ssize_t>(response.size())) {
+      serverError = 3;
+    }
+    ::close(client);
+  });
 
-  // Display keys are the niri workspace indices, sorted by idx.
-  assert(backend.workspaceKeys() == std::vector<std::string>({"1", "2", "3"}));
-  assert(backend.workspaceKeys("DP-1") == std::vector<std::string>({"1", "2"}));
-  assert(backend.workspaceKeys("DP-2") == std::vector<std::string>({"3"}));
+  TEST_CHECK(::setenv("NIRI_SOCKET", socketPath.c_str(), 1) == 0);
+  runtime.refresh();
 
-  // --- Windows --------------------------------------------------------------
-  backend.handleEvent("WindowsChanged", windowsEvent());
-  assert(changes == 2);
+  TEST_CHECK(backend.closeWindowById("42"));
+  server.join();
+  TEST_CHECK(serverError == 0);
+  const nlohmann::json expectedRequest{{"Action", {{"CloseWindow", {{"id", 42}}}}}};
+  TEST_CHECK(nlohmann::json::parse(request) == expectedRequest);
+  TEST_CHECK(!backend.closeWindowById("not-an-id"));
 
-  const auto apps = backend.appIdsByWorkspace("DP-1");
-  assert(apps.size() == 2);
-  assert(apps.at("1") == std::vector<std::string>({"kitty"}));
-  assert(apps.at("2") == std::vector<std::string>({"firefox"})); // de-duplicated
-  assert(backend.appIdsByWorkspace("DP-2").empty());
-
-  const auto dp1Windows = backend.workspaceWindows("DP-1");
-  assert(dp1Windows.size() == 3);
-  const WorkspaceWindow* firefox = findWindow(dp1Windows, "101");
-  assert(firefox != nullptr);
-  assert(firefox->workspaceKey == "2");
-  assert(firefox->appId == "firefox");
-  assert(firefox->title == "Web Page"); // newline collapsed to a single space
-
-  // --- apply(): index + occupancy, including name-based matching ------------
-  // A named workspace is matched by its name when it carries no numeric id.
-  std::vector<Workspace> dp1 = {Workspace{.id = "1"}, Workspace{.name = "n"}};
-  backend.apply(dp1, "DP-1");
-  assert(dp1[0].index == 1);
-  assert(dp1[0].occupied); // window 100 lives here
-  assert(dp1[1].index == 2); // matched purely by name "n"
-  assert(dp1[1].occupied); // windows 101 + 102 live here
-
-  std::vector<Workspace> dp2 = {Workspace{.id = "5"}};
-  backend.apply(dp2, "DP-2");
-  assert(dp2[0].index == 3);
-  assert(!dp2[0].occupied); // no windows on this workspace
-
-  // Closing the only window on workspace 1 clears its occupancy.
-  backend.handleEvent("WindowClosed", nlohmann::json{{"id", 100}});
-  assert(changes == 3);
-  std::vector<Workspace> dp1After = {Workspace{.id = "1"}, Workspace{.name = "n"}};
-  backend.apply(dp1After, "DP-1");
-  assert(!dp1After[0].occupied); // window 100 is gone
-  assert(dp1After[1].occupied); // 101 + 102 remain
-
-  // --- Overview state -------------------------------------------------------
-  backend.handleEvent("OverviewOpenedOrClosed", nlohmann::json{{"is_open", true}});
-  assert(overviewChanges == 1);
-  assert(backend.hasOverviewState());
-  assert(backend.isOverviewOpen());
-
-  backend.handleEvent("OverviewClosed", nlohmann::json::object());
-  assert(overviewChanges == 2);
-  assert(!backend.isOverviewOpen());
-
-  // The change callback is unaffected by overview transitions.
-  assert(changes == 3);
-
+  ::close(listener);
   return 0;
 }

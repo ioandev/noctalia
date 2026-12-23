@@ -11,9 +11,16 @@ struct wl_output;
 
 class BluetoothWidget : public Widget {
 public:
-  BluetoothWidget(
-      BluetoothService* bluetooth, wl_output* output, bool showLabel, bool hideWhenNoConnectedDevice = false
-  );
+  struct Options {
+    bool showLabel = false;
+    bool hideWhenAdapterOff = false;
+    bool hideWhenNoConnectedDevice = false;
+    GlyphPosition glyphPosition = GlyphPosition::Before;
+    bool peek = false;
+    int peekDelayMs = kBarRevealDelayMs;
+  };
+
+  BluetoothWidget(BluetoothService* bluetooth, wl_output* output, Options options);
 
   void create() override;
 
@@ -25,7 +32,9 @@ private:
 
   BluetoothService* m_bluetooth = nullptr;
   bool m_showLabel = false;
+  bool m_hideWhenAdapterOff = false;
   bool m_hideWhenNoConnectedDevice = false;
+  GlyphPosition m_glyphPosition = GlyphPosition::Before;
   Glyph* m_glyph = nullptr;
   Label* m_label = nullptr;
   BluetoothState m_lastState;

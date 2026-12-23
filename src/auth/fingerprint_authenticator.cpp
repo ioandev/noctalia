@@ -27,6 +27,7 @@ namespace {
   const sdbus::ObjectPath kLoginPath{"/org/freedesktop/login1"};
   constexpr auto kLoginManagerInterface = "org.freedesktop.login1.Manager";
 
+  constexpr auto kActivityRetryInterval = std::chrono::seconds(30);
   constexpr int kMaxRetries = 3;
   constexpr auto kRetryDelay = std::chrono::milliseconds(250);
 
@@ -42,7 +43,7 @@ namespace {
     UnknownError,
   };
 
-  MatchResult parseVerifyResult(const std::string& result) {
+  MatchResult decodeVerifyResult(const std::string& result) {
     static const std::map<std::string, MatchResult> kResults = {
         {"verify-no-match", MatchResult::NoMatch},
         {"verify-match", MatchResult::Matched},
@@ -67,11 +68,17 @@ namespace {
 FingerprintAuthenticator::FingerprintAuthenticator(SystemBus& bus) : m_bus(bus) {
   try {
     m_loginManager = sdbus::createProxy(m_bus.connection(), kLoginBusName, kLoginPath);
-    // on sleep, stop verification; on resume, restart if active and not aborted
+    // on sleep, leave the device to fprintd; on resume, re-arm if still active
     m_loginManager->uponSignal("PrepareForSleep").onInterface(kLoginManagerInterface).call([this](bool sleeping) {
       m_sleeping = sleeping;
       if (sleeping) {
-        stopVerify();
+        // Do not call into fprintd here. It handles PrepareForSleep itself and has
+        // already powered the sensor down; a call arriving after that never gets a
+        // reply and blocks until logind freezes the session mid-transfer, leaving
+        // the sensor with a stalled endpoint on resume. startVerify() already
+        // refuses to run while m_sleeping, so only the re-arm state needs clearing.
+        m_retryTimer.stop();
+        m_verifying = false;
       } else if (m_active && !m_abort) {
         startVerify(false);
       }
@@ -83,6 +90,27 @@ FingerprintAuthenticator::FingerprintAuthenticator(SystemBus& bus) : m_bus(bus) 
 }
 
 FingerprintAuthenticator::~FingerprintAuthenticator() { stop(); }
+
+auto FingerprintAuthenticator::parseVerifyResult(const std::string& result) {
+  const auto match = decodeVerifyResult(result);
+  m_disconnected = match == MatchResult::Disconnected;
+  return match;
+}
+
+void FingerprintAuthenticator::retryOnActivity() {
+  if (!m_active || m_sleeping || !m_abort || !m_disconnected) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (now < m_nextActivityRetry) {
+    return;
+  }
+  // fprintd also reports its thermal cutoff as a disconnect. Repeated input must let the reader cool.
+  m_nextActivityRetry = now + kActivityRetryInterval;
+  const int retries = m_retries;
+  armVerification();
+  m_retries = retries;
+}
 
 void FingerprintAuthenticator::setAuthenticatedCallback(AuthenticatedCallback callback) {
   m_onAuthenticated = std::move(callback);
@@ -96,6 +124,12 @@ void FingerprintAuthenticator::start() {
   }
 
   m_active = true;
+  m_nextActivityRetry = {};
+  armVerification();
+}
+
+void FingerprintAuthenticator::armVerification() {
+  m_disconnected = false;
   m_abort = false;
   m_retries = 0;
   m_reclaimAttempted = false;
@@ -110,11 +144,9 @@ void FingerprintAuthenticator::stop() {
   m_active = false;
   m_verifying = false;
   m_claiming = false;
-  if (!m_abort) {
-    releaseDevice();
-  } else {
-    m_device.reset();
-  }
+  // Release even after verify-disconnected: fprintd also reports libfprint's recoverable TOO_HOT
+  // cutoff that way and keeps our claim until Release or until this long-lived connection closes.
+  releaseDevice();
 }
 
 bool FingerprintAuthenticator::createDeviceProxy() {
@@ -137,6 +169,10 @@ bool FingerprintAuthenticator::createDeviceProxy() {
   }
 
   m_device->uponSignal("VerifyStatus").onInterface(kDeviceInterface).call([this](const std::string& result, bool done) {
+    if (!m_bus.isNameOwner(kFprintBusName, m_device->getCurrentlyProcessedMessage().getSender())) {
+      kLog.warn("ignoring VerifyStatus signal not sent by fprintd");
+      return;
+    }
     handleVerifyStatus(result, done);
   });
 
@@ -219,7 +255,7 @@ void FingerprintAuthenticator::startVerify(bool isRetry) {
           // the async reply handler, so defer the reset until after it returns.
           if (!m_reclaimAttempted && m_active && !m_sleeping && !m_abort && isRecoverableVerifyStartError(*e)) {
             m_reclaimAttempted = true;
-            m_retryTimer.start(kRetryDelay, [this]() {
+            m_retryTimer.start(kRetryDelay, [this] {
               m_device.reset();
               startVerify(false);
             });
@@ -298,7 +334,7 @@ void FingerprintAuthenticator::handleVerifyStatus(const std::string& result, boo
     } else {
       emitStatus(i18n::tr("auth.fingerprint.no-match"), true);
       // rearm after a short delay
-      m_retryTimer.start(kRetryDelay, [this]() { startVerify(true); });
+      m_retryTimer.start(kRetryDelay, [this] { startVerify(true); });
     }
     break;
   case MatchResult::Retry:
@@ -329,7 +365,7 @@ void FingerprintAuthenticator::handleVerifyStatus(const std::string& result, boo
       emitStatus(i18n::tr("auth.fingerprint.too-many-attempts"), true);
     } else {
       emitStatus(i18n::tr("auth.fingerprint.error"), true);
-      m_retryTimer.start(kRetryDelay, [this]() { startVerify(true); });
+      m_retryTimer.start(kRetryDelay, [this] { startVerify(true); });
     }
     break;
   }

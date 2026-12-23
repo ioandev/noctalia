@@ -26,12 +26,29 @@ namespace config_export {
       return array;
     }
 
+    toml::table stringMapTable(const WidgetSettingStringMap& values) {
+      toml::table table;
+      std::vector<std::string> keys;
+      keys.reserve(values.size());
+      for (const auto& [key, value] : values) {
+        (void)value;
+        keys.push_back(key);
+      }
+      std::ranges::sort(keys);
+      for (const auto& key : keys) {
+        table.insert_or_assign(key, values.at(key));
+      }
+      return table;
+    }
+
     void insertWidgetSettingValue(toml::table& table, std::string_view key, const WidgetSettingValue& value) {
       std::visit(
           [&](const auto& concrete) {
             using T = std::decay_t<decltype(concrete)>;
             if constexpr (std::is_same_v<T, std::vector<std::string>>) {
               table.insert_or_assign(key, stringArray(concrete));
+            } else if constexpr (std::is_same_v<T, WidgetSettingStringMap>) {
+              table.insert_or_assign(key, stringMapTable(concrete));
             } else {
               table.insert_or_assign(key, concrete);
             }
@@ -116,28 +133,48 @@ namespace config_export {
 
     BarConfig applyMonitorOverride(const BarConfig& base, const BarMonitorOverride& ovr) {
       BarConfig resolved = base;
-      if (ovr.position)
+      if (ovr.position) {
         resolved.position = *ovr.position;
-      if (ovr.enabled)
+      }
+      if (ovr.enabled) {
         resolved.enabled = *ovr.enabled;
-      if (ovr.autoHide)
+      }
+      if (ovr.autoHide) {
         resolved.autoHide = *ovr.autoHide;
-      if (ovr.smartAutoHide)
+      }
+      if (ovr.autoHideDelayMs) {
+        resolved.autoHideDelayMs = *ovr.autoHideDelayMs;
+      }
+      if (ovr.smartAutoHide) {
         resolved.smartAutoHide = *ovr.smartAutoHide;
-      if (ovr.showOnWorkspaceSwitch)
+      }
+      if (ovr.autoHideReserveSpace) {
+        resolved.autoHideReserveSpace = *ovr.autoHideReserveSpace;
+      }
+      if (ovr.showOnWorkspaceSwitch) {
         resolved.showOnWorkspaceSwitch = *ovr.showOnWorkspaceSwitch;
-      if (ovr.reserveSpace)
+      }
+      if (ovr.reserveSpace) {
         resolved.reserveSpace = *ovr.reserveSpace;
-      if (ovr.layer)
+      }
+      if (ovr.layer) {
         resolved.layer = *ovr.layer;
-      if (ovr.thickness)
+      }
+      if (ovr.thickness) {
         resolved.thickness = *ovr.thickness;
-      if (ovr.backgroundOpacity)
+      }
+      if (ovr.backgroundOpacity) {
         resolved.backgroundOpacity = *ovr.backgroundOpacity;
-      if (ovr.border)
+      }
+      if (ovr.compositorBlur) {
+        resolved.compositorBlur = *ovr.compositorBlur;
+      }
+      if (ovr.border) {
         resolved.border = *ovr.border;
-      if (ovr.borderWidth)
+      }
+      if (ovr.borderWidth) {
         resolved.borderWidth = *ovr.borderWidth;
+      }
       if (ovr.radius) {
         resolved.radius = *ovr.radius;
         resolved.radiusTopLeft = *ovr.radius;
@@ -145,79 +182,112 @@ namespace config_export {
         resolved.radiusBottomLeft = *ovr.radius;
         resolved.radiusBottomRight = *ovr.radius;
       }
-      if (ovr.radiusTopLeft)
+      if (ovr.radiusTopLeft) {
         resolved.radiusTopLeft = *ovr.radiusTopLeft;
-      if (ovr.radiusTopRight)
+      }
+      if (ovr.radiusTopRight) {
         resolved.radiusTopRight = *ovr.radiusTopRight;
-      if (ovr.radiusBottomLeft)
+      }
+      if (ovr.radiusBottomLeft) {
         resolved.radiusBottomLeft = *ovr.radiusBottomLeft;
-      if (ovr.radiusBottomRight)
+      }
+      if (ovr.radiusBottomRight) {
         resolved.radiusBottomRight = *ovr.radiusBottomRight;
-      if (ovr.concaveEdgeCorners)
+      }
+      if (ovr.concaveEdgeCorners) {
         resolved.concaveEdgeCorners = *ovr.concaveEdgeCorners;
-      if (ovr.marginEnds)
+      }
+      if (ovr.marginEnds) {
         resolved.marginEnds = *ovr.marginEnds;
-      if (ovr.marginEdge)
+      }
+      if (ovr.marginEdge) {
         resolved.marginEdge = *ovr.marginEdge;
-      if (ovr.marginOppositeEdge)
+      }
+      if (ovr.marginOppositeEdge) {
         resolved.marginOppositeEdge = *ovr.marginOppositeEdge;
-      if (ovr.padding)
+      }
+      if (ovr.padding) {
         resolved.padding = *ovr.padding;
-      if (ovr.widgetSpacing)
+      }
+      if (ovr.widgetSpacing) {
         resolved.widgetSpacing = *ovr.widgetSpacing;
-      if (ovr.shadow)
+      }
+      if (ovr.shadow) {
         resolved.shadow = *ovr.shadow;
-      if (ovr.contactShadow)
+      }
+      if (ovr.contactShadow) {
         resolved.contactShadow = *ovr.contactShadow;
-      if (ovr.panelOverlap)
+      }
+      if (ovr.panelOverlap) {
         resolved.panelOverlap = *ovr.panelOverlap;
-      if (ovr.capsuleThickness)
+      }
+      if (ovr.capsuleThickness) {
         resolved.capsuleThickness = *ovr.capsuleThickness;
-      if (ovr.fontFamily)
+      }
+      if (ovr.fontFamily) {
         resolved.fontFamily = *ovr.fontFamily;
-      if (ovr.startWidgets)
+      }
+      if (ovr.startWidgets) {
         resolved.startWidgets = *ovr.startWidgets;
-      if (ovr.centerWidgets)
+      }
+      if (ovr.centerWidgets) {
         resolved.centerWidgets = *ovr.centerWidgets;
-      if (ovr.endWidgets)
+      }
+      if (ovr.endWidgets) {
         resolved.endWidgets = *ovr.endWidgets;
-      if (ovr.scale)
+      }
+      if (ovr.scale) {
         resolved.scale = *ovr.scale;
-      if (ovr.widgetCapsuleDefault)
+      }
+      if (ovr.fontScale) {
+        resolved.fontScale = *ovr.fontScale;
+      }
+      if (ovr.widgetCapsuleDefault) {
         resolved.widgetCapsuleDefault = *ovr.widgetCapsuleDefault;
-      if (ovr.widgetCapsuleFill)
+      }
+      if (ovr.widgetCapsuleFill) {
         resolved.widgetCapsuleFill = *ovr.widgetCapsuleFill;
+      }
       if (ovr.widgetCapsuleBorderSpecified) {
         resolved.widgetCapsuleBorderSpecified = true;
         resolved.widgetCapsuleBorder = ovr.widgetCapsuleBorder;
       }
-      if (ovr.widgetCapsuleForeground)
+      if (ovr.widgetCapsuleForeground) {
         resolved.widgetCapsuleForeground = *ovr.widgetCapsuleForeground;
-      if (ovr.widgetColor)
+      }
+      if (ovr.widgetColor) {
         resolved.widgetColor = *ovr.widgetColor;
-      if (ovr.widgetIconColor)
+      }
+      if (ovr.widgetIconColor) {
         resolved.widgetIconColor = *ovr.widgetIconColor;
-      if (ovr.widgetCapsuleGroups)
+      }
+      if (ovr.widgetCapsuleGroups) {
         resolved.widgetCapsuleGroups = *ovr.widgetCapsuleGroups;
-      if (ovr.widgetCapsulePadding)
+      }
+      if (ovr.widgetCapsulePadding) {
         resolved.widgetCapsulePadding = static_cast<float>(*ovr.widgetCapsulePadding);
+      }
       if (ovr.widgetCapsuleRadius.has_value()) {
         resolved.widgetCapsuleRadius = ovr.widgetCapsuleRadius;
       }
-      if (ovr.widgetCapsuleOpacity)
+      if (ovr.widgetCapsuleOpacity) {
         resolved.widgetCapsuleOpacity = static_cast<float>(*ovr.widgetCapsuleOpacity);
-      if (ovr.hoverHighlight)
+      }
+      if (ovr.widgetCapsuleBorderWidth) {
+        resolved.widgetCapsuleBorderWidth = *ovr.widgetCapsuleBorderWidth;
+      }
+      if (ovr.hoverHighlight) {
         resolved.hoverHighlight = *ovr.hoverHighlight;
-      if (ovr.deadZone.command)
-        resolved.deadZone.command = *ovr.deadZone.command;
-      if (ovr.deadZone.rightCommand)
-        resolved.deadZone.rightCommand = *ovr.deadZone.rightCommand;
-      if (ovr.deadZone.middleCommand)
-        resolved.deadZone.middleCommand = *ovr.deadZone.middleCommand;
-      if (ovr.deadZone.scrollUpCommand)
-        resolved.deadZone.scrollUpCommand = *ovr.deadZone.scrollUpCommand;
-      if (ovr.deadZone.scrollDownCommand)
-        resolved.deadZone.scrollDownCommand = *ovr.deadZone.scrollDownCommand;
+      }
+      if (ovr.showTooltip) {
+        resolved.showTooltip = *ovr.showTooltip;
+      }
+      if (ovr.deadZone.actions) {
+        resolved.deadZone.actions = *ovr.deadZone.actions;
+      }
+      if (ovr.deadZone.clickThrough) {
+        resolved.deadZone.clickThrough = *ovr.deadZone.clickThrough;
+      }
       return resolved;
     }
 
@@ -274,6 +344,8 @@ namespace config_export {
           item.insert_or_assign("output", widget.outputName);
           item.insert_or_assign("cx", static_cast<double>(widget.cx));
           item.insert_or_assign("cy", static_cast<double>(widget.cy));
+          item.insert_or_assign("placement_width", static_cast<double>(widget.placementWidth));
+          item.insert_or_assign("placement_height", static_cast<double>(widget.placementHeight));
           item.insert_or_assign("box_width", static_cast<double>(widget.boxWidth));
           item.insert_or_assign("box_height", static_cast<double>(widget.boxHeight));
           item.insert_or_assign("rotation", static_cast<double>(widget.rotationRad));

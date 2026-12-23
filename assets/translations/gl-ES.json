@@ -238,7 +238,6 @@
       "uptime": "Activo - {uptime}",
       "weather": {
         "data-unavailable": "Os datos meteorolóxicos non están dispoñibles.",
-        "disabled": "O tempo está desactivado na configuración.",
         "fetching": "Obtendo a previsión..."
       }
     },
@@ -504,7 +503,6 @@
         "show-keyboard-layout": "Distribución do teclado",
         "show-label": "Mostrar etiqueta",
         "show-login-button": "Botón de inicio de sesión",
-        "show-password-hint": "Pista do contrasinal",
         "show-when-idle": "Mostrar cando estea inactivo",
         "stat": "Dato",
         "stat-cpu-temp": "Temperatura da CPU",
@@ -536,10 +534,6 @@
         "visualization-mode-wave-rings": "Onda + Aneis",
         "wave-thickness": "Grosor da onda",
         "widget-section": "Widget"
-      },
-      "state": {
-        "grid-off": "Cadrícula desactivada",
-        "grid-on": "Cadrícula activada"
       },
       "title": "Widgets do escritorio",
       "types": {
@@ -979,7 +973,6 @@
         },
         "picker": {
           "empty": "Non se atoparon widgets",
-          "instance-description": "Widget con nome do tipo \"{type}\"",
           "instance-toggle": "Widget con nome",
           "placeholder": "Buscar widgets..."
         },
@@ -991,9 +984,6 @@
         "settings": {
           "empty": "Ningún axuste coincide cos filtros actuais.",
           "groups": {
-            "grouping": "Agrupación",
-            "presentation": "Presentación",
-            "runtime": "Execución",
             "taskbar": {
               "grouping": "Agrupación",
               "windows": "Xanelas",
@@ -1065,7 +1055,6 @@
         "name-label": "Nome",
         "name-placeholder": "idle-behavior",
         "resume-command-label": "Comando ao retomar",
-        "resume-command-placeholder": "",
         "summary": "{name} · {seconds}s",
         "summary-disabled-timeout": "{name} · tempo de espera desactivado",
         "timeout-label": "Segundos de espera",
@@ -1089,7 +1078,6 @@
         "behavior": "Comportamento",
         "brightness": "Brillo",
         "built-in": "Integrado",
-        "calendar": "Calendario",
         "capsules": "Cápsulas",
         "clipboard": "Portapapeis",
         "community": "Comunidade",
@@ -1269,10 +1257,6 @@
         "horizontal": "Horizontal",
         "vertical": "Vertical"
       },
-      "panel-bar-alignment": {
-        "centered": "Centrado",
-        "near-trigger": "Preto do disparador"
-      },
       "panel-position": {
         "auto": "Seguir a barra"
       },
@@ -1381,8 +1365,6 @@
         "delete-confirm-title": "Eliminar \"{name}\"?",
         "deprecated": "obsoleto",
         "empty": "Non hai complementos activados.",
-        "loading": "Cargando complementos...",
-        "refreshing": "Actualizando complementos...",
         "remove": "Eliminar complemento",
         "requires": "Require: {dependencies}",
         "title": "Complementos"
@@ -1606,26 +1588,6 @@
         "corner-top-right": {
           "description": "Radio do canto superior dereito da barra; os valores negativos tallan un canto cóncavo cando este canto mira cara fóra do bordo da pantalla"
         },
-        "dead-zone-command": {
-          "description": "Comando de shell para executar cun clic esquerdo na marxe da barra fóra das seccións de widgets",
-          "label": "Clic esquerdo"
-        },
-        "dead-zone-middle-command": {
-          "description": "Comando de shell para executar cun clic central na marxe da barra fóra das seccións de widgets",
-          "label": "Clic central"
-        },
-        "dead-zone-right-command": {
-          "description": "Comando de shell para executar cun clic dereito; déixao baleiro para abrir o Centro de control",
-          "label": "Clic dereito"
-        },
-        "dead-zone-scroll-down-command": {
-          "description": "Comando de shell para executar ao desprazar cara abaixo",
-          "label": "Desprazar abaixo"
-        },
-        "dead-zone-scroll-up-command": {
-          "description": "Comando de shell para executar ao desprazar cara arriba",
-          "label": "Desprazar arriba"
-        },
         "edge-margin": {
           "description": "Espazo entre a barra e o bordo da pantalla no que está colocada. Pon 0 px para pegala a ese bordo."
         },
@@ -1848,10 +1810,6 @@
         },
         "main-axis-padding": {
           "description": "Recheo interior ao longo do eixo principal do Dock, entre as iconas e os extremos curtos da cápsula"
-        },
-        "monitors": {
-          "description": "Escolle que monitores mostran o Dock; déixao baleiro para todos. O filtrado por monitor activo aplícase dentro destes monitores",
-          "label": "Monitores"
         },
         "pinned-apps": {
           "description": "IDs das entradas de escritorio das aplicacións fixadas no Dock",
@@ -2134,10 +2092,6 @@
           "description": "Escolle ata seis botóns de atallo para a pestana de inicio",
           "label": "Atallos de inicio"
         },
-        "launcher-app-grid": {
-          "description": "Mostra unha cadrícula de iconas de aplicacións con etiquetas debaixo cando os resultados son só aplicacións",
-          "label": "Vista en cadrícula de aplicacións"
-        },
         "launcher-categories": {
           "description": "Mostra filtros de categoría no Launcher; móstraos con F6 e logo percorre con F6 e Shift+F6",
           "label": "Mostrar categorías"
@@ -2145,6 +2099,10 @@
         "launcher-compact": {
           "description": "Usa iconas máis pequenas e filas de resultados máis compactas",
           "label": "Filas compactas"
+        },
+        "launcher-grid": {
+          "description": "Mostra unha cadrícula de iconas de aplicacións con etiquetas debaixo cando os resultados son só aplicacións",
+          "label": "Vista en cadrícula de aplicacións"
         },
         "launcher-reset-usage": {
           "button": "Restablecer",
@@ -2208,27 +2166,27 @@
           "label": "Colocación"
         },
         "position-clipboard": {
-          "description": "Onde flota o portapapeis na pantalla — Seguir a barra manteno preto da barra",
+          "description": "Onde flota o portapapeis na pantalla; Seguir a barra manteno preto da barra",
           "label": "Posición"
         },
         "position-control-center": {
-          "description": "Onde flota o Centro de control na pantalla — Seguir a barra manteno preto da barra",
+          "description": "Onde flota o Centro de control na pantalla; Seguir a barra manteno preto da barra",
           "label": "Posición"
         },
         "position-launcher": {
-          "description": "Onde flota o Launcher na pantalla — Seguir a barra manteno preto da barra",
+          "description": "Onde flota o Launcher na pantalla; Seguir a barra manteno preto da barra",
           "label": "Posición"
         },
         "position-polkit": {
-          "description": "Onde flota a solicitude de polkit na pantalla — Seguir a barra mantena preto da barra",
+          "description": "Onde flota a solicitude de polkit na pantalla; Seguir a barra mantena preto da barra",
           "label": "Posición"
         },
         "position-session": {
-          "description": "Onde flota o menú de sesión na pantalla — Seguir a barra manteno preto da barra",
+          "description": "Onde flota o menú de sesión na pantalla; Seguir a barra manteno preto da barra",
           "label": "Posición"
         },
         "position-wallpaper": {
-          "description": "Onde flota o selector de fondo de pantalla na pantalla — Seguir a barra manteno preto da barra",
+          "description": "Onde flota o selector de fondo de pantalla na pantalla; Seguir a barra manteno preto da barra",
           "label": "Posición"
         },
         "shadow": {
@@ -2268,8 +2226,7 @@
           "label": "Contas de calendario"
         },
         "calendar-edit": {
-          "button": "Editar",
-          "description": "Actualiza esta conta de calendario"
+          "button": "Editar"
         },
         "calendar-refresh-interval": {
           "description": "Cada canto sincronizar os eventos do calendario (minutos)",
@@ -2523,10 +2480,6 @@
           "description": "Comando personalizado usado polo Launcher de aplicacións; substitúe $CMD polo comando orixinal.",
           "label": "Comando personalizado do Launcher",
           "placeholder": "$CMD"
-        },
-        "middle-click-opens-widget-settings": {
-          "description": "Abre os axustes dun widget da barra desde a barra cun clic central",
-          "label": "Clic central abre os axustes do widget"
         },
         "niri-overview-type-to-launch": {
           "description": "Abre o Launcher ao escribir na vista xeral de Niri; usa unha pequena superficie con foco de teclado mentres a vista xeral está aberta",
@@ -2856,7 +2809,6 @@
         "auto": "Automático",
         "cpu-temp": "Temperatura da CPU",
         "cpu-usage": "Uso de CPU",
-        "disk-percent": "Porcentaxe de disco",
         "full": "Completo",
         "gauge": "Medidor",
         "glyph": "Glifo",
@@ -2880,8 +2832,6 @@
         "output": "Saída",
         "ram-percent": "Porcentaxe de RAM",
         "ram-used": "RAM usada",
-        "screenshot-primary-fullscreen": "Pantalla completa",
-        "screenshot-primary-region": "Rexión",
         "shared": "Compartido",
         "short": "Curto",
         "swap-percent": "Porcentaxe de swap",
@@ -2971,10 +2921,6 @@
           "description": "Segunda cor do gradiente no visualizador",
           "label": "Cor dous"
         },
-        "command": {
-          "description": "Comando de shell executado ao facer clic esquerdo neste botón",
-          "label": "Comando de clic esquerdo"
-        },
         "custom-image": {
           "description": "Ruta a unha imaxe personalizada. Déixao baleiro para usar o glifo da icona.",
           "dialog-title": "Seleccionar imaxe personalizada",
@@ -2983,14 +2929,6 @@
         "custom-image-colorize": {
           "description": "Tinxe a imaxe personalizada co axuste Cor da icona do widget",
           "label": "Colorear imaxe personalizada"
-        },
-        "custom-labels": {
-          "description": "Asigna nomes de distribucións de teclado a etiquetas personalizadas",
-          "label": "Etiquetas personalizadas"
-        },
-        "cycle-command": {
-          "description": "Comando executado ao percorrer distribucións de teclado",
-          "label": "Comando de cambio"
         },
         "detached-panel": {
           "description": "Abre o caixón como panel flotante co seu propio fondo en vez de fusionalo coa barra",
@@ -3193,10 +3131,6 @@
           "description": "Expresión regular para nomes de aplicacións de micrófono que se deben ignorar",
           "label": "Regex do filtro de micrófono"
         },
-        "middle-command": {
-          "description": "Comando de shell executado ao facer clic central neste botón. Cando está definido, o clic central abre este comando en vez dos axustes do widget.",
-          "label": "Comando de clic central"
-        },
         "min-length": {
           "description": "Lonxitude mínima do widget en píxeles",
           "label": "Lonxitude mínima"
@@ -3247,14 +3181,6 @@
           "description": "IDs dos elementos do Tray que permanecen visibles na barra cando o modo caixón está activado",
           "label": "Elementos fixados"
         },
-        "primary-click": {
-          "description": "Acción realizada ao facer clic esquerdo no botón da barra",
-          "label": "Clic principal"
-        },
-        "right-command": {
-          "description": "Comando de shell executado ao facer clic dereito neste botón",
-          "label": "Comando de clic dereito"
-        },
         "scale": {
           "description": "Escala este widget en relación coa escala do contido da barra",
           "label": "Escala"
@@ -3266,18 +3192,6 @@
         "script": {
           "description": "Ruta ao script lua",
           "label": "Script"
-        },
-        "scroll-down-command": {
-          "description": "Comando de shell executado ao desprazar cara abaixo sobre este botón",
-          "label": "Comando de desprazamento abaixo"
-        },
-        "scroll-step": {
-          "description": "Cambio porcentual aplicado en cada paso da roda do rato",
-          "label": "Paso de desprazamento"
-        },
-        "scroll-up-command": {
-          "description": "Comando de shell executado ao desprazar cara arriba sobre este botón",
-          "label": "Comando de desprazamento arriba"
         },
         "show-active-indicator": {
           "description": "Mostra un pequeno punto baixo a icona da xanela activa na barra de tarefas.",
@@ -3298,10 +3212,6 @@
         "show-empty-label": {
           "description": "Mostra texto de marcador cando non hai ningunha xanela con foco en vez de ocultar o widget",
           "label": "Mostrar etiqueta baleira"
-        },
-        "show-icon": {
-          "description": "Mostra a icona deste widget",
-          "label": "Mostrar icona"
         },
         "show-label": {
           "description": "Mostra texto xunto á icona",
@@ -3423,7 +3333,6 @@
     "window": {
       "export-config": "Exportar configuración…",
       "export-config-saved": "Exportación da configuración gardada.",
-      "filter-modified": "Modificado",
       "legacy-config-warning": "A configuración antiga estase migrando na memoria: {issue}. Executa noctalia config validate para ver todos os cambios requiridos.",
       "native-title": "Axustes de Noctalia",
       "no-results": "Non se atoparon axustes",

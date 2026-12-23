@@ -1,8 +1,8 @@
 #pragma once
 
 #include "pipewire/privacy_filter.h"
+#include "render/scene/tooltip_content.h"
 #include "shell/bar/widget.h"
-#include "shell/tooltip/tooltip_content.h"
 #include "ui/palette.h"
 
 #include <string>
@@ -13,16 +13,16 @@ class ConfigService;
 class InputArea;
 class PipeWireService;
 
-struct PrivacyWidgetConfig {
-  bool hideInactive = false;
-  int iconSpacing = 4;
-  ColorSpec activeColor = colorSpecFromRole(ColorRole::Primary);
-  ColorSpec inactiveColor = colorSpecFromRole(ColorRole::Outline);
-};
-
 class PrivacyWidget : public Widget {
 public:
-  PrivacyWidget(PipeWireService* pipewire, ConfigService* configService, PrivacyWidgetConfig config);
+  struct Options {
+    bool hideInactive = false;
+    int iconSpacing = 4;
+    ColorSpec activeColor = colorSpecFromRole(ColorRole::Primary);
+    ColorSpec inactiveColor = colorSpecFromRole(ColorRole::OutlineVariant);
+  };
+
+  PrivacyWidget(PipeWireService* pipewire, ConfigService* configService, Options options);
 
   void create() override;
 
@@ -33,11 +33,11 @@ private:
     std::vector<std::string> screenApps;
     bool vertical = false;
 
-    [[nodiscard]] bool micActive() const { return !micApps.empty(); }
-    [[nodiscard]] bool cameraActive() const { return !cameraApps.empty(); }
-    [[nodiscard]] bool screenActive() const { return !screenApps.empty(); }
-    [[nodiscard]] bool anyActive() const { return micActive() || cameraActive() || screenActive(); }
-    [[nodiscard]] bool visible(bool hideInactive) const { return !hideInactive || anyActive(); }
+    bool micActive() const { return !micApps.empty(); }
+    bool cameraActive() const { return !cameraApps.empty(); }
+    bool screenActive() const { return !screenApps.empty(); }
+    bool anyActive() const { return micActive() || cameraActive() || screenActive(); }
+    bool visible(bool hideInactive) const { return !hideInactive || anyActive(); }
 
     bool operator==(const Snapshot&) const = default;
   };
@@ -46,12 +46,12 @@ private:
   void doUpdate(Renderer& renderer) override;
   void syncState();
   void refreshFilters() const;
-  [[nodiscard]] Snapshot snapshot() const;
-  [[nodiscard]] std::vector<TooltipRow> buildTooltipRows() const;
+  Snapshot snapshot() const;
+  std::vector<TooltipRow> buildTooltipRows() const;
 
   PipeWireService* m_pipewire = nullptr;
   ConfigService* m_configService = nullptr;
-  PrivacyWidgetConfig m_config;
+  Options m_config;
   mutable PrivacyFilter m_micFilter;
   mutable PrivacyFilter m_camFilter;
   mutable PrivacyFilter m_screenFilter;

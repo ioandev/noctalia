@@ -1,6 +1,7 @@
 #include "shell/control_center/tabs/bluetooth_tab.h"
 
 #include "core/ui_phase.h"
+#include "dbus/bluetooth/bluetooth_uuid_names.h"
 #include "i18n/i18n.h"
 #include "render/core/renderer.h"
 #include "shell/panel/panel_manager.h"
@@ -10,16 +11,20 @@
 #include "ui/style.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 using namespace control_center;
 
 namespace {
 
-  constexpr float kRowMinHeight = Style::controlHeightLg;
+  // Bounds an explicit Rescan: BlueZ discovery is stopped again when this window elapses.
+  constexpr auto kDiscoveryTimeout = std::chrono::seconds(10);
 
   const char* glyphFor(BluetoothDeviceKind kind) {
     switch (kind) {
@@ -113,9 +118,16 @@ namespace {
     return devices;
   }
 
+  // Minimum spacing between rebuilds caused only by Available devices appearing or vanishing.
+  constexpr auto kAvailableRebuildInterval = std::chrono::milliseconds(2000);
+
+  // Splits the structure key before the Available section. D-Bus strings cannot hold NUL,
+  // so no device path or alias can contain it.
+  constexpr char kAvailableKeySeparator = '\0';
+
   std::unique_ptr<Flex> makeMetricPill(const char* glyphName, std::string text, float scale, Label** valueOut) {
     return ui::row(
-        {.align = FlexAlign::Center, .gap = Style::spaceXs * 0.5f * scale},
+        {.align = FlexAlign::Center, .gap = Style::spaceXs * 0.5F * scale},
         ui::glyph({
             .glyph = glyphName,
             .glyphSize = Style::fontSizeCaption * scale,
@@ -136,30 +148,25 @@ class BluetoothDeviceRow : public Collapsible {
 public:
   BluetoothDeviceRow(BluetoothDeviceInfo device, BluetoothService* service, float scale)
       : m_device(std::move(device)), m_service(service) {
-    setScale(scale);
-    setRadius(Style::scaledRadiusMd(scale));
-    setFill(colorSpecFromRole(ColorRole::Surface));
-    clearBorder();
+    applyExpandableRowStyle(*this, scale);
 
-    auto header = ui::row(
-        {.align = FlexAlign::Center,
-         .gap = Style::spaceSm * scale,
-         .padding = Style::spaceSm * scale,
-         .minHeight = kRowMinHeight * scale},
+    auto header = makeExpandableRowHeader(scale);
+    header->addChild(
         ui::glyph({
             .glyph = glyphFor(m_device.kind),
             .glyphSize = Style::fontSizeBody * scale,
             .color = colorSpecFromRole(ColorRole::OnSurface),
-        }),
+        })
+    );
+    header->addChild(
         ui::label({
             .text = m_device.alias,
             .fontSize = Style::fontSizeBody * scale,
             .fontWeight = m_device.connected ? FontWeight::Bold : FontWeight::Normal,
             .color = colorSpecFromRole(ColorRole::OnSurface),
-            .flexGrow = 1.0f,
+            .flexGrow = 1.0F,
         })
     );
-    header->setPadding(Style::spaceSm * scale, Style::spaceMd * scale);
 
     auto metrics = ui::row({
         .align = FlexAlign::Center,
@@ -183,13 +190,20 @@ public:
     const auto bucket = bucketFor(m_device);
 
     if (m_device.connecting) {
-      header->addChild(
+      auto slot = ui::row({
+          .align = FlexAlign::Center,
+          .justify = FlexJustify::Center,
+          .minWidth = Style::controlHeightSm * scale,
+          .minHeight = Style::controlHeightSm * scale,
+      });
+      slot->addChild(
           ui::spinner({
               .out = &m_connectingSpinner,
               .color = colorSpecFromRole(ColorRole::Primary),
               .spinnerSize = Style::baseGlyphSize * scale,
           })
       );
+      header->addChild(std::move(slot));
     } else {
       ButtonVariant primaryVariant = ButtonVariant::Default;
       std::string primaryGlyph;
@@ -205,103 +219,65 @@ public:
         primaryGlyph = "bluetooth";
         break;
       }
-      auto primary = ui::button({
-          .glyph = std::move(primaryGlyph),
-          .glyphSize = Style::fontSizeBody * scale,
-          .variant = primaryVariant,
-          .padding = Style::spaceXs * scale,
-          .radius = Style::scaledRadiusSm(scale),
-          .onClick = [this]() {
-            if (m_service == nullptr) {
-              return;
-            }
-            switch (bucketFor(m_device)) {
-            case DeviceBucket::Connected:
-              m_service->disconnectDevice(m_device.path);
-              break;
-            case DeviceBucket::Paired:
-              m_service->connect(m_device.path);
-              break;
-            case DeviceBucket::Available:
-              m_service->pair(m_device.path);
-              break;
-            }
-            PanelManager::instance().refresh();
-          },
-      });
-      header->addChild(std::move(primary));
+      header->addChild(makeRowActionButton(std::move(primaryGlyph), primaryVariant, scale, [this] {
+        if (m_service == nullptr) {
+          return;
+        }
+        switch (bucketFor(m_device)) {
+        case DeviceBucket::Connected:
+          m_service->disconnectDevice(m_device.path);
+          break;
+        case DeviceBucket::Paired:
+          m_service->connect(m_device.path);
+          break;
+        case DeviceBucket::Available:
+          m_service->pair(m_device.path);
+          break;
+        }
+        PanelManager::instance().refresh();
+      }));
     }
 
     if (m_device.paired) {
-      header->addChild(
-          ui::button({
-              .glyph = "trash",
-              .glyphSize = Style::fontSizeBody * scale,
-              .variant = ButtonVariant::Ghost,
-              .padding = Style::spaceXs * scale,
-              .radius = Style::scaledRadiusSm(scale),
-              .onClick = [this]() {
-                if (m_service != nullptr) {
-                  m_service->forget(m_device.path);
-                }
-                PanelManager::instance().refresh();
-              },
-          })
-      );
+      header->addChild(makeRowActionButton("trash", ButtonVariant::Ghost, scale, [this] {
+        if (m_service != nullptr) {
+          m_service->forget(m_device.path);
+        }
+        PanelManager::instance().refresh();
+      }));
     }
 
     setHeader(std::move(header));
 
-    auto bodyColumn = ui::column({
-        .align = FlexAlign::Stretch,
-        .gap = Style::spaceSm * scale,
-        .configure = [scale](Flex& col) {
-          col.setPadding(
-              Style::spaceXs * scale, Style::spaceMd * scale, Style::spaceSm * scale, Style::spaceMd * scale
-          );
-        },
-    });
+    auto bodyColumn = makeExpandableRowBody(scale);
 
     if (m_device.paired) {
-      bodyColumn->addChild(
-          ui::row(
-              {.align = FlexAlign::Center, .gap = Style::spaceSm * scale},
-              ui::label({
-                  .text = i18n::tr("control-center.bluetooth.auto-reconnect"),
-                  .fontSize = Style::fontSizeCaption * scale,
-                  .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-                  .flexGrow = 1.0f,
-              }),
-              ui::toggle({
-                  .checkedImmediate = m_device.trusted,
-                  .toggleSize = ToggleSize::Small,
-                  .scale = scale,
-                  .onChange = [this](bool checked) {
+      bodyColumn->addChild(makeExpandableRowDetail(
+          i18n::tr("control-center.bluetooth.auto-reconnect"),
+          ui::toggle({
+              .checkedImmediate = m_device.trusted,
+              .toggleSize = ToggleSize::Small,
+              .scale = scale,
+              .onChange =
+                  [this](bool checked) {
                     if (m_service != nullptr) {
                       m_service->setTrusted(m_device.path, checked);
                     }
                   },
-              })
-          )
-      );
+          }),
+          scale
+      ));
     }
 
-    bodyColumn->addChild(
-        ui::row(
-            {.align = FlexAlign::Center, .gap = Style::spaceSm * scale},
-            ui::label({
-                .text = i18n::tr("control-center.bluetooth.address"),
-                .fontSize = Style::fontSizeCaption * scale,
-                .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-                .flexGrow = 1.0f,
-            }),
-            ui::label(
-                {.text = m_device.address,
-                 .fontSize = Style::fontSizeCaption * scale,
-                 .color = colorSpecFromRole(ColorRole::OnSurface)}
-            )
-        )
-    );
+    bodyColumn->addChild(makeExpandableRowDetail(
+        i18n::tr("control-center.bluetooth.address"),
+        ui::label(
+            {.text = m_device.address,
+             .fontSize = Style::fontSizeCaption * scale,
+             .color = colorSpecFromRole(ColorRole::OnSurface)}
+        ),
+        scale
+    ));
 
     setBody(std::move(bodyColumn));
   }
@@ -312,7 +288,7 @@ public:
     }
   }
 
-  [[nodiscard]] const std::string& devicePath() const noexcept { return m_device.path; }
+  const std::string& devicePath() const noexcept { return m_device.path; }
 
   // Refresh the values that move while a scan runs. Which pills exist is fixed at
   // construction (it belongs to the list structure key); only their text is live.
@@ -354,9 +330,7 @@ std::unique_ptr<Flex> BluetoothTab::create() {
   auto pairingCard = ui::column({
       .out = &m_pairingCard,
       .visible = false,
-      .configure = [scale, opacity = panelCardOpacity(), borders = panelBordersEnabled()](Flex& card) {
-        applySectionCardStyle(card, scale, opacity, borders);
-      },
+      .configure = [scale, opacity = panelCardOpacity()](Flex& card) { applySectionCardStyle(card, scale, opacity); },
   });
 
   pairingCard->addChild(
@@ -391,7 +365,7 @@ std::unique_ptr<Flex> BluetoothTab::create() {
           .out = &m_pairingInput,
           .placeholder = i18n::tr("control-center.bluetooth.enter-code"),
           .surfaceOpacity = panelCardOpacity(),
-          .flexGrow = 1.0f,
+          .flexGrow = 1.0F,
           .onSubmit = [this](const std::string& value) {
             if (m_agent == nullptr) {
               return;
@@ -419,7 +393,7 @@ std::unique_ptr<Flex> BluetoothTab::create() {
           .text = i18n::tr("control-center.bluetooth.accept"),
           .variant = ButtonVariant::Default,
           .onClick =
-              [this]() {
+              [this] {
                 if (m_agent == nullptr) {
                   return;
                 }
@@ -445,6 +419,10 @@ std::unique_ptr<Flex> BluetoothTab::create() {
                     }
                   }
                   break;
+                case BluetoothPairingKind::DisplayPasskey:
+                  // Informational only: the code is typed on the device, and there is no
+                  // Agent1 reply to send. Do not fall through to the canceling default.
+                  break;
                 default:
                   m_agent->cancelPending();
                   break;
@@ -453,10 +431,29 @@ std::unique_ptr<Flex> BluetoothTab::create() {
               },
       }),
       ui::button({
+          .out = &m_pairingTrustAndAllow,
+          .text = i18n::tr("control-center.bluetooth.trust-and-allow"),
+          .variant = ButtonVariant::Default,
+          .onClick =
+              [this] {
+                if (m_agent == nullptr) {
+                  return;
+                }
+                // Trusting the device is what stops BlueZ from asking again: it
+                // auto-authorizes services for trusted devices without calling the agent.
+                const auto req = m_agent->pendingRequest();
+                if (m_service != nullptr && !req.devicePath.empty()) {
+                  m_service->setTrusted(req.devicePath, true);
+                }
+                m_agent->acceptConfirm();
+                PanelManager::instance().refresh();
+              },
+      }),
+      ui::button({
           .out = &m_pairingReject,
           .text = i18n::tr("control-center.bluetooth.reject"),
           .variant = ButtonVariant::Ghost,
-          .onClick = [this]() {
+          .onClick = [this] {
             if (m_agent != nullptr) {
               m_agent->rejectConfirm();
             }
@@ -470,10 +467,11 @@ std::unique_ptr<Flex> BluetoothTab::create() {
 
   auto listScroll = ui::scrollView({
       .out = &m_listScroll,
+      .contentScale = contentScale(),
       .scrollbarVisible = true,
-      .viewportPaddingH = 0.0f,
-      .viewportPaddingV = 0.0f,
-      .flexGrow = 1.0f,
+      .viewportPaddingH = 0.0F,
+      .viewportPaddingV = 0.0F,
+      .flexGrow = 1.0F,
       .configure = [](ScrollView& scrollView) {
         scrollView.clearFill();
         scrollView.clearBorder();
@@ -504,6 +502,7 @@ void BluetoothTab::doLayout(Renderer& renderer, float contentWidth, float bodyHe
 }
 
 void BluetoothTab::doUpdate(Renderer& renderer) {
+  syncDiscoveryLease();
   syncPairingCard();
   rebuildDeviceList(renderer);
   // A metric pill's text changes its width, so the list has to be laid out again.
@@ -514,12 +513,13 @@ void BluetoothTab::doUpdate(Renderer& renderer) {
 }
 
 void BluetoothTab::setActive(bool active) {
-  if (!active && m_service != nullptr && m_service->state().discovering) {
-    m_service->stopDiscovery();
+  if (!active) {
+    stopRequestedDiscovery();
   }
 }
 
 void BluetoothTab::onClose() {
+  stopRequestedDiscovery();
   m_rootLayout = nullptr;
   m_pairingCard = nullptr;
   m_pairingTitle = nullptr;
@@ -529,16 +529,61 @@ void BluetoothTab::onClose() {
   m_pairingInput = nullptr;
   m_pairingButtonRow = nullptr;
   m_pairingAccept = nullptr;
+  m_pairingTrustAndAllow = nullptr;
   m_pairingReject = nullptr;
   m_listScroll = nullptr;
   m_list = nullptr;
+  m_adapterCard = nullptr;
   m_powerToggle = nullptr;
   m_discoverableToggle = nullptr;
   m_rescanButton = nullptr;
   m_scanSpinner = nullptr;
   m_deviceRows.clear();
+  m_firstSeen.clear();
+  m_nextSeen = 0;
+  m_rebuildTimer.stop();
   m_lastStructureKey.clear();
-  m_lastListWidth = -1.0f;
+  m_lastListWidth = -1.0F;
+}
+
+void BluetoothTab::syncDiscoveryLease() {
+  if (m_discoveryLease == DiscoveryLease::None || m_service == nullptr) {
+    return;
+  }
+
+  const BluetoothState& s = m_service->state();
+  if (!s.adapterPresent || !s.powered) {
+    // A powered-down adapter cannot be discovering, so BlueZ already dropped the session.
+    releaseDiscoveryLease();
+    return;
+  }
+  if (m_discoveryLease == DiscoveryLease::Pending) {
+    // StartDiscovery is async; the lease is only confirmed once BlueZ reports Discovering.
+    if (s.discovering) {
+      m_discoveryLease = DiscoveryLease::Active;
+    }
+    return;
+  }
+  if (!s.discovering) {
+    // Discovery ended outside the tab: drop the lease so the next Rescan starts a new one.
+    releaseDiscoveryLease();
+  }
+}
+
+void BluetoothTab::releaseDiscoveryLease() {
+  m_discoveryLease = DiscoveryLease::None;
+  m_discoveryTimer.stop();
+}
+
+void BluetoothTab::stopRequestedDiscovery() {
+  if (m_discoveryLease == DiscoveryLease::None) {
+    return;
+  }
+
+  releaseDiscoveryLease();
+  if (m_service != nullptr) {
+    m_service->stopDiscovery();
+  }
 }
 
 void BluetoothTab::syncHeader() {
@@ -605,7 +650,11 @@ void BluetoothTab::syncPairingCard() {
       m_pairingDetail->setText(i18n::tr("control-center.bluetooth.pairing-detail.authorize"));
       break;
     case BluetoothPairingKind::AuthorizeService:
-      m_pairingDetail->setText(i18n::tr("control-center.bluetooth.pairing-detail.authorize-service", "uuid", req.uuid));
+      // The {uuid} placeholder predates the lookup and is kept for the existing locale
+      // catalogs; it now carries the SIG service name, falling back to the raw UUID.
+      m_pairingDetail->setText(
+          i18n::tr("control-center.bluetooth.pairing-detail.authorize-service", "uuid", bluetoothServiceLabel(req.uuid))
+      );
       break;
     case BluetoothPairingKind::DisplayPinCode:
       m_pairingDetail->setText(i18n::tr("control-center.bluetooth.pairing-detail.display-pin"));
@@ -638,24 +687,41 @@ void BluetoothTab::syncPairingCard() {
   if (m_pairingInputRow != nullptr) {
     m_pairingInputRow->setVisible(needsInput);
   }
+  if (m_pairingAccept != nullptr) {
+    // DisplayPasskey has nothing to accept: the code is entered on the device and there
+    // is no Agent1 reply. Show only the Reject action so Accept cannot clear the card.
+    m_pairingAccept->setVisible(req.kind != BluetoothPairingKind::DisplayPasskey);
+  }
+  if (m_pairingTrustAndAllow != nullptr) {
+    // Only service authorization is suppressed by the Trusted flag, so trusting the device
+    // would not stop the other request kinds from prompting again.
+    m_pairingTrustAndAllow->setVisible(req.kind == BluetoothPairingKind::AuthorizeService);
+  }
 }
 
 // Identity of the built list: which rows exist, in which order, and which controls
 // each carries. Live metric values (battery percent, RSSI) are absent by design —
 // they refresh in place through syncDeviceRows(), so an advertisement no longer tears
 // down the list. Devices arrive sorted, so a change in row order changes the key.
+// Discovering is absent too: the scan spinner lives in the persistent adapter card.
+// Available devices come last, after kAvailableKeySeparator, so callers can tell scan churn apart.
 std::string BluetoothTab::structureKey(const std::vector<BluetoothDeviceInfo>& devices) const {
   if (m_service == nullptr) {
-    return "empty";
+    return std::string("empty") + kAvailableKeySeparator;
   }
   const auto& s = m_service->state();
   std::string key;
   key += s.adapterPresent ? '1' : '0';
   key += s.powered ? '1' : '0';
   key += s.rfkillSoftBlocked ? '1' : '0';
-  key += s.discovering ? '1' : '0';
   key.push_back('|');
+  bool inAvailable = false;
   for (const auto& d : devices) {
+    const bool available = bucketFor(d) == DeviceBucket::Available;
+    if (available && !inAvailable) {
+      key.push_back(kAvailableKeySeparator);
+      inAvailable = true;
+    }
     key += d.path;
     key.push_back(':');
     key += d.alias;
@@ -667,8 +733,12 @@ std::string BluetoothTab::structureKey(const std::vector<BluetoothDeviceInfo>& d
     key += d.connected ? '1' : '0';
     key += d.connecting ? '1' : '0';
     key += d.hasBattery ? '1' : '0';
-    key += d.hasRssi ? '1' : '0';
+    // Only Available rows carry the RSSI pill; paired devices gain RSSI as they advertise.
+    key += d.hasRssi && available ? '1' : '0';
     key.push_back('\n');
+  }
+  if (!inAvailable) {
+    key.push_back(kAvailableKeySeparator);
   }
   return key;
 }
@@ -693,29 +763,77 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
     return;
   }
   const float listWidth = m_listScroll->contentViewportWidth();
-  if (listWidth <= 0.0f) {
+  if (listWidth <= 0.0F) {
     return;
   }
   std::vector<BluetoothDeviceInfo> devices;
   if (m_service != nullptr) {
     devices = sortedDevices(m_service->devices());
+    // Available devices keep the slot they were first listed in (signal order at that
+    // moment); later arrivals append, so a scan never reshuffles rows under the pointer.
+    for (const auto& d : devices) {
+      if (bucketFor(d) == DeviceBucket::Available && !m_firstSeen.contains(d.path)) {
+        m_firstSeen.emplace(d.path, m_nextSeen++);
+      }
+    }
+    std::ranges::stable_sort(devices, [this](const BluetoothDeviceInfo& a, const BluetoothDeviceInfo& b) {
+      const auto ba = bucketFor(a);
+      const auto bb = bucketFor(b);
+      if (ba != bb) {
+        return static_cast<int>(ba) < static_cast<int>(bb);
+      }
+      return ba == DeviceBucket::Available && m_firstSeen.at(a.path) < m_firstSeen.at(b.path);
+    });
   }
   const std::string nextKey = structureKey(devices);
-  if (listWidth == m_lastListWidth && nextKey == m_lastStructureKey) {
+  const bool structureChanged = nextKey != m_lastStructureKey;
+  if (listWidth == m_lastListWidth && !structureChanged) {
     return;
   }
+
+  // Devices popping in and out during a scan only touch the Available section; batch those
+  // so the list settles instead of flashing on every advertisement.
+  const auto now = std::chrono::steady_clock::now();
+  if (structureChanged && listWidth == m_lastListWidth) {
+    const auto pinned = [](const std::string& key) {
+      return std::string_view(key).substr(0, key.find(kAvailableKeySeparator));
+    };
+    const auto sinceLast = now - m_lastRebuildAt;
+    if (pinned(nextKey) == pinned(m_lastStructureKey) && sinceLast < kAvailableRebuildInterval) {
+      if (!m_rebuildTimer.active()) {
+        m_rebuildTimer.start(std::chrono::ceil<std::chrono::milliseconds>(kAvailableRebuildInterval - sinceLast), [] {
+          PanelManager::instance().refresh();
+        });
+      }
+      return;
+    }
+  }
+
   m_lastListWidth = listWidth;
   m_lastStructureKey = nextKey;
+
+  if (!structureChanged) {
+    m_list->layout(renderer);
+    return;
+  }
+
+  m_rebuildTimer.stop();
+  m_lastRebuildAt = now;
   const float scale = contentScale();
 
-  m_powerToggle = nullptr;
-  m_discoverableToggle = nullptr;
-  m_scanSpinner = nullptr;
-  m_rescanButton = nullptr;
+  std::unordered_set<std::string> expandedPaths;
+  for (const auto& [path, row] : m_deviceRows) {
+    if (row->expanded()) {
+      expandedPaths.insert(path);
+    }
+  }
+
   m_deviceRows.clear();
 
-  while (!m_list->children().empty()) {
-    m_list->removeChild(m_list->children().front().get());
+  // Keep the adapter card: recreating it restarts the scan spinner and drops hover state.
+  const std::size_t keep = m_adapterCard != nullptr ? 1 : 0;
+  while (m_list->children().size() > keep) {
+    m_list->removeChild(m_list->children().back().get());
   }
 
   if (m_service == nullptr) {
@@ -732,12 +850,10 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
 
   const auto& s = m_service->state();
 
-  // Adapter card: power + discoverable toggles
-  {
+  // Adapter card: power + discoverable toggles. Built once; syncHeader() keeps it current.
+  if (m_adapterCard == nullptr) {
     auto adapterCard = ui::column({
-        .configure = [scale, opacity = panelCardOpacity(), borders = panelBordersEnabled()](Flex& card) {
-          applySectionCardStyle(card, scale, opacity, borders);
-        },
+        .configure = [scale, opacity = panelCardOpacity()](Flex& card) { applySectionCardStyle(card, scale, opacity); },
     });
 
     auto powerRow = ui::row(
@@ -749,7 +865,7 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
             .text = i18n::tr("control-center.bluetooth.bluetooth"),
             .fontSize = Style::fontSizeBody * scale,
             .color = colorSpecFromRole(ColorRole::OnSurface),
-            .flexGrow = 1.0f,
+            .flexGrow = 1.0F,
         })
     );
 
@@ -771,13 +887,18 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
             .variant = ButtonVariant::Ghost,
             .minHeight = Style::fontSizeBody * scale,
             .padding = Style::spaceXs * scale,
-            .radius = Style::scaledRadiusSm(scale),
-            .onClick = [this]() {
+            .styleRadius = Style::radiusSm,
+            .styleRadiusScale = scale,
+            .onClick = [this] {
               if (m_service == nullptr) {
                 return;
               }
-              m_service->stopDiscovery();
-              m_service->startDiscovery();
+              // Repeated clicks renew the scan window instead of restarting discovery.
+              if (m_discoveryLease == DiscoveryLease::None) {
+                m_discoveryLease = DiscoveryLease::Pending;
+                m_service->startDiscovery();
+              }
+              m_discoveryTimer.start(kDiscoveryTimeout, [this] { stopRequestedDiscovery(); });
             },
         })
     );
@@ -808,7 +929,7 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
             .text = i18n::tr("control-center.bluetooth.visible"),
             .fontSize = Style::fontSizeBody * scale,
             .color = colorSpecFromRole(ColorRole::OnSurface),
-            .flexGrow = 1.0f,
+            .flexGrow = 1.0F,
         }),
         ui::toggle({
             .out = &m_discoverableToggle,
@@ -826,6 +947,7 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
 
     adapterCard->addChild(std::move(visibleRow));
 
+    m_adapterCard = adapterCard.get();
     m_list->addChild(std::move(adapterCard));
   }
 
@@ -873,9 +995,7 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
         break;
       }
       auto card = ui::column({
-          .configure = [scale, opacity = panelCardOpacity(), borders = panelBordersEnabled()](Flex& c) {
-            applySectionCardStyle(c, scale, opacity, borders);
-          },
+          .configure = [scale, opacity = panelCardOpacity()](Flex& c) { applySectionCardStyle(c, scale, opacity); },
       });
       card->addChild(makeCardHeaderRow(sectionText, scale));
       bucketCard = card.get();
@@ -886,6 +1006,7 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
     auto row = std::make_unique<BluetoothDeviceRow>(device, m_service, scale);
     auto* rowPtr = row.get();
     bucketCard->addChild(std::move(row));
+    rowPtr->setExpandedImmediate(expandedPaths.contains(device.path));
     rowPtr->startConnectingSpinner();
     m_deviceRows.emplace(rowPtr->devicePath(), rowPtr);
   }
@@ -895,5 +1016,9 @@ void BluetoothTab::rebuildDeviceList(Renderer& renderer) {
 void BluetoothTab::onPanelCardOpacityChanged(float opacity) {
   if (m_pairingInput != nullptr) {
     m_pairingInput->setSurfaceOpacity(opacity);
+  }
+  // The adapter card outlives list rebuilds, so it does not pick up the new opacity on its own.
+  if (m_adapterCard != nullptr) {
+    applySectionCardStyle(*m_adapterCard, contentScale(), opacity);
   }
 }

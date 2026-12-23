@@ -1,36 +1,37 @@
 #include "system/screen_time_service.h"
 
+#include "compositors/compositor_platform.h"
 #include "core/log.h"
+#include "shell/wayland/wayland_toplevels.h"
 #include "system/app_identity.h"
 #include "system/desktop_entry.h"
 #include "system/internal_app_metadata.h"
+#include "time/time_format.h"
 #include "util/file_utils.h"
 #include "util/string_utils.h"
-#include "wayland/wayland_connection.h"
-#include "wayland/wayland_toplevels.h"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iomanip>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <sstream>
 #include <utility>
 
 namespace {
 
   constexpr Logger kLog("screen-time");
   constexpr int kRetentionDays = 14;
-  constexpr auto kTickInterval = std::chrono::seconds(5);
 
-  [[nodiscard]] std::chrono::system_clock::time_point localNow() { return std::chrono::system_clock::now(); }
+  std::chrono::system_clock::time_point localNow() { return std::chrono::system_clock::now(); }
 
-  [[nodiscard]] std::tm localTm(std::chrono::system_clock::time_point tp) {
+  std::tm localTm(std::chrono::system_clock::time_point tp) {
     const std::time_t t = std::chrono::system_clock::to_time_t(tp);
     std::tm out{};
     localtime_r(&t, &out);
@@ -38,7 +39,7 @@ namespace {
   }
 
   // Match ScreenTimeService::localDayKey(localNow()) — not std::chrono::days on system_clock (UTC).
-  [[nodiscard]] std::string localDayKeyForCalendarOffset(int daysAgo) {
+  std::string localDayKeyForCalendarOffset(int daysAgo) {
     std::tm tm = localTm(localNow());
     tm.tm_hour = 12;
     tm.tm_min = 0;
@@ -55,17 +56,18 @@ namespace {
   constexpr std::size_t kMaxListedApps = 12;
   constexpr std::size_t kMaxChartSeries = 5;
 
-  [[nodiscard]] std::string canonicalAppKey(std::string_view appKey) {
-    if (const auto sep = appKey.find('\x1f'); sep != std::string::npos) {
+  std::string canonicalAppKey(std::string_view appKey) {
+    if (const auto sep = appKey.find('\x1F'); sep != std::string::npos) {
       return std::string(appKey.substr(0, sep));
     }
     return std::string(appKey);
   }
 
-  [[nodiscard]] std::string normalizedAppToken(std::string_view value) {
+  std::string normalizedAppToken(std::string_view value) {
     std::string token;
     token.reserve(value.size());
-    for (const unsigned char ch : value) {
+    for (const char raw : value) {
+      const auto ch = static_cast<unsigned char>(raw);
       if (ch == '.' || ch == '-' || ch == '_' || std::isspace(ch) != 0) {
         continue;
       }
@@ -74,7 +76,7 @@ namespace {
     return token;
   }
 
-  [[nodiscard]] bool normalizedContains(std::string_view haystack, std::string_view needle) {
+  bool normalizedContains(std::string_view haystack, std::string_view needle) {
     if (needle.empty()) {
       return false;
     }
@@ -84,7 +86,7 @@ namespace {
   }
 
   // Portals, polkit prompts, and other transient helpers should not receive focus credit.
-  [[nodiscard]] bool isScreenTimeExcludedAppKey(std::string_view appKey) {
+  bool isScreenTimeExcludedAppKey(std::string_view appKey) {
     if (appKey.empty() || appKey == "unknown") {
       return true;
     }
@@ -162,21 +164,21 @@ namespace {
     }
   }
 
-  [[nodiscard]] std::string displayNameForAppKey(const std::string& appKey) {
+  std::string displayNameForAppKey(const std::string& appKey) {
     if (appKey.empty() || appKey == "unknown") {
       return {};
     }
     if (appKey.starts_with("title:")) {
       return appKey.substr(6);
     }
-    if (const auto sep = appKey.find('\x1f'); sep != std::string::npos) {
+    if (const auto sep = appKey.find('\x1F'); sep != std::string::npos) {
       const std::string embeddedTitle = appKey.substr(sep + 1);
       if (!embeddedTitle.empty()) {
         return embeddedTitle;
       }
     }
 
-    const std::string baseKey = canonicalAppKey(appKey);
+    std::string baseKey = canonicalAppKey(appKey);
     if (const auto entry = app_identity::findDesktopEntry(baseKey, desktopEntries()); entry.has_value()) {
       if (!entry->name.empty()) {
         return entry->name;
@@ -280,8 +282,8 @@ ScreenTimeService::DayRecord ScreenTimeService::materializeDayForCharts(const Da
   return day;
 }
 
-void ScreenTimeService::initialize(WaylandConnection* wayland) {
-  m_wayland = wayland;
+void ScreenTimeService::initialize(CompositorPlatform* platform) {
+  m_platform = platform;
   const std::string dir = FileUtils::stateDir();
   m_storagePath = dir.empty() ? "screen_time.json" : dir + "/screen_time.json";
   load();
@@ -312,18 +314,58 @@ void ScreenTimeService::setEnabled(bool enabled) {
     }
     m_tickTimer.stop();
   } else {
-    onFocusChange();
-    if (!m_tickTimer.active()) {
-      m_tickTimer.startRepeating(kTickInterval, [this]() { tick(); });
-    }
+    resumeTracking();
   }
   if (m_changeCallback) {
     m_changeCallback();
   }
 }
 
+void ScreenTimeService::setSessionLocked(bool locked) {
+  if (m_sessionLocked == locked) {
+    return;
+  }
+  m_sessionLocked = locked;
+  if (locked) {
+    pauseTracking();
+    return;
+  }
+  resumeTracking();
+}
+
+void ScreenTimeService::setSuspendPaused(bool paused) {
+  if (m_suspendPaused == paused) {
+    return;
+  }
+  m_suspendPaused = paused;
+  if (paused) {
+    pauseTracking();
+    return;
+  }
+  resumeTracking();
+}
+
+void ScreenTimeService::pauseTracking() {
+  if (m_enabled) {
+    flushActiveSession(std::chrono::steady_clock::now());
+    if (m_dirty) {
+      save();
+    }
+  }
+  m_activeAppKey.clear();
+  m_activeSince = {};
+  m_tickTimer.stop();
+}
+
+void ScreenTimeService::resumeTracking() {
+  if (!m_enabled || m_sessionLocked || m_suspendPaused) {
+    return;
+  }
+  onFocusChange();
+}
+
 void ScreenTimeService::onFocusChange() {
-  if (!m_enabled) {
+  if (!m_enabled || m_sessionLocked || m_suspendPaused) {
     return;
   }
   const std::string candidate = appKeyForActive();
@@ -335,6 +377,7 @@ void ScreenTimeService::onFocusChange() {
     flushActiveSession(std::chrono::steady_clock::now());
     m_activeAppKey.clear();
     m_activeSince = {};
+    scheduleNextTick();
     return;
   }
   if (candidate == m_activeAppKey) {
@@ -343,17 +386,33 @@ void ScreenTimeService::onFocusChange() {
   flushActiveSession(std::chrono::steady_clock::now());
   m_activeAppKey = candidate;
   m_activeSince = std::chrono::steady_clock::now();
+  scheduleNextTick();
+}
+
+// Checkpoints once per wall-clock minute while an app is accruing time. Aligning
+// to the minute boundary lets the main loop serve this and the clock in a single
+// wake, and nothing is armed while no app is active.
+void ScreenTimeService::scheduleNextTick() {
+  m_tickTimer.stop();
+  if (!m_enabled || m_sessionLocked || m_suspendPaused || m_activeAppKey.empty()) {
+    return;
+  }
+  using namespace std::chrono;
+  const auto now = system_clock::now();
+  const auto nextCheckpoint = floor<minutes>(now) + minutes{1};
+  const auto delay = std::max(duration_cast<milliseconds>(nextCheckpoint - now), milliseconds{1});
+  m_tickTimer.start(delay, [this] { tick(); });
 }
 
 void ScreenTimeService::tick() {
-  if (!m_enabled) {
+  if (!m_enabled || m_sessionLocked || m_suspendPaused) {
     return;
   }
-  const bool wasDirty = m_dirty;
   flushActiveSession(std::chrono::steady_clock::now());
-  if (wasDirty || m_dirty) {
+  if (m_dirty) {
     save();
   }
+  scheduleNextTick();
 }
 
 const ScreenTimeService::DayRecord* ScreenTimeService::dayRecordForKey(const std::string& dayKey) const {
@@ -378,78 +437,50 @@ std::vector<std::string> ScreenTimeService::dayKeysForRange(int rangeDays) const
 }
 
 std::string ScreenTimeService::shortDayLabel(const std::string& dayKey) {
-  int year = 0;
-  int month = 0;
-  int day = 0;
-  if (std::sscanf(dayKey.c_str(), "%d-%d-%d", &year, &month, &day) != 3) {
+  std::tm tm{};
+  std::istringstream input(dayKey);
+  if (!(input >> std::get_time(&tm, "%Y-%m-%d"))) {
     return dayKey;
   }
-  std::tm tm{};
-  tm.tm_year = year - 1900;
-  tm.tm_mon = month - 1;
-  tm.tm_mday = day;
   tm.tm_isdst = -1;
   if (std::mktime(&tm) == -1) {
     return dayKey;
   }
-  static constexpr const char* kWeekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-  return kWeekdays[tm.tm_wday];
+  const std::string weekday = formatStrftime("%a", tm);
+  return weekday.empty() ? dayKey : weekday;
 }
 
-ScreenTimeSnapshot ScreenTimeService::snapshot(int rangeDays) {
-  if (!m_enabled) {
-    return {};
+std::string ScreenTimeService::dayDisplayName(const std::string& dayKey) {
+  std::tm tm{};
+  std::istringstream input(dayKey);
+  if (!(input >> std::get_time(&tm, "%Y-%m-%d"))) {
+    return dayKey;
   }
-  flushActiveSession(std::chrono::steady_clock::now());
+  tm.tm_hour = 12;
+  tm.tm_isdst = -1;
+  if (std::mktime(&tm) == -1) {
+    return dayKey;
+  }
+  const std::string formatted = formatStrftime("%a · %b %d", tm);
+  return formatted.empty() ? dayKey : formatted;
+}
 
-  rangeDays = std::clamp(rangeDays, 1, kRetentionDays);
+ScreenTimeSnapshot ScreenTimeService::buildHourlySnapshot(const DayRecord& day) const {
   ScreenTimeSnapshot snapshot;
-  snapshot.rangeDays = rangeDays;
-  snapshot.hourlyBuckets = rangeDays == 1;
+  snapshot.rangeDays = 1;
+  snapshot.hourlyBuckets = true;
+  snapshot.buckets.resize(24);
 
-  const std::vector<std::string> dayKeys = dayKeysForRange(rangeDays);
+  const DayRecord materialized = materializeDayForCharts(day);
   std::unordered_map<std::string, std::chrono::seconds> mergedApps;
 
-  std::optional<DayRecord> materializedToday;
-  const DayRecord* todayForCharts = nullptr;
-  if (snapshot.hourlyBuckets) {
-    snapshot.buckets.resize(24);
-    const DayRecord* today = dayRecordForKey(dayKeys.front());
-    if (today == nullptr && !m_currentDayKey.empty()) {
-      today = dayRecordForKey(m_currentDayKey);
-    }
-    if (today != nullptr) {
-      materializedToday = materializeDayForCharts(*today);
-      todayForCharts = &*materializedToday;
-      for (std::size_t hour = 0; hour < todayForCharts->hourly.size(); ++hour) {
-        snapshot.buckets[hour] = todayForCharts->hourly[hour];
-        snapshot.total += todayForCharts->hourly[hour];
-      }
-      for (const auto& [appKey, seconds] : todayForCharts->apps) {
-        if (seconds.count() > 0 && !isScreenTimeExcludedAppKey(appKey)) {
-          mergedApps[canonicalAppKey(appKey)] += seconds;
-        }
-      }
-    }
-  } else {
-    snapshot.buckets.resize(dayKeys.size());
-    snapshot.bucketLabels.reserve(dayKeys.size());
-    for (std::size_t dayIndex = 0; dayIndex < dayKeys.size(); ++dayIndex) {
-      snapshot.bucketLabels.push_back(shortDayLabel(dayKeys[dayIndex]));
-      const DayRecord* day = dayRecordForKey(dayKeys[dayIndex]);
-      if (day == nullptr) {
-        continue;
-      }
-      std::chrono::seconds dayTotal{0};
-      for (const auto& [appKey, seconds] : day->apps) {
-        if (seconds.count() <= 0 || isScreenTimeExcludedAppKey(appKey)) {
-          continue;
-        }
-        dayTotal += seconds;
-        mergedApps[canonicalAppKey(appKey)] += seconds;
-      }
-      snapshot.buckets[dayIndex] = dayTotal;
-      snapshot.total += dayTotal;
+  for (std::size_t hour = 0; hour < materialized.hourly.size(); ++hour) {
+    snapshot.buckets[hour] = materialized.hourly[hour];
+    snapshot.total += materialized.hourly[hour];
+  }
+  for (const auto& [appKey, seconds] : materialized.apps) {
+    if (seconds.count() > 0 && !isScreenTimeExcludedAppKey(appKey)) {
+      mergedApps[canonicalAppKey(appKey)] += seconds;
     }
   }
 
@@ -476,46 +507,9 @@ ScreenTimeSnapshot ScreenTimeService::snapshot(int rangeDays) {
   });
 
   std::vector<ScreenTimeAppUsage> rankedApps = std::move(snapshot.apps);
-  // Chart: top kMaxChartSeries. List: up to kMaxListedApps.
   snapshot.apps.assign(
       rankedApps.begin(), rankedApps.begin() + static_cast<std::ptrdiff_t>(std::min(rankedApps.size(), kMaxListedApps))
   );
-
-  const auto fillSeriesBuckets = [&](ScreenTimeChartSeries& series, const std::string& appKey) {
-    if (snapshot.hourlyBuckets) {
-      if (todayForCharts == nullptr) {
-        return;
-      }
-      bool matchedHourly = false;
-      for (const auto& [storedKey, hourly] : todayForCharts->appHourly) {
-        if (canonicalAppKey(storedKey) != appKey) {
-          continue;
-        }
-        matchedHourly = true;
-        for (std::size_t hour = 0; hour < hourly.size() && hour < series.buckets.size(); ++hour) {
-          series.buckets[hour] += hourly[hour];
-        }
-      }
-      if (!matchedHourly) {
-        const std::chrono::seconds appTotal = appSecondsForKey(*todayForCharts, appKey);
-        if (appTotal.count() > 0) {
-          distributeSecondsAcrossHourly(appTotal, *todayForCharts, series.buckets);
-        }
-      }
-      return;
-    }
-    for (std::size_t dayIndex = 0; dayIndex < dayKeys.size(); ++dayIndex) {
-      const DayRecord* day = dayRecordForKey(dayKeys[dayIndex]);
-      if (day == nullptr) {
-        continue;
-      }
-      for (const auto& [storedKey, seconds] : day->apps) {
-        if (canonicalAppKey(storedKey) == appKey) {
-          series.buckets[dayIndex] += seconds;
-        }
-      }
-    }
-  };
 
   const std::size_t chartCount = std::min(rankedApps.size(), kMaxChartSeries);
   snapshot.chartSeries.reserve(chartCount);
@@ -528,7 +522,144 @@ ScreenTimeSnapshot ScreenTimeService::snapshot(int rangeDays) {
         .total = app.total,
         .chartColor = app.chartColor,
     };
-    fillSeriesBuckets(series, app.appKey);
+    bool matchedHourly = false;
+    for (const auto& [storedKey, hourly] : materialized.appHourly) {
+      if (canonicalAppKey(storedKey) != app.appKey) {
+        continue;
+      }
+      matchedHourly = true;
+      for (std::size_t hour = 0; hour < hourly.size() && hour < series.buckets.size(); ++hour) {
+        series.buckets[hour] += hourly[hour];
+      }
+    }
+    if (!matchedHourly) {
+      const std::chrono::seconds appTotal = appSecondsForKey(materialized, app.appKey);
+      if (appTotal.count() > 0) {
+        distributeSecondsAcrossHourly(appTotal, materialized, series.buckets);
+      }
+    }
+    snapshot.chartSeries.push_back(std::move(series));
+  }
+
+  return snapshot;
+}
+
+ScreenTimeSnapshot ScreenTimeService::snapshotForDay(const std::string& dayKey) {
+  if (!m_enabled || dayKey.empty()) {
+    return {};
+  }
+  flushActiveSession(std::chrono::steady_clock::now());
+  const DayRecord* day = dayRecordForKey(dayKey);
+  if (day == nullptr) {
+    ScreenTimeSnapshot empty;
+    empty.rangeDays = 1;
+    empty.hourlyBuckets = true;
+    empty.buckets.resize(24);
+    return empty;
+  }
+  return buildHourlySnapshot(*day);
+}
+
+ScreenTimeSnapshot ScreenTimeService::snapshot(int rangeDays) {
+  if (!m_enabled) {
+    return {};
+  }
+  flushActiveSession(std::chrono::steady_clock::now());
+
+  rangeDays = std::clamp(rangeDays, 1, kRetentionDays);
+  if (rangeDays == 1) {
+    const std::vector<std::string> dayKeys = dayKeysForRange(1);
+    const DayRecord* today = dayRecordForKey(dayKeys.front());
+    if (today == nullptr && !m_currentDayKey.empty()) {
+      today = dayRecordForKey(m_currentDayKey);
+    }
+    if (today == nullptr) {
+      ScreenTimeSnapshot empty;
+      empty.rangeDays = 1;
+      empty.hourlyBuckets = true;
+      empty.buckets.resize(24);
+      return empty;
+    }
+    return buildHourlySnapshot(*today);
+  }
+
+  ScreenTimeSnapshot snapshot;
+  snapshot.rangeDays = rangeDays;
+  snapshot.hourlyBuckets = false;
+
+  const std::vector<std::string> dayKeys = dayKeysForRange(rangeDays);
+  snapshot.bucketDayKeys = dayKeys;
+  snapshot.buckets.resize(dayKeys.size());
+  snapshot.bucketLabels.reserve(dayKeys.size());
+
+  std::unordered_map<std::string, std::chrono::seconds> mergedApps;
+  for (std::size_t dayIndex = 0; dayIndex < dayKeys.size(); ++dayIndex) {
+    snapshot.bucketLabels.push_back(shortDayLabel(dayKeys[dayIndex]));
+    const DayRecord* day = dayRecordForKey(dayKeys[dayIndex]);
+    if (day == nullptr) {
+      continue;
+    }
+    std::chrono::seconds dayTotal{0};
+    for (const auto& [appKey, seconds] : day->apps) {
+      if (seconds.count() <= 0 || isScreenTimeExcludedAppKey(appKey)) {
+        continue;
+      }
+      dayTotal += seconds;
+      mergedApps[canonicalAppKey(appKey)] += seconds;
+    }
+    snapshot.buckets[dayIndex] = dayTotal;
+    snapshot.total += dayTotal;
+  }
+
+  snapshot.apps.reserve(mergedApps.size());
+  for (const auto& [appKey, seconds] : mergedApps) {
+    std::string displayName = displayNameForAppKey(appKey);
+    if (displayName.empty()) {
+      displayName = appKey;
+    }
+    snapshot.apps.push_back(
+        ScreenTimeAppUsage{
+            .appKey = appKey,
+            .displayName = std::move(displayName),
+            .total = seconds,
+        }
+    );
+  }
+
+  std::ranges::sort(snapshot.apps, [](const ScreenTimeAppUsage& a, const ScreenTimeAppUsage& b) {
+    if (a.total != b.total) {
+      return a.total > b.total;
+    }
+    return a.displayName < b.displayName;
+  });
+
+  std::vector<ScreenTimeAppUsage> rankedApps = std::move(snapshot.apps);
+  snapshot.apps.assign(
+      rankedApps.begin(), rankedApps.begin() + static_cast<std::ptrdiff_t>(std::min(rankedApps.size(), kMaxListedApps))
+  );
+
+  const std::size_t chartCount = std::min(rankedApps.size(), kMaxChartSeries);
+  snapshot.chartSeries.reserve(chartCount);
+  for (std::size_t i = 0; i < chartCount; ++i) {
+    const auto& app = rankedApps[i];
+    ScreenTimeChartSeries series{
+        .appKey = app.appKey,
+        .displayName = app.displayName,
+        .buckets = std::vector<std::chrono::seconds>(snapshot.buckets.size()),
+        .total = app.total,
+        .chartColor = app.chartColor,
+    };
+    for (std::size_t dayIndex = 0; dayIndex < dayKeys.size(); ++dayIndex) {
+      const DayRecord* day = dayRecordForKey(dayKeys[dayIndex]);
+      if (day == nullptr) {
+        continue;
+      }
+      for (const auto& [storedKey, seconds] : day->apps) {
+        if (canonicalAppKey(storedKey) == app.appKey) {
+          series.buckets[dayIndex] += seconds;
+        }
+      }
+    }
     snapshot.chartSeries.push_back(std::move(series));
   }
 
@@ -563,17 +694,28 @@ void ScreenTimeService::flushActiveSession(std::chrono::steady_clock::time_point
   if (elapsed.count() <= 0) {
     return;
   }
+  // Advance by whole seconds so the sub-second remainder carries into the next flush; minute-aligned
+  // checkpoints routinely land a few milliseconds short of a full minute.
+  m_activeSince += elapsed;
 
   ensureCurrentDayLocked(localNow());
 
-  m_currentDay.apps[m_activeAppKey] += elapsed;
-  const int hour = localHour(localNow());
-  if (hour >= 0 && hour < static_cast<int>(m_currentDay.hourly.size())) {
-    m_currentDay.hourly[static_cast<std::size_t>(hour)] += elapsed;
-    m_currentDay.appHourly[m_activeAppKey][static_cast<std::size_t>(hour)] += elapsed;
+  // Credit each local hour (and day) the interval actually covered, so a checkpoint firing just past a
+  // boundary does not move the preceding minute into the next hour or day.
+  const auto wallEnd = std::chrono::floor<std::chrono::seconds>(localNow() - (now - m_activeSince));
+  for (auto cursor = wallEnd - elapsed; cursor < wallEnd;) {
+    const std::tm tm = localTm(cursor);
+    const auto untilNextHour = std::chrono::seconds{std::max(1, 3600 - (tm.tm_min * 60) - tm.tm_sec)};
+    const auto chunk = std::min(untilNextHour, wallEnd - cursor);
+    const std::string dayKey = localDayKey(cursor);
+    DayRecord& day = dayKey == m_currentDayKey ? m_currentDay : m_days[dayKey];
+    const auto hour = static_cast<std::size_t>(tm.tm_hour);
+    day.apps[m_activeAppKey] += chunk;
+    day.hourly[hour] += chunk;
+    day.appHourly[m_activeAppKey][hour] += chunk;
+    cursor += chunk;
   }
 
-  m_activeSince = now;
   m_dirty = true;
 
   if (m_changeCallback) {
@@ -760,10 +902,10 @@ void ScreenTimeService::pruneOldDaysLocked() {
 }
 
 std::string ScreenTimeService::appKeyForActive() const {
-  if (m_wayland == nullptr) {
+  if (m_platform == nullptr) {
     return {};
   }
-  const auto active = m_wayland->activeToplevel();
+  const auto active = m_platform->activeToplevel();
   if (!active.has_value()) {
     return {};
   }

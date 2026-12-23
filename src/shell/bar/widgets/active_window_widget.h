@@ -3,6 +3,7 @@
 #include "shell/bar/widget.h"
 #include "system/icon_resolver.h"
 #include "ui/signal.h"
+#include "ui/style.h"
 
 #include <cstdint>
 #include <string>
@@ -30,11 +31,18 @@ class ConfigService;
 
 class ActiveWindowWidget : public Widget {
 public:
-  ActiveWindowWidget(
-      ConfigService& config, CompositorPlatform& platform, float maxWidth, float minWidth, float iconSize,
-      ActiveWindowTitleScrollMode titleScrollMode,
-      ActiveWindowDisplayMode displayMode = ActiveWindowDisplayMode::IconAndText, bool showEmptyLabel = false
-  );
+  struct Options {
+    int minWidth = 80;
+    int maxWidth = 260;
+    int iconSize = static_cast<int>(Style::baseGlyphSize);
+    ActiveWindowTitleScrollMode titleScrollMode = ActiveWindowTitleScrollMode::None;
+    ActiveWindowDisplayMode displayMode = ActiveWindowDisplayMode::IconAndText;
+    bool showEmptyLabel = false;
+    std::string emptyLabel;
+    bool colorizeIcons = false;
+  };
+
+  ActiveWindowWidget(ConfigService& config, CompositorPlatform& platform, const Options& options);
 
   void create() override;
 
@@ -44,17 +52,20 @@ private:
   void applyTitleScrollMode(bool titleVisible);
   void syncWidgetVisibility(bool showWidget);
   void syncState(Renderer& renderer);
-  [[nodiscard]] std::string resolveIconPath(const std::string& appId);
+  int iconTargetSize() const noexcept;
+  std::string resolveIconPath(const std::string& appId, float renderScale);
   void buildDesktopIconIndex();
 
   ConfigService& m_config;
   CompositorPlatform& m_platform;
-  float m_maxWidth = 260.0f;
-  float m_minWidth = 80.0f;
-  float m_iconSize = 16.0f;
+  float m_maxWidth = 260.0F;
+  float m_minWidth = 80.0F;
+  float m_iconSize = 16.0F;
   ActiveWindowTitleScrollMode m_titleScrollMode = ActiveWindowTitleScrollMode::None;
   ActiveWindowDisplayMode m_displayMode = ActiveWindowDisplayMode::IconAndText;
   bool m_showEmptyLabel = false;
+  std::string m_emptyLabel;
+  bool m_colorizeIcons = false;
   InputArea* m_area = nullptr;
   Image* m_icon = nullptr;
   Label* m_title = nullptr;
@@ -68,6 +79,7 @@ private:
   std::string m_lastAppId;
   std::string m_lastIconPath;
   std::string m_lastTooltipTitle;
+  float m_lastIconRenderScale = 0.0F;
   bool m_lastEmptyState = false;
   bool m_iconColorizeRefreshPending = false;
   Signal<>::ScopedConnection m_appIconColorizeConn;

@@ -17,7 +17,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#E6B450"),
                                     .onPrimary = hex("#0B0E14"),
                                     .secondary = hex("#AAD94C"),
@@ -28,10 +28,9 @@ namespace noctalia::theme {
                                     .onError = hex("#0B0E14"),
                                     .surface = hex("#0B0E14"),
                                     .onSurface = hex("#D1D1C7"),
-                                    .surfaceVariant = hex("#1e222a"),
+                                    .surfaceContainer = hex("#1e222a"),
                                     .onSurfaceVariant = hex("#8E959E"),
-                                    .outline = hex("#565B66"),
-                                    .shadow = hex("#000000"),
+                                    .outlineVariant = hex("#565B66"),
                                     .hover = hex("#39BAE6"),
                                     .onHover = hex("#0B0E14"),
                                 },
@@ -39,38 +38,38 @@ namespace noctalia::theme {
                                 TerminalPalette{
                                     .normal =
                                         TerminalAnsiColors{
-                                            .black = hex("#171b24"),
-                                            .red = hex("#ed8274"),
-                                            .green = hex("#87d96c"),
-                                            .yellow = hex("#facc6e"),
-                                            .blue = hex("#6dcbfa"),
-                                            .magenta = hex("#dabafa"),
+                                            .black = hex("#11151c"),
+                                            .red = hex("#ea6c73"),
+                                            .green = hex("#7fd962"),
+                                            .yellow = hex("#f9af4f"),
+                                            .blue = hex("#53bdfa"),
+                                            .magenta = hex("#cda1fa"),
                                             .cyan = hex("#90e1c6"),
                                             .white = hex("#c7c7c7"),
                                         },
                                     .bright =
                                         TerminalAnsiColors{
                                             .black = hex("#686868"),
-                                            .red = hex("#f28779"),
-                                            .green = hex("#d5ff80"),
-                                            .yellow = hex("#ffd173"),
-                                            .blue = hex("#73d0ff"),
-                                            .magenta = hex("#dfbfff"),
+                                            .red = hex("#f07178"),
+                                            .green = hex("#aad94c"),
+                                            .yellow = hex("#ffb454"),
+                                            .blue = hex("#59c2ff"),
+                                            .magenta = hex("#d2a6ff"),
                                             .cyan = hex("#95e6cb"),
                                             .white = hex("#ffffff"),
                                         },
-                                    .foreground = hex("#D1D1C7"),
-                                    .background = hex("#1f2430"),
-                                    .selectionFg = hex("#1f2430"),
+                                    .foreground = hex("#bfbdb6"),
+                                    .background = hex("#0b0e14"),
+                                    .selectionFg = hex("#0b0e14"),
                                     .selectionBg = hex("#409fff"),
-                                    .cursorText = hex("#1f2430"),
-                                    .cursor = hex("#ffcc66"),
+                                    .cursorText = hex("#0b0e14"),
+                                    .cursor = hex("#e6b450"),
                                 },
                         },
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#FF8F40"),
                                     .onPrimary = hex("#F8F9FA"),
                                     .secondary = hex("#86B300"),
@@ -81,10 +80,9 @@ namespace noctalia::theme {
                                     .onError = hex("#F8F9FA"),
                                     .surface = hex("#F8F9FA"),
                                     .onSurface = hex("#42474C"),
-                                    .surfaceVariant = hex("#E4E6E9"),
+                                    .surfaceContainer = hex("#E4E6E9"),
                                     .onSurfaceVariant = hex("#6E757C"),
-                                    .outline = hex("#8A9199"),
-                                    .shadow = hex("#F8F9FA"),
+                                    .outlineVariant = hex("#8A9199"),
                                     .hover = hex("#55B4D4"),
                                     .onHover = hex("#F8F9FA"),
                                 },
@@ -126,7 +124,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#cba6f7"),
                                     .onPrimary = hex("#11111b"),
                                     .secondary = hex("#fab387"),
@@ -137,10 +135,9 @@ namespace noctalia::theme {
                                     .onError = hex("#11111b"),
                                     .surface = hex("#1e1e2e"),
                                     .onSurface = hex("#cdd6f4"),
-                                    .surfaceVariant = hex("#313244"),
+                                    .surfaceContainer = hex("#313244"),
                                     .onSurfaceVariant = hex("#a3b4eb"),
-                                    .outline = hex("#4c4f69"),
-                                    .shadow = hex("#11111b"),
+                                    .outlineVariant = hex("#4c4f69"),
                                     .hover = hex("#94e2d5"),
                                     .onHover = hex("#11111b"),
                                 },
@@ -179,7 +176,7 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#8839ef"),
                                     .onPrimary = hex("#eff1f5"),
                                     .secondary = hex("#fe640b"),
@@ -190,10 +187,9 @@ namespace noctalia::theme {
                                     .onError = hex("#dce0e8"),
                                     .surface = hex("#eff1f5"),
                                     .onSurface = hex("#4c4f69"),
-                                    .surfaceVariant = hex("#ccd0da"),
+                                    .surfaceContainer = hex("#ccd0da"),
                                     .onSurfaceVariant = hex("#6c6f85"),
-                                    .outline = hex("#a5adcb"),
-                                    .shadow = hex("#dce0e8"),
+                                    .outlineVariant = hex("#a5adcb"),
                                     .hover = hex("#40a02b"),
                                     .onHover = hex("#eff1f5"),
                                 },
@@ -235,7 +231,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#bd93f9"),
                                     .onPrimary = hex("#282A36"),
                                     .secondary = hex("#ff79c6"),
@@ -246,10 +242,9 @@ namespace noctalia::theme {
                                     .onError = hex("#282A36"),
                                     .surface = hex("#282A36"),
                                     .onSurface = hex("#F8F8F2"),
-                                    .surfaceVariant = hex("#44475A"),
+                                    .surfaceContainer = hex("#44475A"),
                                     .onSurfaceVariant = hex("#d6d8e0"),
-                                    .outline = hex("#5a5e77"),
-                                    .shadow = hex("#282A36"),
+                                    .outlineVariant = hex("#5a5e77"),
                                     .hover = hex("#8be9fd"),
                                     .onHover = hex("#003543"),
                                 },
@@ -288,7 +283,7 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#8332f4"),
                                     .onPrimary = hex("#ffffff"),
                                     .secondary = hex("#ff1399"),
@@ -299,10 +294,9 @@ namespace noctalia::theme {
                                     .onError = hex("#282A36"),
                                     .surface = hex("#f8f8f2"),
                                     .onSurface = hex("#282a36"),
-                                    .surfaceVariant = hex("#e6e6ea"),
+                                    .surfaceContainer = hex("#e6e6ea"),
                                     .onSurfaceVariant = hex("#44475a"),
-                                    .outline = hex("#cacad3"),
-                                    .shadow = hex("#d6d8e0"),
+                                    .outlineVariant = hex("#cacad3"),
                                     .hover = hex("#0398b9"),
                                     .onHover = hex("#ffffff"),
                                 },
@@ -344,7 +338,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#37f499"),
                                     .onPrimary = hex("#171928"),
                                     .secondary = hex("#04d1f9"),
@@ -355,10 +349,9 @@ namespace noctalia::theme {
                                     .onError = hex("#171928"),
                                     .surface = hex("#212337"),
                                     .onSurface = hex("#ebfafa"),
-                                    .surfaceVariant = hex("#292e42"),
+                                    .surfaceContainer = hex("#292e42"),
                                     .onSurfaceVariant = hex("#ABB4DA"),
-                                    .outline = hex("#3b4261"),
-                                    .shadow = hex("#414868"),
+                                    .outlineVariant = hex("#3b4261"),
                                     .hover = hex("#a48cf2"),
                                     .onHover = hex("#171928"),
                                 },
@@ -397,8 +390,8 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
-                                    .primary = hex("#38ff9f"),
+                                FixedPalette{
+                                    .primary = hex("#fb5bb6"),
                                     .onPrimary = hex("#1e2029"),
                                     .secondary = hex("#0ad6ff"),
                                     .onSecondary = hex("#1e2029"),
@@ -408,10 +401,9 @@ namespace noctalia::theme {
                                     .onError = hex("#1e2029"),
                                     .surface = hex("#f0f3f4"),
                                     .onSurface = hex("#1e2029"),
-                                    .surfaceVariant = hex("#d5d9db"),
+                                    .surfaceContainer = hex("#d5d9db"),
                                     .onSurfaceVariant = hex("#1e2029"),
-                                    .outline = hex("#c9cbcd"),
-                                    .shadow = hex("#e2e6e8"),
+                                    .outlineVariant = hex("#c9cbcd"),
                                     .hover = hex("#8a69f7"),
                                     .onHover = hex("#1e2029"),
                                 },
@@ -432,7 +424,7 @@ namespace noctalia::theme {
                                         TerminalAnsiColors{
                                             .black = hex("#c9cbcd"),
                                             .red = hex("#fb5b66"),
-                                            .green = hex("#38ff9f"),
+                                            .green = hex("#38ff9F"),
                                             .yellow = hex("#fff952"),
                                             .blue = hex("#5b73dc"),
                                             .magenta = hex("#fb5bb6"),
@@ -444,7 +436,7 @@ namespace noctalia::theme {
                                     .selectionFg = hex("#1e2029"),
                                     .selectionBg = hex("#8a69f7"),
                                     .cursorText = hex("#1e2029"),
-                                    .cursor = hex("#38ff9f"),
+                                    .cursor = hex("#38ff9F"),
                                 },
                         },
                 },
@@ -453,10 +445,10 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#b8bb26"),
                                     .onPrimary = hex("#282828"),
-                                    .secondary = hex("#fabd2f"),
+                                    .secondary = hex("#fabd2F"),
                                     .onSecondary = hex("#282828"),
                                     .tertiary = hex("#83a598"),
                                     .onTertiary = hex("#282828"),
@@ -464,10 +456,9 @@ namespace noctalia::theme {
                                     .onError = hex("#282828"),
                                     .surface = hex("#282828"),
                                     .onSurface = hex("#fbf1c7"),
-                                    .surfaceVariant = hex("#3c3836"),
+                                    .surfaceContainer = hex("#3c3836"),
                                     .onSurfaceVariant = hex("#ebdbb2"),
-                                    .outline = hex("#57514e"),
-                                    .shadow = hex("#282828"),
+                                    .outlineVariant = hex("#57514e"),
                                     .hover = hex("#83a598"),
                                     .onHover = hex("#282828"),
                                 },
@@ -489,7 +480,7 @@ namespace noctalia::theme {
                                             .black = hex("#928374"),
                                             .red = hex("#fb4934"),
                                             .green = hex("#b8bb26"),
-                                            .yellow = hex("#fabd2f"),
+                                            .yellow = hex("#fabd2F"),
                                             .blue = hex("#83a598"),
                                             .magenta = hex("#d3869b"),
                                             .cyan = hex("#8ec07c"),
@@ -506,7 +497,7 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#98971a"),
                                     .onPrimary = hex("#fbf1c7"),
                                     .secondary = hex("#d79921"),
@@ -517,10 +508,9 @@ namespace noctalia::theme {
                                     .onError = hex("#fbf1c7"),
                                     .surface = hex("#fbf1c7"),
                                     .onSurface = hex("#3c3836"),
-                                    .surfaceVariant = hex("#ebdbb2"),
+                                    .surfaceContainer = hex("#ebdbb2"),
                                     .onSurfaceVariant = hex("#7c6f64"),
-                                    .outline = hex("#bdae93"),
-                                    .shadow = hex("#d5c4a1"),
+                                    .outlineVariant = hex("#bdae93"),
                                     .hover = hex("#458588"),
                                     .onHover = hex("#fbf1c7"),
                                 },
@@ -562,7 +552,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#76946a"),
                                     .onPrimary = hex("#1f1f28"),
                                     .secondary = hex("#c0a36e"),
@@ -573,10 +563,9 @@ namespace noctalia::theme {
                                     .onError = hex("#1f1f28"),
                                     .surface = hex("#1f1f28"),
                                     .onSurface = hex("#c8c093"),
-                                    .surfaceVariant = hex("#2a2a37"),
+                                    .surfaceContainer = hex("#2a2a37"),
                                     .onSurfaceVariant = hex("#717c7c"),
-                                    .outline = hex("#363646"),
-                                    .shadow = hex("#1f1f28"),
+                                    .outlineVariant = hex("#363646"),
                                     .hover = hex("#7e9cd8"),
                                     .onHover = hex("#1f1f28"),
                                 },
@@ -601,7 +590,7 @@ namespace noctalia::theme {
                                             .yellow = hex("#e6c384"),
                                             .blue = hex("#7fb4ca"),
                                             .magenta = hex("#938aa9"),
-                                            .cyan = hex("#7aa89f"),
+                                            .cyan = hex("#7aa89F"),
                                             .white = hex("#dcd7ba"),
                                         },
                                     .foreground = hex("#dcd7ba"),
@@ -615,10 +604,10 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#6f894e"),
                                     .onPrimary = hex("#f2ecbc"),
-                                    .secondary = hex("#77713f"),
+                                    .secondary = hex("#77713F"),
                                     .onSecondary = hex("#f2ecbc"),
                                     .tertiary = hex("#4d699b"),
                                     .onTertiary = hex("#f2ecbc"),
@@ -626,10 +615,9 @@ namespace noctalia::theme {
                                     .onError = hex("#f2ecbc"),
                                     .surface = hex("#f2ecbc"),
                                     .onSurface = hex("#545464"),
-                                    .surfaceVariant = hex("#e5ddb0"),
+                                    .surfaceContainer = hex("#e5ddb0"),
                                     .onSurfaceVariant = hex("#8a8980"),
-                                    .outline = hex("#cfc49c"),
-                                    .shadow = hex("#f2ecbc"),
+                                    .outlineVariant = hex("#cfc49c"),
                                     .hover = hex("#4d699b"),
                                     .onHover = hex("#f2ecbc"),
                                 },
@@ -640,7 +628,7 @@ namespace noctalia::theme {
                                             .black = hex("#1F1F28"),
                                             .red = hex("#c84053"),
                                             .green = hex("#6f894e"),
-                                            .yellow = hex("#77713f"),
+                                            .yellow = hex("#77713F"),
                                             .blue = hex("#4d699b"),
                                             .magenta = hex("#b35b79"),
                                             .cyan = hex("#597b75"),
@@ -650,7 +638,7 @@ namespace noctalia::theme {
                                         TerminalAnsiColors{
                                             .black = hex("#8a8980"),
                                             .red = hex("#d7474b"),
-                                            .green = hex("#6e915f"),
+                                            .green = hex("#6e915F"),
                                             .yellow = hex("#836f4a"),
                                             .blue = hex("#6693bf"),
                                             .magenta = hex("#624c83"),
@@ -671,107 +659,105 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
-                                    .primary = hex("#fff59b"),
-                                    .onPrimary = hex("#0e0e43"),
-                                    .secondary = hex("#a9aefe"),
-                                    .onSecondary = hex("#0e0e43"),
-                                    .tertiary = hex("#9BFECE"),
-                                    .onTertiary = hex("#0e0e43"),
-                                    .error = hex("#FD4663"),
-                                    .onError = hex("#0e0e43"),
-                                    .surface = hex("#070722"),
-                                    .onSurface = hex("#f3edf7"),
-                                    .surfaceVariant = hex("#11112d"),
-                                    .onSurfaceVariant = hex("#7c80b4"),
-                                    .outline = hex("#21215F"),
-                                    .shadow = hex("#070722"),
-                                    .hover = hex("#9BFECE"),
-                                    .onHover = hex("#0e0e43"),
+                                FixedPalette{
+                                    .primary = hex("#f7e9a8"),
+                                    .onPrimary = hex("#302c1e"),
+                                    .secondary = hex("#b3b8ed"),
+                                    .onSecondary = hex("#252740"),
+                                    .tertiary = hex("#a0ddc0"),
+                                    .onTertiary = hex("#1d3029"),
+                                    .error = hex("#ed8296"),
+                                    .onError = hex("#3b2029"),
+                                    .surface = hex("#15162e"),
+                                    .onSurface = hex("#ece9f4"),
+                                    .surfaceContainer = hex("#20213d"),
+                                    .onSurfaceVariant = hex("#a5a7c6"),
+                                    .outlineVariant = hex("#3e4166"),
+                                    .hover = hex("#a0ddc0"),
+                                    .onHover = hex("#1d3029"),
                                 },
                             .terminal =
                                 TerminalPalette{
                                     .normal =
                                         TerminalAnsiColors{
-                                            .black = hex("#11112d"),
-                                            .red = hex("#FD4663"),
-                                            .green = hex("#9BFECE"),
-                                            .yellow = hex("#fff59b"),
-                                            .blue = hex("#a9aefe"),
-                                            .magenta = hex("#FD4663"),
-                                            .cyan = hex("#9BFECE"),
-                                            .white = hex("#f3edf7"),
+                                            .black = hex("#292b49"),
+                                            .red = hex("#e78b9d"),
+                                            .green = hex("#a5d19c"),
+                                            .yellow = hex("#f3e09d"),
+                                            .blue = hex("#a3b6eb"),
+                                            .magenta = hex("#c3a4dd"),
+                                            .cyan = hex("#96d2cc"),
+                                            .white = hex("#dbd9e8"),
                                         },
                                     .bright =
                                         TerminalAnsiColors{
-                                            .black = hex("#21215F"),
-                                            .red = hex("#FD4663"),
-                                            .green = hex("#9BFECE"),
-                                            .yellow = hex("#fff59b"),
-                                            .blue = hex("#a9aefe"),
-                                            .magenta = hex("#FD4663"),
-                                            .cyan = hex("#9BFECE"),
-                                            .white = hex("#ffffff"),
+                                            .black = hex("#8589ac"),
+                                            .red = hex("#f3a0b0"),
+                                            .green = hex("#b8e1b1"),
+                                            .yellow = hex("#faebb4"),
+                                            .blue = hex("#b9c8f5"),
+                                            .magenta = hex("#d5b8ec"),
+                                            .cyan = hex("#ade3dc"),
+                                            .white = hex("#f5f1fa"),
                                         },
-                                    .foreground = hex("#f3edf7"),
-                                    .background = hex("#070722"),
-                                    .selectionFg = hex("#070722"),
-                                    .selectionBg = hex("#f3edf7"),
-                                    .cursorText = hex("#070722"),
-                                    .cursor = hex("#fff59b"),
+                                    .foreground = hex("#ece9f4"),
+                                    .background = hex("#15162e"),
+                                    .selectionFg = hex("#f5f1fa"),
+                                    .selectionBg = hex("#42476c"),
+                                    .cursorText = hex("#15162e"),
+                                    .cursor = hex("#f7e9a8"),
                                 },
                         },
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
-                                    .primary = hex("#5d65f5"),
-                                    .onPrimary = hex("#dadcff"),
-                                    .secondary = hex("#8E93D8"),
-                                    .onSecondary = hex("#dadcff"),
-                                    .tertiary = hex("#0e0e43"),
-                                    .onTertiary = hex("#fef29a"),
-                                    .error = hex("#FD4663"),
-                                    .onError = hex("#0e0e43"),
-                                    .surface = hex("#e6e8fa"),
-                                    .onSurface = hex("#0e0e43"),
-                                    .surfaceVariant = hex("#eff0ff"),
-                                    .onSurfaceVariant = hex("#4b55c8"),
-                                    .outline = hex("#8288fc"),
-                                    .shadow = hex("#f3edf7"),
-                                    .hover = hex("#0e0e43"),
-                                    .onHover = hex("#fef29a"),
+                                FixedPalette{
+                                    .primary = hex("#5058b1"),
+                                    .onPrimary = hex("#f0eff7"),
+                                    .secondary = hex("#555e88"),
+                                    .onSecondary = hex("#f0eff7"),
+                                    .tertiary = hex("#3b4168"),
+                                    .onTertiary = hex("#fff0bd"),
+                                    .error = hex("#a53c59"),
+                                    .onError = hex("#f0eff7"),
+                                    .surface = hex("#dcddea"),
+                                    .onSurface = hex("#292b45"),
+                                    .surfaceContainer = hex("#cfd2e4"),
+                                    .onSurfaceVariant = hex("#414765"),
+                                    .outlineVariant = hex("#a4aac9"),
+                                    .hover = hex("#3b4168"),
+                                    .onHover = hex("#fff0bd"),
                                 },
                             .terminal =
                                 TerminalPalette{
                                     .normal =
                                         TerminalAnsiColors{
-                                            .black = hex("#eff0ff"),
-                                            .red = hex("#FD4663"),
-                                            .green = hex("#0e0e43"),
-                                            .yellow = hex("#5d65f5"),
-                                            .blue = hex("#8E93D8"),
-                                            .magenta = hex("#FD4663"),
-                                            .cyan = hex("#0e0e43"),
-                                            .white = hex("#4b55c8"),
+                                            .black = hex("#292b45"),
+                                            .red = hex("#a53c59"),
+                                            .green = hex("#39683a"),
+                                            .yellow = hex("#755a1d"),
+                                            .blue = hex("#4c59a3"),
+                                            .magenta = hex("#805085"),
+                                            .cyan = hex("#286966"),
+                                            .white = hex("#4c5272"),
                                         },
                                     .bright =
                                         TerminalAnsiColors{
-                                            .black = hex("#8288fc"),
-                                            .red = hex("#FD4663"),
-                                            .green = hex("#0e0e43"),
-                                            .yellow = hex("#5d65f5"),
-                                            .blue = hex("#8E93D8"),
-                                            .magenta = hex("#FD4663"),
-                                            .cyan = hex("#0e0e43"),
-                                            .white = hex("#0e0e43"),
+                                            .black = hex("#555d82"),
+                                            .red = hex("#992c4b"),
+                                            .green = hex("#28592d"),
+                                            .yellow = hex("#695016"),
+                                            .blue = hex("#414d94"),
+                                            .magenta = hex("#70437a"),
+                                            .cyan = hex("#1e5b58"),
+                                            .white = hex("#20223a"),
                                         },
-                                    .foreground = hex("#4b55c8"),
-                                    .background = hex("#e6e8fa"),
-                                    .selectionFg = hex("#e6e8fa"),
-                                    .selectionBg = hex("#4b55c8"),
-                                    .cursorText = hex("#e6e8fa"),
-                                    .cursor = hex("#5d65f5"),
+                                    .foreground = hex("#292b45"),
+                                    .background = hex("#dcddea"),
+                                    .selectionFg = hex("#292b45"),
+                                    .selectionBg = hex("#c3c8e5"),
+                                    .cursorText = hex("#f0eff7"),
+                                    .cursor = hex("#5058b1"),
                                 },
                         },
                 },
@@ -780,7 +766,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#8fbcbb"),
                                     .onPrimary = hex("#2e3440"),
                                     .secondary = hex("#88c0d0"),
@@ -791,10 +777,9 @@ namespace noctalia::theme {
                                     .onError = hex("#2e3440"),
                                     .surface = hex("#2e3440"),
                                     .onSurface = hex("#eceff4"),
-                                    .surfaceVariant = hex("#3b4252"),
+                                    .surfaceContainer = hex("#3b4252"),
                                     .onSurfaceVariant = hex("#d8dee9"),
-                                    .outline = hex("#505a70"),
-                                    .shadow = hex("#2e3440"),
+                                    .outlineVariant = hex("#505a70"),
                                     .hover = hex("#5e81ac"),
                                     .onHover = hex("#2e3440"),
                                 },
@@ -833,7 +818,7 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#5e81ac"),
                                     .onPrimary = hex("#eceff4"),
                                     .secondary = hex("#64adc2"),
@@ -844,10 +829,9 @@ namespace noctalia::theme {
                                     .onError = hex("#eceff4"),
                                     .surface = hex("#eceff4"),
                                     .onSurface = hex("#2e3440"),
-                                    .surfaceVariant = hex("#e5e9f0"),
+                                    .surfaceContainer = hex("#e5e9f0"),
                                     .onSurfaceVariant = hex("#4c566a"),
-                                    .outline = hex("#c5cedd"),
-                                    .shadow = hex("#d8dee9"),
+                                    .outlineVariant = hex("#c5cedd"),
                                     .hover = hex("#6fa9a8"),
                                     .onHover = hex("#eceff4"),
                                 },
@@ -857,7 +841,7 @@ namespace noctalia::theme {
                                         TerminalAnsiColors{
                                             .black = hex("#3b4252"),
                                             .red = hex("#bf616a"),
-                                            .green = hex("#96b17f"),
+                                            .green = hex("#96b17F"),
                                             .yellow = hex("#c5a565"),
                                             .blue = hex("#81a1c1"),
                                             .magenta = hex("#b48ead"),
@@ -868,7 +852,7 @@ namespace noctalia::theme {
                                         TerminalAnsiColors{
                                             .black = hex("#4c566a"),
                                             .red = hex("#bf616a"),
-                                            .green = hex("#96b17f"),
+                                            .green = hex("#96b17F"),
                                             .yellow = hex("#c5a565"),
                                             .blue = hex("#81a1c1"),
                                             .magenta = hex("#b48ead"),
@@ -889,21 +873,20 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#ebbcba"),
                                     .onPrimary = hex("#191724"),
                                     .secondary = hex("#9ccfd8"),
                                     .onSecondary = hex("#191724"),
-                                    .tertiary = hex("#31748f"),
+                                    .tertiary = hex("#31748F"),
                                     .onTertiary = hex("#e0def4"),
                                     .error = hex("#eb6f92"),
                                     .onError = hex("#191724"),
                                     .surface = hex("#191724"),
                                     .onSurface = hex("#e0def4"),
-                                    .surfaceVariant = hex("#26233a"),
+                                    .surfaceContainer = hex("#26233a"),
                                     .onSurfaceVariant = hex("#908caa"),
-                                    .outline = hex("#403d52"),
-                                    .shadow = hex("#191724"),
+                                    .outlineVariant = hex("#403d52"),
                                     .hover = hex("#524f67"),
                                     .onHover = hex("#e0def4"),
                                 },
@@ -913,7 +896,7 @@ namespace noctalia::theme {
                                         TerminalAnsiColors{
                                             .black = hex("#26233a"),
                                             .red = hex("#eb6f92"),
-                                            .green = hex("#31748f"),
+                                            .green = hex("#31748F"),
                                             .yellow = hex("#f6c177"),
                                             .blue = hex("#9ccfd8"),
                                             .magenta = hex("#c4a7e7"),
@@ -924,7 +907,7 @@ namespace noctalia::theme {
                                         TerminalAnsiColors{
                                             .black = hex("#6e6a86"),
                                             .red = hex("#eb6f92"),
-                                            .green = hex("#31748f"),
+                                            .green = hex("#31748F"),
                                             .yellow = hex("#f6c177"),
                                             .blue = hex("#9ccfd8"),
                                             .magenta = hex("#c4a7e7"),
@@ -942,10 +925,10 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#d7827e"),
                                     .onPrimary = hex("#faf4ed"),
-                                    .secondary = hex("#56949f"),
+                                    .secondary = hex("#56949F"),
                                     .onSecondary = hex("#faf4ed"),
                                     .tertiary = hex("#286983"),
                                     .onTertiary = hex("#faf4ed"),
@@ -953,10 +936,9 @@ namespace noctalia::theme {
                                     .onError = hex("#faf4ed"),
                                     .surface = hex("#fffaf3"),
                                     .onSurface = hex("#575279"),
-                                    .surfaceVariant = hex("#f2e9e1"),
+                                    .surfaceContainer = hex("#f2e9e1"),
                                     .onSurfaceVariant = hex("#797593"),
-                                    .outline = hex("#dfdad9"),
-                                    .shadow = hex("#faf4ed"),
+                                    .outlineVariant = hex("#dfdad9"),
                                     .hover = hex("#cecacd"),
                                     .onHover = hex("#575279"),
                                 },
@@ -968,7 +950,7 @@ namespace noctalia::theme {
                                             .red = hex("#b4637a"),
                                             .green = hex("#286983"),
                                             .yellow = hex("#ea9d34"),
-                                            .blue = hex("#56949f"),
+                                            .blue = hex("#56949F"),
                                             .magenta = hex("#907aa9"),
                                             .cyan = hex("#d7827e"),
                                             .white = hex("#575279"),
@@ -979,7 +961,7 @@ namespace noctalia::theme {
                                             .red = hex("#b4637a"),
                                             .green = hex("#286983"),
                                             .yellow = hex("#ea9d34"),
-                                            .blue = hex("#56949f"),
+                                            .blue = hex("#56949F"),
                                             .magenta = hex("#907aa9"),
                                             .cyan = hex("#d7827e"),
                                             .white = hex("#575279"),
@@ -998,7 +980,7 @@ namespace noctalia::theme {
                     .dark =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#7aa2f7"),
                                     .onPrimary = hex("#16161e"),
                                     .secondary = hex("#bb9af7"),
@@ -1009,10 +991,9 @@ namespace noctalia::theme {
                                     .onError = hex("#16161e"),
                                     .surface = hex("#1a1b26"),
                                     .onSurface = hex("#c0caf5"),
-                                    .surfaceVariant = hex("#24283b"),
+                                    .surfaceContainer = hex("#24283b"),
                                     .onSurfaceVariant = hex("#9aa5ce"),
-                                    .outline = hex("#353D57"),
-                                    .shadow = hex("#15161e"),
+                                    .outlineVariant = hex("#353D57"),
                                     .hover = hex("#9ece6a"),
                                     .onHover = hex("#16161e"),
                                 },
@@ -1051,7 +1032,7 @@ namespace noctalia::theme {
                     .light =
                         FixedPaletteMode{
                             .palette =
-                                Palette{
+                                FixedPalette{
                                     .primary = hex("#2e7de9"),
                                     .onPrimary = hex("#e1e2e7"),
                                     .secondary = hex("#9854f1"),
@@ -1062,10 +1043,9 @@ namespace noctalia::theme {
                                     .onError = hex("#e1e2e7"),
                                     .surface = hex("#e1e2e7"),
                                     .onSurface = hex("#3760bf"),
-                                    .surfaceVariant = hex("#d0d5e3"),
+                                    .surfaceContainer = hex("#d0d5e3"),
                                     .onSurfaceVariant = hex("#6172b0"),
-                                    .outline = hex("#b4b5b9"),
-                                    .shadow = hex("#a8aecb"),
+                                    .outlineVariant = hex("#b4b5b9"),
                                     .hover = hex("#587539"),
                                     .onHover = hex("#e1e2e7"),
                                 },

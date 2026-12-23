@@ -2,21 +2,21 @@
 
 #include "core/deferred_call.h"
 #include "core/log.h"
+#include "core/scoped_timer.h"
 
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 namespace {
   constexpr Logger kLog("http");
-  constexpr float kSlowCurlOperationDebugMs = 50.0f;
-  constexpr float kSlowCurlOperationWarnMs = 1000.0f;
-  constexpr float kCurlServiceGapWarnMs = 5000.0f;
-
-  float elapsedSince(std::chrono::steady_clock::time_point start) {
-    return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
-  }
+  constexpr float kSlowCurlOperationDebugMs = 50.0F;
+  constexpr float kSlowCurlOperationWarnMs = 1000.0F;
+  constexpr float kCurlServiceGapWarnMs = 5000.0F;
+  constexpr const char* kUserAgent = "noctalia/" NOCTALIA_VERSION;
 
   std::string urlForLog(std::string_view url) {
     const std::size_t redactedPos = url.find_first_of("?#");
@@ -34,14 +34,14 @@ namespace {
     if (!cb) {
       return;
     }
-    DeferredCall::callLater([cb = std::move(cb)]() { cb(false); });
+    DeferredCall::callLater([cb = std::move(cb)] { cb(false); });
   }
 
   void deferFailures(std::vector<HttpClient::CompletionCallback> callbacks) {
     if (callbacks.empty()) {
       return;
     }
-    DeferredCall::callLater([callbacks = std::move(callbacks)]() mutable {
+    DeferredCall::callLater([callbacks = std::move(callbacks)] mutable {
       for (auto& callback : callbacks) {
         if (callback) {
           callback(false);
@@ -54,15 +54,30 @@ namespace {
     if (!cb) {
       return;
     }
-    DeferredCall::callLater([cb = std::move(cb)]() mutable { cb(HttpResponse{}); });
+    DeferredCall::callLater([cb = std::move(cb)] mutable { cb(HttpResponse{}); });
   }
 
   void deferStreamClose(HttpClient::StreamCloseCallback cb) {
     if (!cb) {
       return;
     }
-    DeferredCall::callLater([cb = std::move(cb)]() mutable { cb(HttpStreamResult{}); });
+    DeferredCall::callLater([cb = std::move(cb)] mutable { cb(HttpStreamResult{}); });
   }
+
+  void applyMethodAndBody(CURL* easy, const std::string& method, const std::string& body) {
+    if (method != "GET" && method != "POST") {
+      curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
+    // POSTFIELDS implies POST and borrows the transfer's buffer. Even an empty POST needs
+    // an explicit body so libcurl never tries to read from stdin on the main loop.
+    if (method == "POST" || !body.empty()) {
+      curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(body.size()));
+      curl_easy_setopt(easy, CURLOPT_POSTFIELDS, body.c_str());
+    }
+  }
+
+  constexpr std::size_t kMaxResponseBytes = 64 * 1024 * 1024;
+  constexpr std::size_t kMaxHeaderBytes = 256 * 1024;
 
   std::size_t captureResponse(char* ptr, std::size_t size, std::size_t nmemb, void* userdata) {
     const std::size_t bytes = size * nmemb;
@@ -71,7 +86,40 @@ namespace {
     }
 
     auto* response = static_cast<std::string*>(userdata);
+    if (bytes > kMaxResponseBytes - response->size()) {
+      return 0; // aborts the transfer with CURLE_WRITE_ERROR
+    }
     response->append(ptr, bytes);
+    return bytes;
+  }
+
+  std::size_t captureHeaders(char* ptr, std::size_t size, std::size_t nmemb, void* userdata) {
+    const std::size_t bytes = size * nmemb;
+    auto& headers = *static_cast<std::unordered_map<std::string, std::string>*>(userdata);
+    std::size_t stored = bytes;
+    for (const auto& [name, value] : headers) {
+      stored += name.size() + value.size();
+    }
+    if (stored > kMaxHeaderBytes) {
+      return 0;
+    }
+    const std::string_view line(ptr, bytes);
+    if (line.starts_with("HTTP/")) {
+      headers.clear();
+    } else if (const auto colon = line.find(':'); colon != std::string_view::npos) {
+      std::string name(line.substr(0, colon));
+      for (auto& ch : name) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      }
+      auto value = line.substr(colon + 1);
+      const auto first = value.find_first_not_of(" \t\r\n");
+      if (first == std::string_view::npos) {
+        value = {};
+      } else {
+        value = value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+      }
+      headers.insert_or_assign(std::move(name), std::string(value));
+    }
     return bytes;
   }
 
@@ -89,7 +137,29 @@ namespace {
   }
 } // namespace
 
-HttpClient::HttpClient() {
+void HttpClient::applyCommonOptions(CURL* easy) const {
+  curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(easy, CURLOPT_USERAGENT, kUserAgent);
+  if (!m_caBundlePath.empty()) {
+    curl_easy_setopt(easy, CURLOPT_CAINFO, m_caBundlePath.c_str());
+  }
+  // With the threaded resolver, curl reports a DNS timeout while its getaddrinfo() thread is
+  // still blocked. Without this, curl_easy_cleanup() joins that thread and stalls the main loop
+  // for as long as the resolver takes. CURLOPT_QUICK_EXIT detaches it instead: the abandoned
+  // thread frees itself once the lookup returns.
+  curl_easy_setopt(easy, CURLOPT_QUICK_EXIT, 1L);
+}
+
+void HttpClient::applyTlsClientCert(CURL* easy, const std::shared_ptr<const HttpTlsClientCert>& cert) {
+  if (cert == nullptr) {
+    return;
+  }
+  // curl copies both strings, so the request does not have to outlive the transfer.
+  curl_easy_setopt(easy, CURLOPT_SSLCERT, cert->clientCertPath.c_str());
+  curl_easy_setopt(easy, CURLOPT_SSLKEY, cert->clientKeyPath.c_str());
+}
+
+HttpClient::HttpClient(std::filesystem::path caBundlePath) : m_caBundlePath(std::move(caBundlePath)) {
   curl_global_init(CURL_GLOBAL_DEFAULT);
   m_multi = curl_multi_init();
 }
@@ -124,6 +194,9 @@ HttpClient::~HttpClient() {
       curl_slist_free_all(stream.headers);
     }
   }
+  // In-flight handles are closed without waiting for their resolver threads (CURLOPT_QUICK_EXIT).
+  // curl_global_cleanup() does not wait for them either; an abandoned thread only frees its own
+  // resolver state, so it has nothing left to race here.
   curl_multi_cleanup(m_multi);
   curl_global_cleanup();
 }
@@ -150,7 +223,8 @@ void HttpClient::download(std::string_view url, const std::filesystem::path& des
 
   const auto tempPath = destPath.parent_path() / (destPath.filename().string() + ".part");
 
-  FILE* f = std::fopen(tempPath.c_str(), "wb");
+  // "e" sets O_CLOEXEC so the download stays out of every process the shell spawns.
+  FILE* f = std::fopen(tempPath.c_str(), "wbe");
   if (f == nullptr) {
     kLog.warn("download failed to open temp file {} for url={}", tempPath.string(), urlForLog(url));
     deferFailure(std::move(cb));
@@ -167,13 +241,13 @@ void HttpClient::download(std::string_view url, const std::filesystem::path& des
   }
 
   const std::string urlStr(url);
+  applyCommonOptions(easy);
   curl_easy_setopt(easy, CURLOPT_URL, urlStr.c_str());
   curl_easy_setopt(easy, CURLOPT_WRITEDATA, f);
   curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
   curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
-  curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
 
   Transfer transfer{};
   transfer.destPath = destPath;
@@ -210,10 +284,10 @@ void HttpClient::download(std::vector<std::string> urls, const std::filesystem::
   state->urls = std::move(urls);
   state->destPath = destPath;
   state->callback = std::move(cb);
-  downloadSequential(std::move(state));
+  downloadSequential(state);
 }
 
-void HttpClient::downloadSequential(std::shared_ptr<SequentialDownload> state) {
+void HttpClient::downloadSequential(const std::shared_ptr<SequentialDownload>& state) {
   const std::size_t index = state->index;
   // The captured shared state keeps urls/dest/callback alive across async hops;
   // advance to the next candidate only when the current one fails.
@@ -241,38 +315,37 @@ void HttpClient::post(std::string_view url, std::string body, std::string_view c
     return;
   }
 
-  PostTransfer post{};
+  PostTransfer& post = m_postTransfers[easy];
   post.body = std::move(body);
   post.callback = std::move(cb);
+  post.url = url;
 
   const std::string header = "Content-Type: " + std::string(contentType);
   post.headers = curl_slist_append(nullptr, header.c_str());
 
-  const std::string urlStr(url);
-  post.url = urlStr;
-  curl_easy_setopt(easy, CURLOPT_URL, urlStr.c_str());
-  curl_easy_setopt(easy, CURLOPT_POST, 1L);
-  curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE, static_cast<long>(post.body.size()));
-  curl_easy_setopt(easy, CURLOPT_POSTFIELDS, post.body.c_str());
+  applyCommonOptions(easy);
+  curl_easy_setopt(easy, CURLOPT_URL, post.url.c_str());
+  applyMethodAndBody(easy, "POST", post.body);
   curl_easy_setopt(easy, CURLOPT_HTTPHEADER, post.headers);
   curl_easy_setopt(easy, CURLOPT_TIMEOUT, 10L);
   curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 5L);
-  curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
 
-  m_postTransfers[easy] = std::move(post);
-  curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, m_postTransfers[easy].errorBuffer.data());
+  curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, post.errorBuffer.data());
   curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, captureResponse);
-  curl_easy_setopt(easy, CURLOPT_WRITEDATA, &m_postTransfers[easy].response);
+  curl_easy_setopt(easy, CURLOPT_WRITEDATA, &post.response);
+  curl_easy_setopt(easy, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(kMaxResponseBytes));
   const CURLMcode addResult = curl_multi_add_handle(m_multi, easy);
   if (addResult != CURLM_OK) {
-    PostTransfer failedPost = std::move(m_postTransfers[easy]);
+    PostTransfer failedPost = std::move(post);
     m_postTransfers.erase(easy);
     curl_easy_cleanup(easy);
     if (failedPost.headers != nullptr) {
       curl_slist_free_all(failedPost.headers);
     }
-    kLog.warn("post failed to add curl handle url={} error={}", urlForLog(urlStr), curl_multi_strerror(addResult));
+    kLog.warn(
+        "post failed to add curl handle url={} error={}", urlForLog(failedPost.url), curl_multi_strerror(addResult)
+    );
     deferFailure(std::move(failedPost.callback));
     return;
   }
@@ -306,10 +379,15 @@ void HttpClient::request(HttpRequest req, ResponseCallback cb) {
   m_requestTransfers[easy] = std::move(transfer);
   RequestTransfer& stored = m_requestTransfers[easy];
 
+  applyCommonOptions(easy);
   curl_easy_setopt(easy, CURLOPT_URL, stored.url.c_str());
-  curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
   curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+  if (req.allowInsecureTls) {
+    curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 0L);
+  }
+  applyTlsClientCert(easy, req.tlsClientCert);
   if (req.followRedirects) {
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     if (req.allowRedirectAuth) {
@@ -326,21 +404,16 @@ void HttpClient::request(HttpRequest req, ResponseCallback cb) {
     curl_easy_setopt(easy, CURLOPT_PASSWORD, stored.basicPassword.c_str());
   }
   // No CURLOPT_FAILONERROR: callers need the status and body for non-2xx responses.
-  if (req.method == "POST") {
-    curl_easy_setopt(easy, CURLOPT_POST, 1L);
-  } else if (req.method != "GET") {
-    curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, req.method.c_str());
-  }
+  applyMethodAndBody(easy, req.method, stored.body);
   if (stored.headers != nullptr) {
     curl_easy_setopt(easy, CURLOPT_HTTPHEADER, stored.headers);
-  }
-  if (!stored.body.empty()) {
-    curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE, static_cast<long>(stored.body.size()));
-    curl_easy_setopt(easy, CURLOPT_POSTFIELDS, stored.body.c_str());
   }
   curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, stored.errorBuffer.data());
   curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, captureResponse);
   curl_easy_setopt(easy, CURLOPT_WRITEDATA, &stored.response);
+  curl_easy_setopt(easy, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(kMaxResponseBytes));
+  curl_easy_setopt(easy, CURLOPT_HEADERFUNCTION, captureHeaders);
+  curl_easy_setopt(easy, CURLOPT_HEADERDATA, &stored.responseHeaders);
 
   const CURLMcode addResult = curl_multi_add_handle(m_multi, easy);
   if (addResult != CURLM_OK) {
@@ -389,10 +462,15 @@ HttpClient::StreamId HttpClient::startStream(HttpRequest req, StreamDataCallback
   StreamTransfer& stored = m_streamTransfers[easy];
   m_streamsById[stored.id] = easy;
 
+  applyCommonOptions(easy);
   curl_easy_setopt(easy, CURLOPT_URL, stored.url.c_str());
-  curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
   // No CURLOPT_TIMEOUT: the transfer is expected to stay open indefinitely.
   curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+  if (req.allowInsecureTls) {
+    curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 0L);
+  }
+  applyTlsClientCert(easy, req.tlsClientCert);
   if (req.followRedirects) {
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     if (req.allowRedirectAuth) {
@@ -409,17 +487,9 @@ HttpClient::StreamId HttpClient::startStream(HttpRequest req, StreamDataCallback
     curl_easy_setopt(easy, CURLOPT_PASSWORD, stored.basicPassword.c_str());
   }
   // No CURLOPT_FAILONERROR: error responses stream their body and report status on close.
-  if (req.method == "POST") {
-    curl_easy_setopt(easy, CURLOPT_POST, 1L);
-  } else if (req.method != "GET") {
-    curl_easy_setopt(easy, CURLOPT_CUSTOMREQUEST, req.method.c_str());
-  }
+  applyMethodAndBody(easy, req.method, stored.body);
   if (stored.headers != nullptr) {
     curl_easy_setopt(easy, CURLOPT_HTTPHEADER, stored.headers);
-  }
-  if (!stored.body.empty()) {
-    curl_easy_setopt(easy, CURLOPT_POSTFIELDSIZE, static_cast<long>(stored.body.size()));
-    curl_easy_setopt(easy, CURLOPT_POSTFIELDS, stored.body.c_str());
   }
   curl_easy_setopt(easy, CURLOPT_ERRORBUFFER, stored.errorBuffer.data());
   curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, forwardStreamChunk);
@@ -540,7 +610,7 @@ void HttpClient::performMulti(const char* reason) {
     const float serviceGapMs = std::chrono::duration<float, std::milli>(now - m_lastServiceAt).count();
     if (serviceGapMs >= kCurlServiceGapWarnMs) {
       kLog.warn(
-          "http client was not serviced for {:.1f}ms before {} (downloads={} posts={} running={})", serviceGapMs,
+          "http client was not serviced for {:.1F}ms before {} (downloads={} posts={} running={})", serviceGapMs,
           reason, m_transfers.size(), m_postTransfers.size(), m_running
       );
     }
@@ -550,9 +620,9 @@ void HttpClient::performMulti(const char* reason) {
   curl_multi_perform(m_multi, &m_running);
   const float ms = elapsedSince(opStart);
   if (ms >= kSlowCurlOperationWarnMs) {
-    kLog.warn("curl_multi_perform took {:.1f}ms during {}", ms, reason);
+    kLog.warn("curl_multi_perform took {:.1F}ms during {}", ms, reason);
   } else if (ms >= kSlowCurlOperationDebugMs) {
-    kLog.debug("curl_multi_perform took {:.1f}ms during {}", ms, reason);
+    kLog.debug("curl_multi_perform took {:.1F}ms during {}", ms, reason);
   }
   m_lastServiceAt = std::chrono::steady_clock::now();
 }
@@ -565,15 +635,16 @@ void HttpClient::finishTransfer(CURL* easy, CURLcode result) {
     return;
   }
 
-  Transfer transfer = std::move(it->second);
-  m_transfers.erase(it);
-  m_activeByDest.erase(transfer.destKey);
-
   long responseCode = 0;
   curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &responseCode);
 
+  // Destroy the handle before the state it still points at (error buffer, write target).
   curl_multi_remove_handle(m_multi, easy);
   curl_easy_cleanup(easy);
+
+  Transfer transfer = std::move(it->second);
+  m_transfers.erase(it);
+  m_activeByDest.erase(transfer.destKey);
 
   if (transfer.file != nullptr) {
     std::fclose(transfer.file);
@@ -618,14 +689,14 @@ void HttpClient::finishPostTransfer(CURL* easy, CURLcode result) {
     return;
   }
 
-  PostTransfer post = std::move(it->second);
-  m_postTransfers.erase(it);
-
   long responseCode = 0;
   curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &responseCode);
 
   curl_multi_remove_handle(m_multi, easy);
   curl_easy_cleanup(easy);
+
+  PostTransfer post = std::move(it->second);
+  m_postTransfers.erase(it);
 
   if (post.headers != nullptr) {
     curl_slist_free_all(post.headers);
@@ -653,14 +724,19 @@ void HttpClient::finishRequestTransfer(CURL* easy, CURLcode result) {
     return;
   }
 
-  RequestTransfer transfer = std::move(it->second);
-  m_requestTransfers.erase(it);
-
   long responseCode = 0;
   curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &responseCode);
+  std::string effectiveUrl;
+  if (char* value = nullptr;
+      curl_easy_getinfo(easy, CURLINFO_EFFECTIVE_URL, &value) == CURLE_OK && value != nullptr && value[0] != '\0') {
+    effectiveUrl = value;
+  }
 
   curl_multi_remove_handle(m_multi, easy);
   curl_easy_cleanup(easy);
+
+  RequestTransfer transfer = std::move(it->second);
+  m_requestTransfers.erase(it);
 
   if (transfer.headers != nullptr) {
     curl_slist_free_all(transfer.headers);
@@ -668,13 +744,11 @@ void HttpClient::finishRequestTransfer(CURL* easy, CURLcode result) {
 
   HttpResponse response;
   response.transportOk = result == CURLE_OK;
+  response.timedOut = result == CURLE_OPERATION_TIMEDOUT;
   response.status = responseCode;
   response.body = std::move(transfer.response);
-  if (char* effectiveUrl = nullptr; curl_easy_getinfo(easy, CURLINFO_EFFECTIVE_URL, &effectiveUrl) == CURLE_OK
-      && effectiveUrl != nullptr
-      && effectiveUrl[0] != '\0') {
-    response.effectiveUrl = effectiveUrl;
-  }
+  response.headers = std::move(transfer.responseHeaders);
+  response.effectiveUrl = std::move(effectiveUrl);
   if (!response.transportOk) {
     const char* detail = transfer.errorBuffer[0] != '\0' ? transfer.errorBuffer.data() : curl_easy_strerror(result);
     kLog.warn(
@@ -696,15 +770,15 @@ void HttpClient::finishStreamTransfer(CURL* easy, CURLcode result) {
     return;
   }
 
-  StreamTransfer transfer = std::move(it->second);
-  m_streamTransfers.erase(it);
-  m_streamsById.erase(transfer.id);
-
   long responseCode = 0;
   curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &responseCode);
 
   curl_multi_remove_handle(m_multi, easy);
   curl_easy_cleanup(easy);
+
+  StreamTransfer transfer = std::move(it->second);
+  m_streamTransfers.erase(it);
+  m_streamsById.erase(transfer.id);
 
   if (transfer.headers != nullptr) {
     curl_slist_free_all(transfer.headers);

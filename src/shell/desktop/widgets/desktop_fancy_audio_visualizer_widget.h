@@ -1,7 +1,7 @@
 #pragma once
 
-#include "render/core/render_styles.h"
 #include "shell/desktop/desktop_widget.h"
+#include "shell/render/shell_render_styles.h"
 #include "ui/palette.h"
 
 #include <cstdint>
@@ -14,13 +14,13 @@ class DesktopFancyAudioVisualizerWidget : public DesktopWidget {
 public:
   struct Options {
     FancyAudioVisualizerMode mode = FancyAudioVisualizerMode::BarsRings;
-    float sensitivity = 1.5f;
-    float rotationSpeed = 0.5f;
-    float barWidth = 0.6f;
-    float ringOpacity = 0.8f;
-    float bloomIntensity = 0.5f;
-    float waveThickness = 1.0f;
-    float innerDiameter = 0.7f;
+    float sensitivity = 1.5F;
+    float rotationSpeed = 0.5F;
+    float barWidth = 0.6F;
+    float ringOpacity = 0.8F;
+    float bloomIntensity = 0.5F;
+    float waveThickness = 1.0F;
+    float innerDiameter = 0.7F;
     bool fadeWhenIdle = true;
     ColorSpec primaryColor = colorSpecFromRole(ColorRole::Primary);
     ColorSpec secondaryColor = colorSpecFromRole(ColorRole::Secondary);
@@ -35,7 +35,7 @@ public:
       const std::unordered_map<std::string, WidgetSettingValue>& allSettings, Renderer& renderer
   ) override;
   void setEditorPreview(bool enabled) noexcept override;
-  [[nodiscard]] bool needsFrameTick() const override;
+  bool needsFrameTick() const override;
   void onFrameTick(float deltaMs, Renderer& renderer) override;
 
 private:
@@ -46,8 +46,8 @@ private:
   void pullSpectrumValues(Renderer& renderer);
   void syncSpectrum(Renderer& renderer);
   void syncStyle();
-  [[nodiscard]] bool shouldBeVisible() const;
-  [[nodiscard]] bool shouldAnimateTime() const;
+  bool shouldBeVisible() const;
+  bool shouldAnimateTime() const;
   bool applyVisibility();
   void cancelVisibilityAnimation();
   void setVisibilityCollapsed(bool collapsed);
@@ -68,7 +68,7 @@ private:
 
   std::uint64_t m_listenerId = 0;
   FancyAudioVisualizer* m_visualizer = nullptr;
-  float m_shaderTime = 0.0f;
+  float m_shaderTime = 0.0F;
   bool m_pendingSpectrumUpdate = false;
   bool m_spectrumTextureInitialized = false;
   bool m_editorPreview = false;

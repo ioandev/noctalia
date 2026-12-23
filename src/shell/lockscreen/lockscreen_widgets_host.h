@@ -19,13 +19,21 @@ using LockscreenWidgetsSnapshot = LockscreenWidgetsConfig;
 class LockscreenWidgetsHost {
 public:
   LockscreenWidgetsHost() = default;
+  ~LockscreenWidgetsHost();
 
   void initialize(const DesktopWidgetServices& services);
   void show(const LockscreenWidgetsSnapshot& snapshot, LockScreen& lockScreen);
   void hide();
   void rebuild(const LockscreenWidgetsSnapshot& snapshot, LockScreen& lockScreen);
+  // Destroy and recreate every plugin-backed instance so its Luau runtime is re-seeded.
+  // Needed because plugin-level settings live outside the widget snapshot, so syncSurfaces()
+  // cannot see them change.
+  void reloadPluginWidgets(LockScreen& lockScreen);
   void onOutputChange(LockScreen& lockScreen);
+  void detachSurface(LockSurface& surface);
   void onSecondTick();
+  // True when a live widget renders a value that changes every second.
+  bool wantsSecondTicks() const;
   void prepareFrame(LockSurface& surface, bool needsUpdate, bool needsLayout);
 
 private:
@@ -35,8 +43,8 @@ private:
     AnimationManager animations;
     Node* transformNode = nullptr;
     std::unique_ptr<DesktopWidget> widget;
-    float intrinsicWidth = 0.0f;
-    float intrinsicHeight = 0.0f;
+    float intrinsicWidth = 0.0F;
+    float intrinsicHeight = 0.0F;
   };
 
   void syncSurfaces(LockScreen& lockScreen);
@@ -44,8 +52,8 @@ private:
   void attachToSurface(WidgetInstance& instance);
   void detachFromSurface(WidgetInstance& instance);
   void syncSurfaceFrameTick(LockSurface* surface);
-  [[nodiscard]] WidgetInstance* findInstance(const std::string& id);
-  [[nodiscard]] LockSurface* findSurfaceForOutput(LockScreen& lockScreen, const std::string& outputKey) const;
+  WidgetInstance* findInstance(const std::string& id);
+  LockSurface* findSurfaceForOutput(LockScreen& lockScreen, const std::string& outputKey) const;
 
   WaylandConnection* m_wayland = nullptr;
   ConfigService* m_config = nullptr;

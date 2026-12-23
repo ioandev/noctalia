@@ -1,13 +1,14 @@
 #pragma once
 
 #include "config/config_types.h"
-#include "core/files/file_watcher.h"
 #include "core/timer_manager.h"
+#include "scripting/plugin_script_watcher.h"
 #include "scripting/script_runtime.h"
 #include "shell/control_center/shortcut_registry.h"
 
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -22,35 +23,41 @@ namespace scripting {
 
 // A control-center shortcut backed by a plugin's [[shortcut]] entry. The native
 // Shortcut interface is polled, so the latest label/icon/active/enabled patch is
-// cached and a redraw is kicked when it changes. Lives for the panel's open span
-// (created in HomeTab::create, destroyed on close), so its runtime restarts each
-// time the control center is opened.
+// cached and a redraw is kicked when it changes. Instances are reused across
+// Control Center open/close (HomeTab keeps them); timers and the source file
+// watch are suspended while the panel is closed. Reopen reloads the script if
+// the source file changed while closed.
 class PluginShortcut : public Shortcut {
 public:
   explicit PluginShortcut(scripting::PluginRuntimeContext context);
   ~PluginShortcut() override;
 
-  [[nodiscard]] std::string_view id() const override { return m_entryId; }
-  [[nodiscard]] std::string defaultLabel() const override { return m_label.empty() ? m_entryId : m_label; }
-  [[nodiscard]] std::string displayLabel() const override { return m_label.empty() ? m_entryId : m_label; }
-  [[nodiscard]] std::string_view iconOn() const override { return m_iconOn; }
-  [[nodiscard]] std::string_view iconOff() const override { return m_iconOff; }
-  [[nodiscard]] bool isToggle() const override { return true; }
-  [[nodiscard]] bool enabled() const override { return m_enabled; }
-  [[nodiscard]] bool active() const override { return m_active; }
+  std::string_view id() const override { return m_entryId; }
+  std::string defaultLabel() const override { return m_label.empty() ? m_entryId : m_label; }
+  std::string displayLabel() const override { return m_label.empty() ? m_entryId : m_label; }
+  std::string_view iconOn() const override { return m_iconOn; }
+  std::string_view iconOff() const override { return m_iconOff; }
+  bool isToggle() const override { return true; }
+  bool enabled() const override { return m_enabled; }
+  bool active() const override { return m_active; }
   void onClick() override;
   void onRightClick() override;
+  void onPanelClose() override;
+  void onPanelOpen() override;
 
 private:
   void start();
   void setupScriptWatch();
   void teardownScriptWatch();
-  void reloadScript();
+  void reloadScript(bool notifyUser = true);
+  void recordLoadedSourceMtime();
+  void recordLoadedModuleMtimes(std::span<const std::filesystem::path> paths);
+  bool sourceChangedSinceLoad() const;
   void resetPresentation();
   void handleResult(const scripting::ScriptResult& result);
   void armTimer();
-  [[nodiscard]] scripting::ScriptSnapshot makeScriptSnapshot() const;
-  [[nodiscard]] std::string focusedOutputName() const;
+  scripting::ScriptSnapshot makeScriptSnapshot() const;
+  std::string focusedOutputName() const;
 
   std::string m_entryId;
   std::filesystem::path m_sourcePath;
@@ -63,7 +70,7 @@ private:
   CompositorPlatform* m_platform = nullptr;
   std::shared_ptr<scripting::ScriptRuntime> m_runtime;
   scripting::ScriptRuntime::SubscriberId m_subscription = 0;
-  FileWatcher::WatchId m_watchId = 0;
+  scripting::PluginScriptWatcher m_scriptWatcher;
   std::string m_label;
   std::string m_iconOn = "circle";
   std::string m_iconOff = "circle";
@@ -71,5 +78,7 @@ private:
   bool m_enabled = true;
   Timer m_updateTimer;
   int m_updateIntervalMs = 1000;
+  std::filesystem::file_time_type m_loadedSourceMtime;
+  std::unordered_map<std::filesystem::path, std::filesystem::file_time_type> m_loadedModuleMtimes;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };

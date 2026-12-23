@@ -4,7 +4,7 @@
       "disconnected": "Vingerafdruksensor niet aangesloten",
       "error": "Fout bij vingerafdrukverificatie",
       "no-match": "Vingerafdruk komt niet overeen",
-      "not-centered": "Centreer je vinger op de sensor en probeer opniew",
+      "not-centered": "Centreer je vinger op de sensor en probeer het opnieuw",
       "present": "Vingerafdruk aan het lezen...",
       "ready": "Plaats je vinger op de sensor",
       "remove-and-retry": "Haal je vinger weg en probeer opnieuw",
@@ -20,6 +20,7 @@
     "polkit": {
       "authenticate": "Authenticeer",
       "authenticating": "Authenticeren",
+      "authentication-failed": "Authenticatie is mislukt",
       "default-message": "Authenticatie vereist",
       "invalid-password": "Ongeldig wachtwoord",
       "password-placeholder": "Wachtwoord",
@@ -27,6 +28,35 @@
     }
   },
   "bar": {
+    "annotate": {
+      "backdrop": "Context",
+      "backdrop-angle": "Hoek",
+      "backdrop-enabled": "Context",
+      "backdrop-gradient": "Gradient",
+      "backdrop-padding": "Opvulling",
+      "backdrop-radius": "Hoeken",
+      "backdrop-shadow": "Schaduw",
+      "backdrop-shadow-blur": "Vervaging",
+      "backdrop-shadow-offset-x": "Verschuiving X",
+      "backdrop-shadow-offset-y": "Verschuiving Y",
+      "backdrop-shadow-opacity": "Dekking",
+      "capture": "Opnieuw opnemen",
+      "capture-new-region": "Nieuwe regio opnemen(Ctrl+R) · huidige bewerking ongedaan maken",
+      "capture-window": "Gefocused venster opnemen toen de editor werd geopend (Ctrl+W)  · huidige bewerking ongedaan maken",
+      "close": "Editor afsluiten",
+      "color-black": "Zwart (8)",
+      "color-blue": "Blauw (4)",
+      "color-green": "Groen (3)",
+      "color-orange": "Oranje (5)",
+      "color-purple": "Paars (6)",
+      "color-red": "Rood (1)",
+      "color-white": "Wit (7)",
+      "color-yellow": "Geel (2)",
+      "copy": "Copieer de genoteerde afbeelding (Ctrl+C)",
+      "cursor": "Toon de pointer met de opgenomen scherm (p)",
+      "cursor-capture-failed": "Muisaanwijzer-shaakelaar niet beschikbaar: de compositor kon geen afzonderlijke muisaanwijzer afbeelding leveren",
+      "cursor-live": "Bevries eerst het scherm om de vastgelegde muisaanwijzer (Z) te wijzigen"
+    },
     "screenshot": {
       "choose-display": "Kies display",
       "fullscreen": "Volledig scherm",
@@ -51,7 +81,7 @@
         "scroll-short": "S"
       },
       "media": {
-        "nothing-playing": "Niets aan het afspelen",
+        "nothing-playing": "Niets speelt af",
         "playing": "Afspelen"
       },
       "network": {
@@ -73,6 +103,7 @@
         "signal": "Signaal",
         "upload": "Upload",
         "vpn": "VPN",
+        "wan-ip": "WAN IP",
         "wifi": "WiFi",
         "wired": "Bedraad",
         "yes": "Ja"
@@ -88,8 +119,13 @@
       },
       "sysmon": {
         "cpu": "CPU",
+        "cpu-freq": "CPU Freq",
         "cpu-temp": "CPU Temp",
         "disk": "Schijf",
+        "disk-free": "Schijfruimte beschikbaar",
+        "disk-free-pct": "Schijfruimte beschikbaar %",
+        "disk-used": "Schijfruimte in gebruik",
+        "disk-used-pct": "Schijfruimte in gebruik %",
         "download": "Download",
         "gpu-temp": "GPU Temp",
         "gpu-usage": "GPU Gebruik",
@@ -109,7 +145,16 @@
         "error": "Weer fout",
         "loading": "Weer...",
         "no-location": "Geen locatie",
-        "off": "Weer uit"
+        "off": "Weer uit",
+        "tooltip": {
+          "high": "Hoog",
+          "low": "Laag",
+          "sunrise": "Zonsopgang",
+          "sunset": "Zonsondergang",
+          "temperature": "Temperatuur",
+          "uv": "UV Index",
+          "wind": "Wind"
+        }
       }
     }
   },
@@ -179,6 +224,7 @@
     },
     "bluetooth": {
       "accept": "Accepteren",
+      "address": "Adres",
       "auto-reconnect": "Automatisch opnieuw verbinden",
       "bluetooth": "Bluetooth",
       "enter-code": "Voer code in",
@@ -234,7 +280,6 @@
       "uptime": "Uptime - {uptime}",
       "weather": {
         "data-unavailable": "Weergegevens niet beschikbaar.",
-        "disabled": "Weer is uitgeschakeld in de configuratie.",
         "fetching": "Weersvoorspelling ophalen..."
       }
     },
@@ -245,6 +290,7 @@
       "start-playback": "Start afspelen in een MPRIS-app"
     },
     "network": {
+      "available": "Beschikbaar",
       "connect": "Verbinden",
       "current-connection": "Huidige verbinding",
       "external-ip": "WAN {ip}",
@@ -253,6 +299,7 @@
       "password": "Wachtwoord",
       "password-prompt": "Voer wachtwoord in",
       "password-prompt-for": "Voer wachtwoord in voor {ssid}",
+      "saved": "Opgeslagen",
       "unavailable-detail": "Installeer en schakel NetworkManager in om vanaf hier netwerken te beheren.",
       "unavailable-title": "NetworkManager niet beschikbaar",
       "vpns": "VPN's",
@@ -289,6 +336,7 @@
       "unknown-device": "Onbekend apparaat"
     },
     "screen-time": {
+      "back": "Terug",
       "disabled": "Schermtijdregistratie staat uit. Schakel dit in bij Instellingen om het gebruik per app vast te leggen.",
       "empty": "Nog geen app-gebruik geregistreerd. Focus op een venster om te beginnen met registreren.",
       "hour-0": "00:00",
@@ -317,7 +365,7 @@
       "mic-mute": "Microfoon",
       "nightlight": "Nachtlicht",
       "nightlight-states": {
-        "forced": "Altijd aan",
+        "forced": "Altijd Aan",
         "off": "Nachtlicht",
         "scheduled-day": "Gepland",
         "scheduled-night": "Actief"
@@ -469,6 +517,7 @@
         "label": "Label",
         "layout": "Indeling",
         "mirrored": "Gespiegeld",
+        "network-speed-unit-auto": "Auto",
         "opacity": "Transparantie",
         "primary-color": "Primaire kleur",
         "reset-defaults": "Terugzetten naar standaardinstellingen",
@@ -477,15 +526,22 @@
         "secondary-color": "Secundaire kleur",
         "sensitivity": "Gevoeligheid",
         "shadow": "Schaduw",
+        "show-keyboard-layout": "Toetsenbordindeling",
         "show-label": "Label tonen",
         "show-login-button": "Inlog knop",
+        "show-media": "Media",
+        "show-password-hint": "Wachtwoordhint",
+        "show-weather": "Weer",
+        "show-week-numbers": "Toon weeknummers",
         "show-when-idle": "Tonen bij inactiviteit",
         "stat": "Statistiek",
+        "stat-cpu-freq": "CPU Freq",
         "stat-cpu-temp": "CPU-temp",
         "stat-cpu-usage": "CPU-gebruik",
         "stat-gpu-temp": "GPU-temp",
         "stat-gpu-usage": "GPU-gebruik",
         "stat-gpu-vram": "GPU-VRAM",
+        "stat-gpu-vram-used": "GPU VRAM Gebruikt",
         "stat-net-rx": "Net Rx",
         "stat-net-tx": "Net Tx",
         "stat-none": "Geen",
@@ -495,6 +551,8 @@
         "title": "Titel",
         "variant": "Stijl",
         "variant-default": "Standaard",
+        "variant-primary": "Primair",
+        "variant-secondary": "Secundair",
         "vertical": "Verticaal",
         "visualization-mode": "Modus",
         "visualization-mode-all": "Alle",
@@ -506,10 +564,6 @@
         "wave-thickness": "Golfdikte",
         "widget-section": "Widget"
       },
-      "state": {
-        "grid-off": "Raster uit",
-        "grid-on": "Raster aan"
-      },
       "title": "Bureaubladwidgets",
       "types": {
         "audio-visualizer": "Audiovisualisatie",
@@ -520,11 +574,15 @@
         "media-player": "Mediaspeler",
         "sticker": "Sticker",
         "system-monitor": "Systeemmonitor",
+        "volume": "Volume",
         "weather": "Weer"
       }
     },
     "media": {
       "nothing-playing": "Niets speelt af"
+    },
+    "volume": {
+      "mic": "Mic"
     },
     "weather": {
       "error": "Fout",
@@ -575,11 +633,18 @@
     "context-menu": {
       "open": "Openen",
       "pin-to-dock": "Vastmaken aan dock",
-      "unpin-from-dock": "Losmaken van dock"
+      "unpin-from-dock": "Ontkoppel van dock"
     },
     "empty": {
       "no-results": "Geen resultaten gevonden",
       "type-to-search": "Typ om te zoeken..."
+    },
+    "origins": {
+      "appimage": "AppImage",
+      "flatpak": "Flatpak",
+      "nix": "Nix",
+      "snap": "Snap",
+      "system": "Systeem"
     },
     "providers": {
       "applications": {
@@ -669,6 +734,7 @@
       "lockscreen-widgets-editor-enabled": "Widget-editor voor vergrendelscherm staat aan. Rangschik de widgets op de voorvertoning-overlay en vergrendel vervolgens de sessie om de indeling te controleren.",
       "mpris-disabled": "MPRIS uitgeschakeld",
       "polkit-agent": "Polkit Agent",
+      "screen-time-reset": "Schermtijd",
       "session-bus-unavailable": "Sessiebus niet beschikbaar",
       "wallpaper-palette-export": "Aangepast palet",
       "wallpaper-palette-export-success": "\"{name}\" opgeslagen en paletbron gewijzigd naar aangepast."
@@ -716,8 +782,8 @@
         "health": "Gezondheid",
         "rate": "Vermogen",
         "status": "Status",
-        "time-left": "Tijd resterend",
-        "time-to-full": "Tijd tot vol",
+        "time-left": "Tijd Resterend",
+        "time-to-full": "Tijd tot Vol",
         "unknown-device": "Onbekend Apparaat"
       }
     },
@@ -829,7 +895,7 @@
         "rename-save": "Opslaan"
       },
       "widget": {
-        "add": "Widget toevoegen",
+        "add": "Widget Toevoegen",
         "detail": {
           "custom": "aangepaste widget"
         },
@@ -863,7 +929,7 @@
         },
         "inspector": {
           "add-instance-title": "Nieuwe benoemde {widget}-widget toevoegen aan {lane}",
-          "add-title": "Widget toevoegen aan {lane}",
+          "add-title": "Widget Toevoegen aan {lane}",
           "move-to-lane": "Verplaatsen naar {lane}"
         },
         "instance": {
@@ -886,7 +952,6 @@
         },
         "picker": {
           "empty": "Geen widgets gevonden",
-          "instance-description": "Benoemde widget voor type \"{type}\"",
           "instance-toggle": "Benoemde widget",
           "placeholder": "Widgets zoeken..."
         },
@@ -898,9 +963,6 @@
         "settings": {
           "empty": "Geen instellingen komen overeen met de huidige filters.",
           "groups": {
-            "grouping": "Groepering",
-            "presentation": "Presentatie",
-            "runtime": "Runtime",
             "widget": "Widget"
           }
         }
@@ -941,7 +1003,7 @@
     },
     "idle": {
       "behavior": {
-        "add": "Gedrag toevoegen",
+        "add": "Gedrag Toevoegen",
         "command-label": "Opdracht bij inactiviteit",
         "command-placeholder": "notify-send \"Inactief\"",
         "kind": {
@@ -955,7 +1017,6 @@
         "name-label": "Naam",
         "name-placeholder": "inactiviteit-gedrag",
         "resume-command-label": "Hervattingsopdracht",
-        "resume-command-placeholder": "",
         "summary": "{name} · {seconds}s",
         "summary-disabled-timeout": "{name} · time-out uitgeschakeld",
         "timeout-label": "Time-out in seconden",
@@ -977,7 +1038,6 @@
         "behavior": "Gedrag",
         "brightness": "Helderheid",
         "built-in": "Ingebouwd",
-        "calendar": "Agenda",
         "capsules": "Capsules",
         "clipboard": "Klembord",
         "community": "Community",
@@ -1054,8 +1114,10 @@
     },
     "notifications": {
       "filter": {
+        "bypass-dnd": "Omzeil niet storen",
         "flag": {
           "history": "geschiedenis",
+          "permanent": "permanent",
           "sound": "geluid"
         },
         "play-sound": "Speel geluid",
@@ -1200,18 +1262,20 @@
     "plugins": {
       "plugins": {
         "configure": "Configureren",
+        "delete": "Verwijder",
         "deprecated": "verouderd",
         "empty": "Er zijn geen plugins gevonden. Voeg een bron toe of controleer je netwerk.",
-        "loading": "Plugins laden...",
-        "refreshing": "Plugins herladen...",
-        "title": "Plugins"
+        "held-back": "Oudere versie",
+        "remove": "Verwijder plugin",
+        "title": "Plugins",
+        "update-available": "Update alles"
       },
       "settings": {
         "empty": "Geen instellingen beschikbaar."
       },
       "sources": {
-        "add": "Voeg bron toe",
-        "add-title": "Voeg plugin bron toe",
+        "add": "Voeg Bron toe",
+        "add-title": "Voeg Plugin Bron toe",
         "edit": "Bron bewerken",
         "edit-title": "Plugin bron bewerken",
         "empty": "Geen bronnen geconfigureerd",
@@ -1233,7 +1297,7 @@
         "remove": "Verwijder bron",
         "save": "Opslaan",
         "title": "Bronnen",
-        "update": "Update"
+        "update": "Update bron"
       }
     },
     "schema": {
@@ -1296,7 +1360,7 @@
           "label": "Paletbron"
         },
         "theme-mode": {
-          "description": "Kies donkere, lichte of automatische modus op basis van het tijdstip van de dag",
+          "description": "Kies donker, licht of automatische modus op basis van het tijdstip van de dag",
           "label": "Themamodus"
         },
         "ui-scale": {
@@ -1549,10 +1613,6 @@
         "main-axis-padding": {
           "description": "Binnenste opvulling langs de hoofdas van het dock (tussen iconen en de korte uiteinden van de capsule)"
         },
-        "monitors": {
-          "description": "Kies welke monitoren het dock tonen; laat leeg voor alle; actieve-monitorfiltering is van toepassing binnen deze monitoren",
-          "label": "Monitoren"
-        },
         "pinned-apps": {
           "description": "Desktopbestand-ID's van applicaties die aan het dock zijn vastgemaakt",
           "label": "Vastgemaakte apps"
@@ -1790,7 +1850,7 @@
       },
       "panels": {
         "borders": {
-          "description": "Teken een omtrek op panelen en sectiekaarten binnen panelen",
+          "description": "Teken een omtrek op zwevende panelen",
           "label": "Randen"
         },
         "control-center-sidebar": {
@@ -1892,12 +1952,11 @@
         },
         "calendar-add": {
           "button": "Account toevoegen",
-          "description": "Voeg iCloud-, CalDAV- of Google-accounts toe",
+          "description": "Voeg iCloud, CalDAV, Google accounts of ICS URL toe",
           "label": "Agenda-accounts"
         },
         "calendar-edit": {
-          "button": "Bewerken",
-          "description": "Werk dit agenda-account bij"
+          "button": "Bewerken"
         },
         "calendar-refresh-interval": {
           "description": "Hoe vaak agenda-evenementen moeten worden gesynchroniseerd (minuten)",
@@ -2119,10 +2178,6 @@
         "launch-apps-as-systemd-services": {
           "description": "Start applicaties in aparte systemd-diensten zodat ze Noctalia's cgroup niet delen",
           "label": "Apps starten als systemd-diensten"
-        },
-        "middle-click-opens-widget-settings": {
-          "description": "Open de instellingen van een balkwidget vanaf de balk met een middelklik",
-          "label": "Middelklik opent widgetinstellingen"
         },
         "niri-overview-type-to-launch": {
           "description": "Open Start wanneer je typt in het Niri-overzicht; gebruikt een klein toetsenbordfocusgebied terwijl het overzicht open is",
@@ -2382,7 +2437,7 @@
       }
     },
     "session-actions": {
-      "add": "Actie toevoegen",
+      "add": "Actie Toevoegen",
       "clear-glyph": "Wissen",
       "command-label": "Shell-commando",
       "command-placeholder": "Optioneel bash-commando, laat leeg voor ingebouwd gedrag",
@@ -2418,7 +2473,6 @@
         "always": "Altijd",
         "cpu-temp": "CPU-temperatuur",
         "cpu-usage": "CPU-gebruik",
-        "disk-percent": "Schijfpercentage",
         "full": "Volledig",
         "gauge": "Gauge",
         "glyph": "Symbool",
@@ -2440,8 +2494,6 @@
         "output": "Uitvoer",
         "ram-percent": "RAM-percentage",
         "ram-used": "RAM-gebruikt",
-        "screenshot-primary-fullscreen": "Volledig scherm",
-        "screenshot-primary-region": "Regio",
         "shared": "Gedeeld",
         "short": "Kort",
         "swap-percent": "Wisselgeheugenpercentage",
@@ -2449,7 +2501,7 @@
         "text-only": "Alleen tekst",
         "workspace-label-centered": "Gecentreerd",
         "workspace-label-corner": "Hoek",
-        "workspace-label-inside": "Binnen de pill"
+        "workspace-label-inside": "Binnen de Pill"
       },
       "settings": {
         "active-color": {
@@ -2521,26 +2573,14 @@
           "description": "Tweede kleurovergang in de visualizer",
           "label": "Kleur Twee"
         },
-        "command": {
-          "description": "Shell-commando uitgevoerd bij linksklikken op deze knop",
-          "label": "Linksklikcommando"
-        },
         "custom-image": {
           "description": "Pad naar een aangepaste afbeelding. Laat leeg om een icoon te gebruiken.",
-          "dialog-title": "Selecteer aangepaste afbeelding",
+          "dialog-title": "Kies een afbeelding naar keuze",
           "label": "Aangepaste afbeelding"
         },
         "custom-image-colorize": {
           "description": "Kleur de aangepaste afbeelding in met de kleurinstelling van het widget-icoon",
           "label": "Aangepaste afbeelding inkleuren"
-        },
-        "custom-labels": {
-          "description": "Koppel namen van toetsenbordindelingen aan aangepaste labels",
-          "label": "Aangepaste labels"
-        },
-        "cycle-command": {
-          "description": "Commando uitgevoerd bij het doorlopen van toetsenbordindelingen",
-          "label": "Doorloopcommando"
         },
         "detached-panel": {
           "description": "Open de lade als een zwevend paneel met een eigen achtergrond in plaats van samen te voegen met de balk",
@@ -2687,15 +2727,11 @@
         "max-label-chars": {
           "description": "Maximaal aantal tekens voor werkruimtenamen",
           "label": "Maximaal aantal tekens voor label",
-          "workspaces-description": "Maximaal aantal tekens voor werkruimtenaamlabels"
+          "workspaces-description": "Maximaal aantal tekens voor niet-numerieke werkruimtelabels"
         },
         "max-length": {
           "description": "Maximale widgetlengte in pixels",
           "label": "Maximale lengte"
-        },
-        "middle-command": {
-          "description": "Shell-commando uitgevoerd bij middelklikken op deze knop. Indien ingesteld, opent een middelklik dit commando in plaats van de widgetinstellingen.",
-          "label": "Middelklikcommando"
         },
         "min-length": {
           "description": "Minimale widgetlengte in pixels",
@@ -2730,14 +2766,6 @@
           "description": "ID’s van items in het systeemvak die zichtbaar blijven in de balk wanneer het ladevenster is geopend",
           "label": "Vastgemaakte items"
         },
-        "primary-click": {
-          "description": "Actie uitgevoerd bij linksklikken op de balkknop",
-          "label": "Primaire klik"
-        },
-        "right-command": {
-          "description": "Shell-commando uitgevoerd bij rechtsklikken op deze knop",
-          "label": "Rechtsklikcommando"
-        },
         "scale": {
           "description": "Schaal deze widget ten opzichte van de balkinhoudschaal",
           "label": "Schaal"
@@ -2750,24 +2778,12 @@
           "description": "Pad naar het lua-script",
           "label": "Script"
         },
-        "scroll-down-command": {
-          "description": "Shell-commando uitgevoerd bij omlaag scrollen over deze knop",
-          "label": "Commando bij omlaag scrollen"
-        },
-        "scroll-step": {
-          "description": "Percentage verandering toegepast bij elke stap van het muiswiel",
-          "label": "Scroll-stap"
-        },
-        "scroll-up-command": {
-          "description": "Shell-commando uitgevoerd bij omhoog scrollen over deze knop",
-          "label": "Commando bij omhoog scrollen"
-        },
         "show-active-indicator": {
           "description": "Toon een kleine stip onder het icoon van het actieve venster op de taakbalk.",
           "label": "Actief venster-indicator"
         },
         "show-all-outputs": {
-          "description": "Toon vensters van elk scherm op deze widget.",
+          "description": "Toon vensters van alle schermen in deze widget",
           "label": "Toon alle monitoren"
         },
         "show-caps-lock": {
@@ -2781,10 +2797,6 @@
         "show-empty-label": {
           "description": "Toon tijdelijke tekst wanneer er geen venster is geselecteerd, in plaats van de widget te verbergen",
           "label": "Lege label weergeven"
-        },
-        "show-icon": {
-          "description": "Toon het icoon van deze widget",
-          "label": "Toon icoon"
         },
         "show-label": {
           "description": "Toon tekst naast het icoon",
@@ -2898,7 +2910,6 @@
     "window": {
       "export-config": "Configuratie exporteren…",
       "export-config-saved": "Configuratie-export opgeslagen.",
-      "filter-modified": "Gewijzigd",
       "native-title": "Noctalia Instellingen",
       "no-results": "Geen instellingen gevonden",
       "no-results-hint": "Probeer een andere instellingsnaam of configuratiesleutel.",

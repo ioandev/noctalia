@@ -2,7 +2,7 @@
 
 #include "config/config_types.h"
 #include "shell/frame/frame_geometry.h"
-#include "wayland/layer_surface.h"
+#include "shell/wayland/layer_surface.h"
 
 #include <cstdint>
 #include <functional>

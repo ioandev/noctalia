@@ -1,19 +1,24 @@
 #include "system/gamma_service.h"
 
 #include "core/log.h"
+#include "ipc/ipc_arg_parse.h"
 #include "ipc/ipc_service.h"
+#include "shell/wayland/shell_globals.h"
 #include "system/day_night_schedule.h"
 #include "wayland/wayland_connection.h"
 #include "wlr-gamma-control-unstable-v1-client-protocol.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <sys/mman.h>
+#include <system_error>
 #include <unistd.h>
 
 namespace {
@@ -46,7 +51,8 @@ namespace {
 
 } // namespace
 
-GammaService::GammaService(WaylandConnection& wayland) : m_wayland(wayland) {}
+GammaService::GammaService(WaylandConnection& wayland)
+    : m_wayland(wayland), m_shellGlobals(wayland.extension<ShellGlobals>()) {}
 
 GammaService::~GammaService() { restoreAll(); }
 
@@ -54,10 +60,26 @@ void GammaService::setChangeCallback(ChangeCallback callback) { m_changeCallback
 
 void GammaService::setStateFeedbackCallback(StateFeedbackCallback callback) { m_stateFeedback = std::move(callback); }
 
+void GammaService::setStateSnapshotCallback(StateSnapshotCallback callback) { m_stateSnapshot = std::move(callback); }
+
 void GammaService::notifyStateFeedback() {
   if (m_stateFeedback) {
     m_stateFeedback();
   }
+}
+
+void GammaService::notifyStateSnapshot() {
+  if (m_stateSnapshot) {
+    m_stateSnapshot();
+  }
+}
+
+int GammaService::dayTemperature() const {
+  return std::clamp(m_config.dayTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
+}
+
+int GammaService::nightTemperature() const {
+  return std::clamp(m_config.nightTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
 }
 
 void GammaService::reload(const NightLightConfig& config, const LocationConfig& location) {
@@ -67,6 +89,9 @@ void GammaService::reload(const NightLightConfig& config, const LocationConfig& 
   if (config.force != m_config.force) {
     m_forceOverride.reset();
   }
+  if (config.enabled != m_config.enabled || config.force != m_config.force) {
+    m_temperatureOverride.reset();
+  }
   m_config = config;
   m_location = location;
   apply();
@@ -74,11 +99,21 @@ void GammaService::reload(const NightLightConfig& config, const LocationConfig& 
 
 void GammaService::setEnabled(bool enabled) {
   m_enabledOverride = enabled;
+  m_temperatureOverride.reset();
   apply();
   notifyStateFeedback();
 }
 
-void GammaService::toggleEnabled() { setEnabled(!enabled()); }
+void GammaService::toggleEnabled() {
+  // Toggling out of the forced state lands on scheduled-on rather than off, so the force override
+  // stays reachable in both directions.
+  if (effectiveForce()) {
+    m_forceOverride.reset();
+    setEnabled(true);
+    return;
+  }
+  setEnabled(!enabled());
+}
 
 void GammaService::setLocationResolving(bool resolving) {
   if (m_locationResolving == resolving) {
@@ -105,16 +140,26 @@ void GammaService::setResolvedCoordinates(std::optional<double> latitude, std::o
 
 void GammaService::setForceEnabled(bool enabled) {
   m_forceOverride = enabled;
+  m_temperatureOverride.reset();
   apply();
   notifyStateFeedback();
 }
 
 void GammaService::toggleForceEnabled() { setForceEnabled(!forceEnabled()); }
 
-void GammaService::clearForceOverride() {
-  m_forceOverride.reset();
-  apply();
-  notifyStateFeedback();
+void GammaService::setTemperatureOverride(std::optional<int> kelvin, std::optional<std::uint64_t> owner) {
+  if (kelvin.has_value()) {
+    kelvin = std::clamp(*kelvin, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
+  }
+  if (m_temperatureOverride.set(kelvin, owner)) {
+    apply();
+  }
+}
+
+void GammaService::releaseTemperatureOverride(std::uint64_t owner) {
+  if (m_temperatureOverride.release(owner)) {
+    apply();
+  }
 }
 
 bool GammaService::enabled() const { return effectiveConfiguredEnabled(); }
@@ -125,10 +170,13 @@ bool GammaService::active() const {
   if (!effectiveEnabled()) {
     return false;
   }
+  if (const auto kelvin = m_temperatureOverride.kelvin()) {
+    return *kelvin != dayTemperature();
+  }
   if (effectiveForce()) {
     return true;
   }
-  return isNightPhase();
+  return nightPhase();
 }
 
 void GammaService::onOutputsChanged() {
@@ -166,7 +214,7 @@ void GammaService::scheduleManualTimer() {
   kLog.debug(
       "manual schedule: next phase boundary in {}s, recheck in {}s", boundaryDelay.count() / 1000, delay.count() / 1000
   );
-  m_scheduleTimer.start(delay, [this, boundaryTimer = delay == boundaryDelay]() {
+  m_scheduleTimer.start(delay, [this, boundaryTimer = delay == boundaryDelay] {
     if (boundaryTimer) {
       kLog.info("manual schedule: phase boundary reached");
     }
@@ -182,7 +230,7 @@ void GammaService::scheduleGeoTimer() {
   kLog.debug(
       "geo schedule: next phase boundary in {}s, recheck in {}s", boundaryDelay.count() / 1000, delay.count() / 1000
   );
-  m_scheduleTimer.start(delay, [this, boundaryTimer = delay == boundaryDelay]() {
+  m_scheduleTimer.start(delay, [this, boundaryTimer = delay == boundaryDelay] {
     if (boundaryTimer) {
       kLog.info("geo schedule: phase boundary reached");
     }
@@ -190,7 +238,7 @@ void GammaService::scheduleGeoTimer() {
   });
 }
 
-bool GammaService::isNightPhase() const {
+bool GammaService::nightPhase() const {
   return day_night_schedule::evaluate(m_location, m_resolvedLatitude, m_resolvedLongitude).night;
 }
 
@@ -248,7 +296,7 @@ void GammaService::onGammaFailed(void* data, zwlr_gamma_control_v1* /*ctrl*/) {
 }
 
 void GammaService::syncOutputs() {
-  if (!m_wayland.hasGammaControl()) {
+  if (m_shellGlobals.gammaControlManager() == nullptr) {
     return;
   }
 
@@ -281,7 +329,7 @@ void GammaService::syncOutputs() {
       continue;
     }
 
-    auto* ctrl = zwlr_gamma_control_manager_v1_get_gamma_control(m_wayland.gammaControlManager(), wo.output);
+    auto* ctrl = zwlr_gamma_control_manager_v1_get_gamma_control(m_shellGlobals.gammaControlManager(), wo.output);
     auto& og = m_outputs.emplace_back(
         OutputGamma{
             .wlOutput = wo.output,
@@ -345,8 +393,8 @@ void GammaService::applyGammaToAll(int kelvin) {
     return;
   }
 
-  // A roundtrip costs whatever the compositor takes to answer a client at all — often a frame,
-  // since clients are dispatched once per frame. So time an empty roundtrip first (baseline), then
+  // A roundtrip costs whatever the compositor takes to answer a client at all (often a frame,
+  // since clients are dispatched once per frame). So time an empty roundtrip first (baseline), then
   // the gamma one. The marginal cost of set_gamma is the difference; the baseline alone is not it.
   const auto baselineStart = std::chrono::steady_clock::now();
   wl_display_roundtrip(m_wayland.display());
@@ -365,8 +413,8 @@ void GammaService::applyGammaToAll(int kelvin) {
   const double baselineMs = ms(baselineStart, baselineEnd);
   const double gammaMs = ms(submitEnd, done);
   kLog.info(
-      "profile: {}K (step {:+}K) outputs={} submit={:.2f}ms baseline-roundtrip={:.2f}ms gamma-roundtrip={:.2f}ms "
-      "marginal={:+.2f}ms",
+      "profile: {}K (step {:+}K) outputs={} submit={:.2F}ms baseline-roundtrip={:.2F}ms gamma-roundtrip={:.2F}ms "
+      "marginal={:+.2F}ms",
       kelvin, deltaKelvin, m_outputs.size(), ms(baselineEnd, submitEnd), baselineMs, gammaMs, gammaMs - baselineMs
   );
 }
@@ -377,6 +425,7 @@ void GammaService::restoreAll() {
     destroyOutputGamma(og);
   }
   m_outputs.clear();
+  m_transitioning = false;
   m_currentKelvin = -1;
   m_targetKelvin = -1;
 }
@@ -398,11 +447,7 @@ void GammaService::applyTarget(int kelvin) {
 // cannot see, and a large one does not step visibly. The floor bounds the rate on huge swings; the
 // ceiling keeps a tiny swing from crossing its whole range in one jump.
 std::chrono::milliseconds GammaService::transitionTickInterval() const {
-  const int dayTemp =
-      std::clamp(m_config.dayTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
-  const int nightTemp =
-      std::clamp(m_config.nightTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
-  const int swing = std::max(1, dayTemp - nightTemp);
+  const int swing = std::max(1, dayTemperature() - nightTemperature());
 
   const auto ramp = std::chrono::duration_cast<std::chrono::milliseconds>(kRampDuration);
   const int uploads = std::max(1, swing / kTargetStepKelvin);
@@ -420,7 +465,7 @@ void GammaService::ensureTick() {
           interval.count(), static_cast<long>(ramp) / std::max<long>(1, interval.count())
       );
     }
-    m_transitionTimer.startRepeating(interval, [this]() { tickGamma(); });
+    m_transitionTimer.startRepeating(interval, [this] { tickGamma(); });
   }
 }
 
@@ -428,13 +473,16 @@ void GammaService::tickGamma() {
   const GammaTarget t = computeTarget();
   if (t.kelvin < 0) {
     restoreAll();
+    notifyStateSnapshot();
     return;
   }
   m_targetKelvin = t.kelvin;
+  m_transitioning = t.transitioning;
   applyTarget(t.kelvin);
   if (!t.transitioning) {
     m_transitionTimer.stop();
   }
+  notifyStateSnapshot();
 }
 
 // --- Core state machine ---
@@ -444,10 +492,12 @@ void GammaService::tickGamma() {
 // transition. The position is derived from wall-clock time, so the result is identical whether the
 // app started before or after the boundary.
 GammaService::GammaTarget GammaService::computeTarget() const {
-  const int dayTemp =
-      std::clamp(m_config.dayTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
-  const int nightTemp =
-      std::clamp(m_config.nightTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
+  if (const auto kelvin = m_temperatureOverride.kelvin()) {
+    return {.kelvin = *kelvin, .transitioning = false};
+  }
+
+  const int dayTemp = dayTemperature();
+  const int nightTemp = nightTemperature();
 
   if (dayTemp <= nightTemp) {
     return {};
@@ -487,25 +537,25 @@ GammaService::GammaTarget GammaService::computeTarget() const {
   const int currentPhaseTemp = eval.night ? nightTemp : dayTemp;
   const int otherPhaseTemp = eval.night ? dayTemp : nightTemp;
   const float fade = kRampDurationMs;
-  const float half = fade / 2.0f;
+  const float half = fade / 2.0F;
   const auto since = static_cast<float>(eval.sinceBoundary.count());
   const auto until = static_cast<float>(eval.untilBoundary.count());
 
   int from = currentPhaseTemp;
   int to = currentPhaseTemp;
-  float progress = 0.0f;
+  float progress = 0.0F;
   bool transitioning = false;
   if (since < half) {
     // Second half of the transition into the current phase: previous phase -> current, progress 0.5->1.
     from = otherPhaseTemp;
     to = currentPhaseTemp;
-    progress = 0.5f + since / fade;
+    progress = 0.5F + since / fade;
     transitioning = true;
   } else if (until < half) {
     // First half of the transition out of the current phase: current -> next phase, progress 0->0.5.
     from = currentPhaseTemp;
     to = otherPhaseTemp;
-    progress = 0.5f - until / fade;
+    progress = 0.5F - until / fade;
     transitioning = true;
   }
 
@@ -515,11 +565,12 @@ GammaService::GammaTarget GammaService::computeTarget() const {
 }
 
 void GammaService::apply() {
-  if (!m_wayland.hasGammaControl()) {
+  if (m_shellGlobals.gammaControlManager() == nullptr) {
     if (!m_gammaUnavailableLogged) {
       kLog.warn("compositor does not support gamma control");
       m_gammaUnavailableLogged = true;
     }
+    notifyStateSnapshot();
     if (m_changeCallback) {
       m_changeCallback();
     }
@@ -543,6 +594,7 @@ void GammaService::apply() {
   if (!effectiveEnabled()) {
     m_scheduleTimer.stop();
     restoreAll(); // instant: releasing gamma control restores the compositor's native gamma
+    notifyStateSnapshot();
     if (m_changeCallback) {
       m_changeCallback();
     }
@@ -554,22 +606,24 @@ void GammaService::apply() {
   const GammaTarget t = computeTarget();
   if (t.kelvin < 0) {
     restoreAll();
+    notifyStateSnapshot();
     if (m_changeCallback) {
       m_changeCallback();
     }
     return;
   }
 
-  if (t.kelvin != m_targetKelvin) {
-    const int dayTemp =
-        std::clamp(m_config.dayTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax);
+  if (t.kelvin != m_targetKelvin && m_temperatureOverride.kelvin().has_value()) {
+    // A plugin may step the override every few seconds, so it stays out of the info log.
+    kLog.debug("target {}K (override)", t.kelvin);
+  } else if (t.kelvin != m_targetKelvin) {
     kLog.info(
-        "target {}K (day={}K night={}K force={} ramping={})", t.kelvin, dayTemp,
-        std::clamp(m_config.nightTemperature, NightLightConfig::kTemperatureMin, NightLightConfig::kTemperatureMax),
+        "target {}K (day={}K night={}K force={} ramping={})", t.kelvin, dayTemperature(), nightTemperature(),
         effectiveForce(), t.transitioning
     );
   }
   m_targetKelvin = t.kelvin;
+  m_transitioning = t.transitioning;
   applyTarget(t.kelvin); // discrete toggles (enable/force/reload) snap in a single upload
   if (t.transitioning) {
     ensureTick(); // follow the drifting clock-anchored target while inside the ramp window
@@ -577,45 +631,55 @@ void GammaService::apply() {
     m_transitionTimer.stop();
   }
 
+  notifyStateSnapshot();
   if (m_changeCallback) {
     m_changeCallback();
   }
 }
 
 void GammaService::registerIpc(IpcService& ipc) {
-  ipc.registerHandler(
-      "nightlight-enable",
-      [this](const std::string&) -> std::string {
-        setEnabled(true);
-        return "ok\n";
-      },
-      "nightlight-enable", "Enable night light schedule"
-  );
+  ipc.bind(noctalia::cli::msg::nightlightEnable, [this](const std::string&) -> std::string {
+    setEnabled(true);
+    return "ok\n";
+  });
 
-  ipc.registerHandler(
-      "nightlight-disable",
-      [this](const std::string&) -> std::string {
-        setEnabled(false);
-        return "ok\n";
-      },
-      "nightlight-disable", "Disable night light schedule"
-  );
+  ipc.bind(noctalia::cli::msg::nightlightDisable, [this](const std::string&) -> std::string {
+    setEnabled(false);
+    return "ok\n";
+  });
 
-  ipc.registerHandler(
-      "nightlight-toggle",
-      [this](const std::string&) -> std::string {
-        toggleEnabled();
-        return "ok\n";
-      },
-      "nightlight-toggle", "Toggle night light schedule"
-  );
+  ipc.bind(noctalia::cli::msg::nightlightToggle, [this](const std::string&) -> std::string {
+    toggleEnabled();
+    return "ok\n";
+  });
 
-  ipc.registerHandler(
-      "nightlight-force-toggle",
-      [this](const std::string&) -> std::string {
-        toggleForceEnabled();
-        return "ok\n";
-      },
-      "nightlight-force-toggle", "Toggle forced night light mode"
-  );
+  ipc.bind(noctalia::cli::msg::nightlightForceToggle, [this](const std::string&) -> std::string {
+    toggleForceEnabled();
+    return "ok\n";
+  });
+
+  ipc.bind(noctalia::cli::msg::nightlightTemperatureSet, [this](const std::string& args) -> std::string {
+    constexpr std::string_view kUsage = "error: nightlight-temperature-set requires <kelvin> between 1000 and 10000\n";
+    const auto parts = noctalia::ipc::splitWords(args);
+    if (parts.size() != 1) {
+      return std::string(kUsage);
+    }
+    const char* begin = parts[0].data();
+    const char* end = begin + parts[0].size();
+    int kelvin = 0;
+    const auto [ptr, ec] = std::from_chars(begin, end, kelvin);
+    if (ec != std::errc{}
+        || ptr != end
+        || kelvin < NightLightConfig::kTemperatureMin
+        || kelvin > NightLightConfig::kTemperatureMax) {
+      return std::string(kUsage);
+    }
+    setTemperatureOverride(kelvin, std::nullopt);
+    return "ok\n";
+  });
+
+  ipc.bind(noctalia::cli::msg::nightlightTemperatureClear, [this](const std::string&) -> std::string {
+    setTemperatureOverride(std::nullopt, std::nullopt);
+    return "ok\n";
+  });
 }

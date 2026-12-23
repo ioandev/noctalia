@@ -59,7 +59,12 @@ struct TrayMenuEntry {
 class TrayService {
 public:
   using ChangeCallback = std::function<void()>;
-  using MenuToggleCallback = std::function<void(const std::string&, float)>;
+  using MenuToggleCallback = std::function<void(const std::string&)>;
+  // Called after activation; true when Activate is unavailable and the menu can be shown.
+  using ActivateReplyCallback = std::function<void(bool unknownMethod)>;
+  // Mints an xdg-activation token bound to the input event that triggered the
+  // click. Empty when the session has no xdg-activation support.
+  using ActivationTokenProvider = std::function<std::string(std::uint32_t serial)>;
 
   explicit TrayService(SessionBus& bus);
   ~TrayService();
@@ -69,15 +74,21 @@ public:
   void start();
   void setChangeCallback(ChangeCallback callback);
   void setMenuToggleCallback(MenuToggleCallback callback);
-  void requestMenuToggle(const std::string& itemId, float contentScale = 1.0f) const;
-  [[nodiscard]] std::size_t itemCount() const noexcept;
-  [[nodiscard]] std::vector<TrayItemInfo> items() const;
-  [[nodiscard]] bool itemUsesDBusMenu(const std::string& itemId) const;
-  [[nodiscard]] std::vector<TrayMenuEntry> menuEntries(const std::string& itemId);
-  [[nodiscard]] std::vector<TrayMenuEntry> menuEntriesForParent(const std::string& itemId, std::int32_t parentId);
+  void setActivationTokenProvider(ActivationTokenProvider provider);
+  void requestMenuToggle(const std::string& itemId) const;
+  std::size_t itemCount() const noexcept;
+  std::vector<TrayItemInfo> items() const;
+  bool itemUsesDBusMenu(const std::string& itemId) const;
+  std::vector<TrayMenuEntry> menuEntries(const std::string& itemId);
+  std::vector<TrayMenuEntry> menuEntriesForParent(const std::string& itemId, std::int32_t parentId);
   // Returns true if the click event was dispatched to DBus successfully.
   // This does not imply the remote menu action completed successfully.
-  [[nodiscard]] bool activateMenuEntry(const std::string& itemId, std::int32_t entryId);
+  // When `activationSerial` is non-zero, mints an xdg-activation token and
+  // sends ProvideXdgActivationToken before Event("clicked"); callers invoked
+  // from Wayland input dispatch must defer the call so token minting does not
+  // re-enter dispatch.
+  [[nodiscard]] bool
+  activateMenuEntry(const std::string& itemId, std::int32_t entryId, std::uint32_t activationSerial = 0);
   // Notify the dbusmenu server that a (sub)menu is being opened/closed. `entryId`
   // is the menu item id: 0 for the root menu, or a submenu parent id otherwise.
   // Well-behaved dbusmenu servers (including Electron) rely on paired opened/closed
@@ -85,8 +96,14 @@ public:
   // open/close cycles.
   void notifyMenuOpened(const std::string& itemId, std::int32_t entryId = 0);
   void notifyMenuClosed(const std::string& itemId, std::int32_t entryId = 0);
-  [[nodiscard]] std::vector<std::string> registeredItems() const;
-  [[nodiscard]] bool activateItem(const std::string& itemId, std::int32_t x = 0, std::int32_t y = 0);
+  std::vector<std::string> registeredItems() const;
+  // Returns true when the activation was accepted for dispatch; only then may
+  // onReply run, at most once. `activationSerial` is the pointer/touch serial
+  // of the click, used to bind the xdg-activation token to real user input.
+  [[nodiscard]] bool activateItem(
+      const std::string& itemId, std::int32_t x, std::int32_t y, std::uint32_t activationSerial,
+      ActivateReplyCallback onReply = {}
+  );
   [[nodiscard]] bool openContextMenu(const std::string& itemId, std::int32_t x = 0, std::int32_t y = 0);
 
 private:
@@ -108,15 +125,14 @@ private:
 
   void onRegisterStatusNotifierItem(const std::string& serviceOrPath, const std::string& senderBusName);
   void onRegisterStatusNotifierHost(const std::string& host);
-  void startLegacyOwner();
-  void startKde();
+  void startWithWatcherDetection();
   void startAsWatcherOwner();
   void startAsWatcherClient();
   void connectToExternalWatcher();
   void disconnectExternalWatcher();
   void onExternalItemRegistered(const std::string& service);
   void onExternalItemUnregistered(const std::string& service);
-  [[nodiscard]] bool externalWatcherHasOwner() const;
+  bool externalWatcherHasOwner() const;
   void notifyWatcherItemRegistered(const std::string& itemId);
   void notifyWatcherItemUnregistered(const std::string& itemId);
   void removeItemById(const std::string& itemId);
@@ -124,12 +140,14 @@ private:
   void tryRegisterItemForBusName(const std::string& busName, std::function<void(bool)> callback = {});
   void scheduleBusOnlyRegistrationProbe(const std::string& busName, int retriesRemaining);
   void scheduleMetadataRefreshRetry(const std::string& itemId, int retriesRemaining);
-  [[nodiscard]] bool isMetadataReady(const TrayItemInfo& item) const;
+  bool isMetadataReady(const TrayItemInfo& item) const;
   void registerOrRefreshItem(const std::string& busName, const std::string& objectPath);
   void attachItemProxySignals(const std::string& itemId, sdbus::IProxy& proxy);
+  void resolveItemOwner(const std::string& itemId, const std::string& busName);
+  bool isSignalFromItemOwner(const std::string& itemId, sdbus::IProxy& proxy) const;
   void resolvePathOnlyItemProxy(const std::string& itemId);
   void requestProcessNameForItem(const std::string& itemId, const std::string& busName);
-  [[nodiscard]] std::uint32_t connectionPidForBusName(const std::string& busName) const;
+  std::uint32_t connectionPidForBusName(const std::string& busName) const;
   void refreshItemMetadata(const std::string& itemId);
   void ensureMenuCache(const std::string& itemId, const std::string& busName, const std::string& menuPath);
   void dropMenuCache(const std::string& itemId);
@@ -139,12 +157,14 @@ private:
   void requestMenuSubtree(const std::string& itemId, std::int32_t parentId, bool force = false);
   void requestMenuLayoutAfterAboutToShow(const std::string& itemId, std::int32_t parentId, std::uint64_t generation);
   void sendMenuEvent(const std::string& itemId, std::int32_t entryId, const std::string& eventName);
+  void provideActivationToken(const std::string& itemId, std::uint32_t activationSerial);
   [[nodiscard]] bool ensureItemProxy(const std::string& itemId);
+  [[nodiscard]] bool activateWarpWindow(const std::string& itemId, const ActivateReplyCallback& onReply);
   void removeItemsForBusName(const std::string& busName);
   void emitChanged();
 
-  [[nodiscard]] static std::string busNameFromItemId(const std::string& itemId);
-  [[nodiscard]] static std::string canonicalItemId(const std::string& busName, const std::string& objectPath);
+  static std::string busNameFromItemId(const std::string& itemId);
+  static std::string canonicalItemId(const std::string& busName, const std::string& objectPath);
 
   SessionBus& m_bus;
   enum class WatcherRole { Owner, Client };
@@ -153,8 +173,12 @@ private:
   std::unique_ptr<sdbus::IObject> m_watcherObject;
   std::unique_ptr<sdbus::IProxy> m_watcherProxy;
   std::unique_ptr<sdbus::IProxy> m_dbusProxy;
+  std::unique_ptr<sdbus::IProxy> m_warpApplicationProxy;
   std::unordered_map<std::string, TrayItemInfo> m_items;
   std::unordered_map<std::string, std::unique_ptr<sdbus::IProxy>> m_itemProxies;
+  // Unique bus name of each item's owner. sd-bus cannot match a well-known sender locally, so item
+  // proxies on a shared object path also receive other items' signals.
+  std::unordered_map<std::string, std::string> m_itemOwners;
   std::unordered_map<std::string, MenuCache> m_menuCache;
   std::unordered_set<std::string> m_pathOnlyResolutionsInFlight;
   bool m_hostRegistered = true;
@@ -162,4 +186,5 @@ private:
   bool m_started = false;
   ChangeCallback m_changeCallback;
   MenuToggleCallback m_menuToggleCallback;
+  ActivationTokenProvider m_activationTokenProvider;
 };

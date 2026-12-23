@@ -6,6 +6,7 @@
 #include "scripting/plugin_runtime_context.h"
 #include "shell/desktop/widgets/desktop_audio_visualizer_widget.h"
 #include "shell/desktop/widgets/desktop_button_widget.h"
+#include "shell/desktop/widgets/desktop_calendar_widget.h"
 #include "shell/desktop/widgets/desktop_clock_widget.h"
 #include "shell/desktop/widgets/desktop_fancy_audio_visualizer_widget.h"
 #include "shell/desktop/widgets/desktop_label_widget.h"
@@ -13,6 +14,7 @@
 #include "shell/desktop/widgets/desktop_media_player_widget.h"
 #include "shell/desktop/widgets/desktop_sticker_widget.h"
 #include "shell/desktop/widgets/desktop_sysmon_widget.h"
+#include "shell/desktop/widgets/desktop_volume_widget.h"
 #include "shell/desktop/widgets/desktop_weather_widget.h"
 #include "shell/desktop/widgets/plugin_desktop_widget.h"
 #include "system/format_units.h"
@@ -112,8 +114,8 @@ namespace {
     return colorSpecFromConfigString(*value, key);
   }
 
-  constexpr float kDefaultBgRadius = 12.0f;
-  constexpr float kDefaultBgPadding = 10.0f;
+  constexpr float kDefaultBgRadius = 12.0F;
+  constexpr float kDefaultBgPadding = 10.0F;
 
   std::optional<FancyAudioVisualizerMode>
   getFancyAudioVisualizerMode(const std::unordered_map<std::string, WidgetSettingValue>& settings) {
@@ -126,18 +128,24 @@ namespace {
       kLog.warn("desktop widget factory: fancy_audio_visualizer visualization_mode must be a string");
       return std::nullopt;
     }
-    if (*value == "bars")
+    if (*value == "bars") {
       return FancyAudioVisualizerMode::Bars;
-    if (*value == "wave")
+    }
+    if (*value == "wave") {
       return FancyAudioVisualizerMode::Wave;
-    if (*value == "rings")
+    }
+    if (*value == "rings") {
       return FancyAudioVisualizerMode::Rings;
-    if (*value == "bars_rings")
+    }
+    if (*value == "bars_rings") {
       return FancyAudioVisualizerMode::BarsRings;
-    if (*value == "wave_rings")
+    }
+    if (*value == "wave_rings") {
       return FancyAudioVisualizerMode::WaveRings;
-    if (*value == "all")
+    }
+    if (*value == "all") {
       return FancyAudioVisualizerMode::All;
+    }
     kLog.warn("desktop widget factory: invalid fancy_audio_visualizer visualization_mode '{}'", *value);
     return std::nullopt;
   }
@@ -162,13 +170,18 @@ namespace {
     return ButtonVariant::Default;
   }
 
+  // Matches the editor, which only offers the shadow toggle when the background card is off.
+  bool getTextShadowSetting(const std::unordered_map<std::string, WidgetSettingValue>& settings) {
+    return getBoolSetting(settings, "shadow", true) && !getBoolSetting(settings, "background", true);
+  }
+
   void applyCommonSettings(
       DesktopWidget& widget, const std::unordered_map<std::string, WidgetSettingValue>& settings,
       bool defaultBackground = true
   ) {
     if (getBoolSetting(settings, "background", defaultBackground)) {
       ColorSpec bgColor = getColorSpecSetting(settings, "background_color", colorSpecFromRole(ColorRole::Surface));
-      bgColor.alpha *= std::clamp(getFloatSetting(settings, "background_opacity", 0.8f), 0.0f, 1.0f);
+      bgColor.alpha *= std::clamp(getFloatSetting(settings, "background_opacity", 0.8F), 0.0F, 1.0F);
       const float radius = getFloatSetting(settings, "background_radius", kDefaultBgRadius);
       const float padding = getFloatSetting(settings, "background_padding", kDefaultBgPadding);
       widget.setBackgroundStyle(bgColor, radius, padding);
@@ -181,12 +194,27 @@ namespace {
 } // namespace
 
 DesktopWidgetFactory::DesktopWidgetFactory(DesktopWidgetRuntimeServices services)
-    : m_pipewireSpectrum(services.pipewireSpectrum), m_weather(services.weather), m_mpris(services.mpris),
+    : m_calendar(services.calendar), m_platform(services.platform), m_pipewire(services.pipewire),
+      m_pipewireSpectrum(services.pipewireSpectrum), m_weather(services.weather), m_mpris(services.mpris),
       m_httpClient(services.httpClient), m_sysmon(services.sysmon), m_scriptDeps(services.scriptDeps) {}
 
 std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
     const std::string& type, const std::unordered_map<std::string, WidgetSettingValue>& settings, float contentScale
 ) const {
+  if (type == "calendar") {
+    auto widget = std::make_unique<DesktopCalendarWidget>(
+        m_scriptDeps.configService, m_calendar, m_platform,
+        DesktopCalendarWidget::Options{
+            .showEvents = getBoolSetting(settings, "show_events", true),
+            .showWeekNumbers = getBoolSetting(settings, "show_week_numbers", false),
+            .showEventsLocation = getBoolSetting(settings, "show_events_location", false),
+        }
+    );
+    applyCommonSettings(*widget, settings);
+    widget->setContentScale(contentScale);
+    return widget;
+  }
+
   if (type == "clock") {
     const std::string styleSetting = getStringSetting(settings, "clock_style", "digital");
     const DesktopClockWidget::Style style =
@@ -195,9 +223,10 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         .style = style,
         .format = getStringSetting(settings, "format", "{:%H:%M}"),
         .color = getColorSpecSetting(settings, "color", colorSpecFromRole(ColorRole::OnSurface)),
-        .shadow = getBoolSetting(settings, "shadow", true),
+        .shadow = getTextShadowSetting(settings),
         .showCircle = getBoolSetting(settings, "circle", true),
-        .centerText = getBoolSetting(settings, "center_text", false),
+        .showSeconds = getBoolSetting(settings, "show_seconds", true),
+        .centerText = getBoolSetting(settings, "center_text", true),
         .timezone = getStringSetting(settings, "timezone", ""),
     });
     applyCommonSettings(*widget, settings);
@@ -215,7 +244,9 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         DesktopAudioVisualizerWidget::Options{
             .bands = getIntSetting(settings, "bands", 32),
             .mirrored = getBoolSetting(settings, "mirrored", true),
+            .reversed = getBoolSetting(settings, "reversed", false),
             .centered = getBoolSetting(settings, "centered", true),
+            .wave = getBoolSetting(settings, "show_wave", false),
             .showWhenIdle = getBoolSetting(settings, "show_when_idle", true),
             .color1 = getColorSpecSetting(settings, "color_1", colorSpecFromRole(ColorRole::Primary)),
             .color2 = getColorSpecSetting(settings, "color_2", colorSpecFromRole(ColorRole::Primary)),
@@ -239,13 +270,13 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         m_pipewireSpectrum,
         DesktopFancyAudioVisualizerWidget::Options{
             .mode = *mode,
-            .sensitivity = getFloatSetting(settings, "sensitivity", 1.5f),
-            .rotationSpeed = getFloatSetting(settings, "rotation_speed", 0.5f),
-            .barWidth = getFloatSetting(settings, "bar_width", 0.6f),
-            .ringOpacity = getFloatSetting(settings, "ring_opacity", 0.8f),
-            .bloomIntensity = getFloatSetting(settings, "bloom_intensity", 0.5f),
-            .waveThickness = getFloatSetting(settings, "wave_thickness", 1.0f),
-            .innerDiameter = getFloatSetting(settings, "inner_diameter", 0.7f),
+            .sensitivity = getFloatSetting(settings, "sensitivity", 1.5F),
+            .rotationSpeed = getFloatSetting(settings, "rotation_speed", 0.5F),
+            .barWidth = getFloatSetting(settings, "bar_width", 0.6F),
+            .ringOpacity = getFloatSetting(settings, "ring_opacity", 0.8F),
+            .bloomIntensity = getFloatSetting(settings, "bloom_intensity", 0.5F),
+            .waveThickness = getFloatSetting(settings, "wave_thickness", 1.0F),
+            .innerDiameter = getFloatSetting(settings, "inner_diameter", 0.7F),
             .fadeWhenIdle = getBoolSetting(settings, "fade_when_idle", true),
             .primaryColor = getColorSpecSetting(settings, "primary_color", colorSpecFromRole(ColorRole::Primary)),
             .secondaryColor = getColorSpecSetting(settings, "secondary_color", colorSpecFromRole(ColorRole::Secondary)),
@@ -258,7 +289,7 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
 
   if (type == "sticker") {
     auto widget = std::make_unique<DesktopStickerWidget>(
-        getStringSetting(settings, "image_path"), std::clamp(getFloatSetting(settings, "opacity", 1.0f), 0.0f, 1.0f)
+        getStringSetting(settings, "image_path"), std::clamp(getFloatSetting(settings, "opacity", 1.0F), 0.0F, 1.0F)
     );
     applyCommonSettings(*widget, settings);
     widget->setContentScale(contentScale);
@@ -274,7 +305,7 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         m_weather,
         DesktopWeatherWidget::Options{
             .color = getColorSpecSetting(settings, "color", colorSpecFromRole(ColorRole::OnSurface)),
-            .shadow = getBoolSetting(settings, "shadow", true),
+            .shadow = getTextShadowSetting(settings),
             .showForecast = getBoolSetting(settings, "show_forecast", false),
             .forecastDays = getIntSetting(settings, "forecast_days", 3),
         }
@@ -290,12 +321,15 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
       return nullptr;
     }
     auto widget = std::make_unique<DesktopMediaPlayerWidget>(
-        m_mpris, m_httpClient,
+        m_mpris, m_httpClient, m_pipewireSpectrum,
         DesktopMediaPlayerWidget::Options{
             .vertical = getStringSetting(settings, "layout", "horizontal") == "vertical",
             .color = getColorSpecSetting(settings, "color", colorSpecFromRole(ColorRole::OnSurface)),
-            .shadow = getBoolSetting(settings, "shadow", true),
+            .shadow = getTextShadowSetting(settings),
             .hideWhenNoMedia = getBoolSetting(settings, "hide_when_no_media", false),
+            .albumArtBackground = getBoolSetting(settings, "album_art_background", false),
+            .albumArtBlur = getIntSetting(settings, "album_art_blur", 24),
+            .audioVisualizer = getBoolSetting(settings, "audio_visualizer", false),
         }
     );
     applyCommonSettings(*widget, settings);
@@ -308,8 +342,8 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         .title = getStringSetting(settings, "title", "Title"),
         .description = getStringSetting(settings, "description"),
         .color = getColorSpecSetting(settings, "color", colorSpecFromRole(ColorRole::OnSurface)),
-        .opacity = std::clamp(getFloatSetting(settings, "opacity", 1.0f), 0.0f, 1.0f),
-        .shadow = getBoolSetting(settings, "shadow", true),
+        .opacity = std::clamp(getFloatSetting(settings, "opacity", 1.0F), 0.0F, 1.0F),
+        .shadow = getTextShadowSetting(settings),
     });
     applyCommonSettings(*widget, settings);
     widget->setContentScale(contentScale);
@@ -337,22 +371,36 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
       return nullptr;
     }
     auto parseStat = [](const std::string& s) -> DesktopSysmonStat {
-      if (s == "cpu_temp")
+      if (s == "cpu_temp") {
         return DesktopSysmonStat::CpuTemp;
-      if (s == "gpu_temp")
+      }
+      if (s == "cpu_freq") {
+        return DesktopSysmonStat::CpuFreq;
+      }
+      if (s == "gpu_temp") {
         return DesktopSysmonStat::GpuTemp;
-      if (s == "gpu_usage")
+      }
+      if (s == "gpu_usage") {
         return DesktopSysmonStat::GpuUsage;
-      if (s == "gpu_vram")
+      }
+      if (s == "gpu_vram") {
         return DesktopSysmonStat::GpuVram;
-      if (s == "ram_pct")
+      }
+      if (s == "gpu_vram_used") {
+        return DesktopSysmonStat::GpuVramUsed;
+      }
+      if (s == "ram_pct") {
         return DesktopSysmonStat::RamPct;
-      if (s == "swap_pct")
+      }
+      if (s == "swap_pct") {
         return DesktopSysmonStat::SwapPct;
-      if (s == "net_rx")
+      }
+      if (s == "net_rx") {
         return DesktopSysmonStat::NetRx;
-      if (s == "net_tx")
+      }
+      if (s == "net_tx") {
         return DesktopSysmonStat::NetTx;
+      }
       return DesktopSysmonStat::CpuUsage;
     };
     const DesktopSysmonStat stat = parseStat(getStringSetting(settings, "stat", "cpu_usage"));
@@ -385,9 +433,36 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
             .networkSpeedLabelStyle = getBoolSetting(settings, "network_speed_compact", false)
                 ? FormatUnits::ByteRateLabelStyle::Compact
                 : FormatUnits::ByteRateLabelStyle::Full,
+            .networkSpeedDecimalPlaces = std::clamp(
+                getIntSetting(settings, "network_speed_decimal_places", 1),
+                FormatUnits::kMinCompactByteRateDecimalPlaces, FormatUnits::kMaxCompactByteRateDecimalPlaces
+            ),
             .showLabel = getBoolSetting(settings, "show_label", true),
-            .labelMinWidth = getFloatSetting(settings, "label_min_width", 0.0f),
-            .shadow = getBoolSetting(settings, "shadow", true),
+            .labelMinWidth = getFloatSetting(settings, "label_min_width", 0.0F),
+            .shadow = getTextShadowSetting(settings),
+            .config = m_scriptDeps.configService,
+        }
+    );
+    applyCommonSettings(*widget, settings);
+    widget->setContentScale(contentScale);
+    return widget;
+  }
+
+  if (type == "volume") {
+    if (m_pipewire == nullptr) {
+      kLog.warn("desktop widget factory: volume requires PipeWireService");
+      return nullptr;
+    }
+    auto widget = std::make_unique<DesktopVolumeWidget>(
+        m_pipewire,
+        DesktopVolumeWidget::Options{
+            .glyph = getStringSetting(settings, "glyph"),
+            .fillColor = getColorSpecSetting(settings, "fill_color", colorSpecFromRole(ColorRole::Primary)),
+            .trackColor = getColorSpecSetting(settings, "track_color", colorSpecFromRole(ColorRole::OnSurfaceVariant)),
+            .input = getStringSetting(settings, "device", "output") == "input",
+            .showDevice = getBoolSetting(settings, "show_device", true),
+            .shadow = getTextShadowSetting(settings),
+            .scrollStepPercent = getIntSetting(settings, "scroll_step", 5),
             .config = m_scriptDeps.configService,
         }
     );
@@ -423,6 +498,7 @@ std::unique_ptr<DesktopWidget> DesktopWidgetFactory::create(
         scripting::PluginRuntimeContext{
             .entryId = pluginEntry->fullId(),
             .sourcePath = pluginEntry->sourcePath,
+            .pluginDir = pluginEntry->pluginDir,
             .settings = std::move(seeded),
             .scriptApi = *m_scriptDeps.scriptApi,
             .fileWatcher = m_scriptDeps.fileWatcher,

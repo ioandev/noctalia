@@ -13,6 +13,8 @@
 #include "scripting/plugin_manager.h"
 #include "scripting/plugin_panel_shell.h"
 #include "scripting/plugin_registry.h"
+#include "shell/bar/widget_action.h"
+#include "shell/bar/widget_gesture.h"
 #include "shell/desktop/desktop_widget_settings_registry.h"
 #include "shell/lockscreen/lockscreen_login_box.h"
 #include "shell/settings/widget_settings_registry.h"
@@ -20,9 +22,12 @@
 #include "time/time_format.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,45 +44,40 @@ namespace noctalia::config {
       return std::to_string(value);
     }
 
-    std::string formatParseError(const std::filesystem::path& file, const toml::parse_error& e) {
-      const auto& pos = e.source().begin;
-      return file.string()
-          + ":"
-          + std::to_string(pos.line)
-          + ":"
-          + std::to_string(pos.column)
-          + ": "
-          + std::string(e.description());
-    }
-
     // Merge config-dir *.toml (honoring [include]) then the state-dir settings.toml,
     // mirroring loadAll's order. Syntax / missing-include errors are recorded and
-    // merging continues with what parsed.
+    // merging continues with what parsed. `originsOut` collects each key's source
+    // position in the same precedence order.
     toml::table mergeSources(
-        std::string_view configDir, std::string_view settingsTomlPath, schema::Diagnostics& diag,
-        std::vector<std::filesystem::path>& loadedFilesOut
+        std::string_view configDir, std::span<const std::string> systemConfigDirs, std::string_view settingsTomlPath,
+        schema::Diagnostics& diag, std::vector<std::filesystem::path>& loadedFilesOut, ConfigOriginIndex& originsOut
     ) {
-      auto mergeResult = mergeConfigWithIncludes(configDir);
+      auto mergeResult = mergeConfigWithIncludes(configDir, systemConfigDirs);
       toml::table merged = std::move(mergeResult.merged);
       loadedFilesOut = std::move(mergeResult.loadedFiles);
+      originsOut = std::move(mergeResult.origins);
       if (!mergeResult.firstError.empty()) {
-        diag.fatal("syntax", mergeResult.firstError, "config.syntax");
+        diag.fatalAt(std::move(mergeResult.firstErrorOrigin), "syntax", mergeResult.firstError, "config.syntax");
       }
+      toml::table sidecar;
       if (!settingsTomlPath.empty() && std::filesystem::exists(settingsTomlPath)) {
+        const std::filesystem::path settingsFile{std::string(settingsTomlPath)};
         try {
-          toml::table sidecar = toml::parse_file(std::string(settingsTomlPath));
+          sidecar = toml::parse_file(settingsTomlPath);
+          originsOut.record(settingsFile, sidecar);
           if (const auto version = storedConfigVersion(sidecar, diag); version.has_value()) {
-            const int appliedVersion = applyPendingConfigMigrations(sidecar, *version, diag);
+            const int appliedVersion = applyPendingConfigMigrations(sidecar, merged, *version, diag);
             sidecar.insert_or_assign(kConfigVersionKey, static_cast<std::int64_t>(appliedVersion));
           }
           ConfigService::deepMerge(merged, sidecar);
         } catch (const toml::parse_error& e) {
-          diag.fatal("syntax", formatParseError(settingsTomlPath, e), "config.syntax");
+          sidecar.clear();
+          diag.fatalAt(parseErrorOrigin(e, settingsFile), "syntax", std::string(e.description()), "config.syntax");
         }
       }
       merged.erase(kConfigVersionKey);
       LegacyConfigIssues issues;
-      normalizeLegacyConfig(merged, issues);
+      normalizeLegacyConfig(merged, issues, &sidecar);
       for (const LegacyConfigIssue& issue : issues) {
         diag.warn(issue.path, issue.message);
       }
@@ -121,11 +121,11 @@ namespace noctalia::config {
       if (launcherTbl == nullptr) {
         return;
       }
-      if (const auto* prefixVal = (*launcherTbl)["provider_prefix"].as_string()) {
-        if (prefixVal->get().empty()) {
-          diag.warn("shell.launcher.provider_prefix", "is empty, falling back to '/'");
-        }
+      if (const auto* prefixVal = (*launcherTbl)["provider_prefix"].as_string();
+          prefixVal && prefixVal->get().empty()) {
+        diag.warn("shell.launcher.provider_prefix", "is empty, falling back to '/'");
       }
+
       const auto* providersTbl = (*launcherTbl)["providers"].as_table();
       if (providersTbl == nullptr) {
         return;
@@ -146,7 +146,7 @@ namespace noctalia::config {
         if (provTbl == nullptr) {
           continue;
         }
-        std::string providerName = StringUtils::toLower(std::string(key.str()));
+        std::string providerName = StringUtils::toLower(key.str());
         if (providerName == "applications") {
           diag.warn(
               "shell.launcher.providers.applications", "custom settings are not allowed (Applications is always global)"
@@ -321,9 +321,26 @@ namespace noctalia::config {
         break;
       case WidgetSettingType::StringMap:
         if (const auto* table = node.as_table()) {
+          // Gesture bindings have a closed key set and a grammar. Verb existence is checked at
+          // bind-resolution time instead: there is no live IpcService here, and a second copy of
+          // the command list would be a duplicate source of truth.
+          const bool gestureActions = f.key == "actions";
           for (const auto& [mapKey, mapValue] : *table) {
-            if (!mapValue.is_string()) {
-              reportError(path + "." + std::string(mapKey.str()), "expected a string");
+            const std::string entryPath = path + "." + std::string(mapKey.str());
+            const auto value = mapValue.value<std::string>();
+            if (!value.has_value()) {
+              reportError(entryPath, "expected a string");
+              continue;
+            }
+            if (!gestureActions) {
+              continue;
+            }
+            if (!noctalia::bar::parseGestureKey(mapKey.str()).has_value()) {
+              reportError(entryPath, "unknown gesture");
+              continue;
+            }
+            if (auto action = noctalia::bar::parseWidgetAction(*value); !action.has_value()) {
+              reportError(entryPath, action.error());
             }
           }
         } else {
@@ -349,7 +366,7 @@ namespace noctalia::config {
       case WidgetSettingType::Color:
         if (auto v = node.value<std::string>()) {
           try {
-            (void)colorSpecFromConfigString(*v); // empty context: diag already carries the path
+            colorSpecFromConfigString(*v); // empty context: diag already carries the path
           } catch (const std::exception& e) {
             reportError(path, e.what());
           }
@@ -376,11 +393,11 @@ namespace noctalia::config {
         const auto field = std::ranges::find(fields, keyStr, &schema::WidgetSettingField::key);
         if (field == fields.end()) {
           if (flagUnknown) {
-            diag.warn(base + "." + keyStr, "unknown setting");
+            diag.warn(std::format("{}.{}", base, keyStr), "unknown setting");
           }
           continue;
         }
-        validateWidgetValue(node, *field, base + "." + keyStr, diag, componentOwner);
+        validateWidgetValue(node, *field, std::format("{}.{}", base, keyStr), diag, componentOwner);
       }
     }
 
@@ -391,6 +408,18 @@ namespace noctalia::config {
       }
       if ((*calendar)["accounts"].as_array() != nullptr) {
         diag.error("calendar.accounts", "calendar accounts now use [calendar.account.<id>] named tables");
+      }
+      // An unparseable digest time silently disables the all-day digest, so say so.
+      if (const auto* reminders = (*calendar)["reminders"].as_table(); reminders != nullptr) {
+        const auto digestTime = (*reminders)["all_day_digest_time"].value<std::string>();
+        if (digestTime.has_value()
+            && !digestTime->empty()
+            && !day_night_schedule::normalizedClock(*digestTime).has_value()) {
+          diag.warn(
+              "calendar.reminders.all_day_digest_time",
+              "\"" + *digestTime + "\" is not a time of day in HH:MM form; the all-day digest is disabled"
+          );
+        }
       }
       const auto* accounts = (*calendar)["account"].as_table();
       if (accounts == nullptr) {
@@ -478,6 +507,9 @@ namespace noctalia::config {
         // Plugin widgets resolve their settings from a static plugin.toml manifest, so
         // unknown keys are flagged like any other widget.
         validateSettingsMap(*tbl, fields, base, /*flagUnknown=*/true, diag, /*ignoreKeys=*/{"type"}, base);
+        if (auto error = settings::validateWidgetSemantics(type, &wc); error.has_value()) {
+          diag.componentError(base, base, *error);
+        }
         if (type == "clock") {
           if (const auto timezone = (*tbl)["timezone"].value<std::string>();
               timezone.has_value() && !isValidTimezone(*timezone)) {
@@ -490,6 +522,79 @@ namespace noctalia::config {
       }
     }
 
+    // Wrong-type checks for the keys the desktop and lockscreen widget parsers read by hand
+    // (config_service.cpp parseWidgetsPlacementSection); those parsers skip bad values silently.
+    void validateWidgetSectionTypes(const toml::table& section, std::string_view prefix, schema::Diagnostics& diag) {
+      struct Expected {
+        std::string_view key;
+        bool (*matches)(const toml::node&);
+        std::string_view description;
+      };
+      constexpr auto isBool = [](const toml::node& n) { return n.is_boolean(); };
+      constexpr auto isInt = [](const toml::node& n) { return n.value<std::int64_t>().has_value(); };
+      constexpr auto isNumber = [](const toml::node& n) { return n.is_number(); };
+      constexpr auto isString = [](const toml::node& n) { return n.is_string(); };
+      constexpr auto isTable = [](const toml::node& n) { return n.is_table(); };
+      const auto check = [&diag](const toml::table& tbl, std::string_view base, std::span<const Expected> keys) {
+        for (const Expected& expected : keys) {
+          if (const toml::node* node = tbl.get(expected.key); node != nullptr && !expected.matches(*node)) {
+            schema::warnWrongType(diag, schema::joinPath(base, expected.key), *node, expected.description);
+          }
+        }
+      };
+
+      static constexpr std::array kSection = {
+          Expected{"enabled", isBool, "a boolean"},
+          Expected{"schema_version", isInt, "an integer"},
+          Expected{"grid", isTable, "a table"},
+          Expected{"widget", isTable, "a table"},
+      };
+      check(section, prefix, kSection);
+      if (const toml::node* order = section.get("widget_order"); order != nullptr) {
+        if (const auto* arr = order->as_array()) {
+          schema::readStringArray(*arr, schema::joinPath(prefix, "widget_order"), diag);
+        } else {
+          schema::warnWrongType(diag, schema::joinPath(prefix, "widget_order"), *order, "an array of strings");
+        }
+      }
+      if (const auto* grid = section["grid"].as_table()) {
+        static constexpr std::array kGrid = {
+            Expected{"visible", isBool, "a boolean"},
+            Expected{"cell_size", isInt, "an integer"},
+            Expected{"major_interval", isInt, "an integer"},
+        };
+        check(*grid, schema::joinPath(prefix, "grid"), kGrid);
+      }
+      const auto* widgets = section["widget"].as_table();
+      if (widgets == nullptr) {
+        return;
+      }
+      static constexpr std::array kWidget = {
+          Expected{"id", isString, "a string"},
+          Expected{"type", isString, "a string"},
+          Expected{"output", isString, "a string"},
+          Expected{"cx", isNumber, "a number"},
+          Expected{"cy", isNumber, "a number"},
+          Expected{"placement_width", isNumber, "a number"},
+          Expected{"placement_height", isNumber, "a number"},
+          Expected{"box_width", isNumber, "a number"},
+          Expected{"box_height", isNumber, "a number"},
+          Expected{"rotation", isNumber, "a number"},
+          Expected{"flip_x", isBool, "a boolean"},
+          Expected{"flip_y", isBool, "a boolean"},
+          Expected{"enabled", isBool, "a boolean"},
+          Expected{"settings", isTable, "a table"},
+      };
+      const std::string widgetBase = schema::joinPath(prefix, "widget");
+      for (const auto& [id, node] : *widgets) {
+        if (const auto* tbl = node.as_table()) {
+          check(*tbl, schema::joinPath(widgetBase, id.str()), kWidget);
+        } else {
+          schema::warnWrongType(diag, schema::joinPath(widgetBase, id.str()), node, "a table");
+        }
+      }
+    }
+
     void validateDesktopWidgets(
         const toml::table& root, schema::Diagnostics& diag, scripting::PluginRegistry& pluginRegistry
     ) {
@@ -497,6 +602,7 @@ namespace noctalia::config {
       if (dw == nullptr) {
         return;
       }
+      validateWidgetSectionTypes(*dw, "desktop_widgets", diag);
       static const std::unordered_set<std::string> kTopLevel = {
           "enabled", "schema_version", "grid", "widget", "widget_order"
       };
@@ -523,9 +629,10 @@ namespace noctalia::config {
       if (widgets == nullptr) {
         return;
       }
-      static const std::unordered_set<std::string> kWidgetKeys = {"id",     "type",      "output",     "cx",
-                                                                  "cy",     "box_width", "box_height", "rotation",
-                                                                  "flip_x", "flip_y",    "enabled",    "settings"};
+      static const std::unordered_set<std::string> kWidgetKeys = {
+          "id",        "type",       "output",   "cx",     "cy",     "placement_width", "placement_height",
+          "box_width", "box_height", "rotation", "flip_x", "flip_y", "enabled",         "settings",
+      };
       for (const auto& [id, node] : *widgets) {
         const auto* tbl = node.as_table();
         if (tbl == nullptr) {
@@ -579,6 +686,7 @@ namespace noctalia::config {
       if (section == nullptr) {
         return;
       }
+      validateWidgetSectionTypes(*section, "lockscreen_widgets", diag);
       static const std::unordered_set<std::string> kTopLevel = {
           "enabled", "schema_version", "grid", "widget", "widget_order"
       };
@@ -605,9 +713,10 @@ namespace noctalia::config {
       if (widgets == nullptr) {
         return;
       }
-      static const std::unordered_set<std::string> kWidgetKeys = {"id",     "type",      "output",     "cx",
-                                                                  "cy",     "box_width", "box_height", "rotation",
-                                                                  "flip_x", "flip_y",    "enabled",    "settings"};
+      static const std::unordered_set<std::string> kWidgetKeys = {
+          "id",        "type",       "output",   "cx",     "cy",     "placement_width", "placement_height",
+          "box_width", "box_height", "rotation", "flip_x", "flip_y", "enabled",         "settings",
+      };
       for (const auto& [id, node] : *widgets) {
         const auto* tbl = node.as_table();
         if (tbl == nullptr) {
@@ -659,13 +768,22 @@ namespace noctalia::config {
       }
       for (const auto& [name, node] : *bars) {
         if (name.str() == std::string_view("order")) {
+          if (const auto* arr = node.as_array()) {
+            schema::readStringArray(*arr, "bar.order", diag);
+          } else {
+            schema::warnWrongType(diag, "bar.order", node, "an array of strings");
+          }
           continue;
         }
         const auto* barTbl = node.as_table();
         if (barTbl == nullptr) {
+          schema::warnWrongType(diag, "bar." + std::string(name.str()), node, "a table");
           continue;
         }
         const std::string base = "bar." + std::string(name.str());
+        if (const toml::node* position = barTbl->get("position"); position != nullptr && !position->is_string()) {
+          schema::warnWrongType(diag, base + ".position", *position, "a string");
+        }
         std::vector<std::string> unknown;
         schema::collectUnknownKeys(*barTbl, schema::barFieldsSchema(), base, unknown);
         for (const auto& path : unknown) {
@@ -713,20 +831,7 @@ namespace noctalia::config {
 
       // Resolve the candidate's plugin catalog without mutating the live registry.
       scripting::PluginRegistry pluginRegistry;
-      {
-        PluginsConfig pc;
-        schema::Diagnostics sink; // schema issues are already reported by checkSection above
-        if (const auto* pluginsTbl = merged["plugins"].as_table()) {
-          const bool sourcesConfigured = (*pluginsTbl)["source"].as_array() != nullptr;
-          schema::readInto(*pluginsTbl, pc, schema::pluginsSchema(), "plugins", sink);
-          if (!sourcesConfigured && pc.sources.empty()) {
-            pc.sources = defaultPluginSources();
-          }
-        } else {
-          pc.sources = defaultPluginSources();
-        }
-        scripting::applyPluginSourcesToRegistry(pluginRegistry, pc);
-      }
+      scripting::applyPluginSourcesToRegistry(pluginRegistry, schema::readPluginsSection(merged));
 
       validateLocation(merged, diag);
       validateBars(merged, diag);
@@ -747,10 +852,13 @@ namespace noctalia::config {
 
   } // namespace
 
-  schema::Diagnostics validateConfigSources(std::string_view configDir, std::string_view settingsTomlPath) {
+  schema::Diagnostics validateConfigSources(
+      std::string_view configDir, const std::span<const std::string> systemConfigDirs, std::string_view settingsTomlPath
+  ) {
     schema::Diagnostics diag;
     std::vector<std::filesystem::path> loadedFiles;
-    const toml::table merged = mergeSources(configDir, settingsTomlPath, diag, loadedFiles);
+    ConfigOriginIndex origins;
+    const toml::table merged = mergeSources(configDir, systemConfigDirs, settingsTomlPath, diag, loadedFiles, origins);
     // [include] is stripped from the merged table, so validate each loaded file's
     // raw [include] shape directly (covers root and subdirectory includes).
     for (const auto& file : loadedFiles) {
@@ -762,18 +870,25 @@ namespace noctalia::config {
       }
     }
     appendMergedConfigDiagnostics(merged, diag);
+    origins.annotate(diag);
     return diag;
   }
 
   schema::Diagnostics validateConfigFile(std::string_view path) {
     schema::Diagnostics diag;
+    const std::filesystem::path file{std::string(path)};
     toml::table parsed;
     try {
-      parsed = toml::parse_file(std::string(path));
+      parsed = toml::parse_file(path);
     } catch (const toml::parse_error& e) {
-      diag.fatal("syntax", formatParseError(std::filesystem::path(std::string(path)), e), "config.syntax");
+      diag.fatalAt(parseErrorOrigin(e, file), "syntax", std::string(e.description()), "config.syntax");
       return diag;
     }
+
+    // Indexed before normalizeLegacyConfig rewrites keys, so legacy warnings still
+    // resolve to the spelling the file actually uses.
+    ConfigOriginIndex origins;
+    origins.record(file, parsed);
 
     LegacyConfigIssues issues;
     normalizeLegacyConfig(parsed, issues);
@@ -781,12 +896,14 @@ namespace noctalia::config {
       diag.warn(issue.path, issue.message);
     }
     appendMergedConfigDiagnostics(parsed, diag);
+    origins.annotate(diag);
     return diag;
   }
 
-  schema::Diagnostics validateMergedConfig(const toml::table& merged) {
+  schema::Diagnostics validateMergedConfig(const toml::table& merged, const ConfigOriginIndex& origins) {
     schema::Diagnostics diag;
     appendMergedConfigDiagnostics(merged, diag);
+    origins.annotate(diag);
     return diag;
   }
 

@@ -15,10 +15,12 @@ class HttpClient;
 class IdleInhibitor;
 class LockKeysService;
 class MprisService;
+class ModemManagerService;
 class BluetoothService;
 class BrightnessService;
 class ClipboardService;
 class EasyEffectsService;
+class ExternalIpService;
 class RenderContext;
 class ScreenshotService;
 class INetworkService;
@@ -41,11 +43,11 @@ namespace scripting {
 class WidgetFactory {
 public:
   explicit WidgetFactory(const BarServices& services);
-  ~WidgetFactory();
+  ~WidgetFactory() = default;
 
   [[nodiscard]] std::unique_ptr<Widget> create(
-      const std::string& name, wl_output* output, float contentScale = 1.0f, const std::string& barPosition = "top",
-      const std::string& barName = "default", float widgetSpacing = 6.0f
+      const std::string& name, wl_output* output, float contentScale = 1.0F, const std::string& barPosition = "top",
+      const std::string& barName = "default", float widgetSpacing = 6.0F, bool enableScroll = true
   ) const;
 
 private:
@@ -60,6 +62,8 @@ private:
   SystemMonitorService* m_sysmon;
   PowerProfilesService* m_powerProfiles;
   INetworkService* m_network;
+  ModemManagerService* m_modem;
+  ExternalIpService* m_externalIp;
   IdleInhibitor* m_idleInhibitor;
   MprisService* m_mpris;
   PipeWireSpectrum* m_audioSpectrum;

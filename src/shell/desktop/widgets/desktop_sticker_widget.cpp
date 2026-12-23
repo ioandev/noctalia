@@ -1,11 +1,12 @@
 #include "shell/desktop/widgets/desktop_sticker_widget.h"
 
 #include "core/log.h"
-#include "render/core/image_decoder.h"
+#include "render/codecs/codecs.h"
 #include "render/core/renderer.h"
 #include "render/core/texture_manager.h"
 #include "render/scene/node.h"
 #include "ui/builders.h"
+#include "ui/controls/image.h"
 #include "util/file_utils.h"
 
 #include <algorithm>
@@ -17,7 +18,7 @@
 namespace {
 
   constexpr Logger kLog("desktop");
-  constexpr float kDefaultStickerSize = 200.0f;
+  constexpr float kDefaultStickerSize = 200.0F;
   constexpr int kMaxStickerGifFrames = 512;
   constexpr std::size_t kMaxStickerGifBytes = 96ULL * 1024 * 1024;
 
@@ -39,17 +40,19 @@ namespace {
 } // namespace
 
 DesktopStickerWidget::DesktopStickerWidget(std::string imagePath, float opacity)
-    : m_imagePath(std::move(imagePath)), m_opacity(std::clamp(opacity, 0.0f, 1.0f)) {}
+    : m_imagePath(std::move(imagePath)), m_opacity(std::clamp(opacity, 0.0F, 1.0F)) {}
 
 DesktopStickerWidget::~DesktopStickerWidget() { unloadFrames(); }
 
 void DesktopStickerWidget::create() {
-  auto rootNode = std::make_unique<Node>();
+  auto rootNode = ui::node({});
   rootNode->setOpacity(m_opacity);
 
   auto image = ui::image({
       .out = &m_image,
       .fit = ImageFit::Contain,
+      // doLayout sizes the sticker from the aspect ratio, known only once the decode lands.
+      .configure = [this](Image& control) { control.setAsyncReadyCallback([this] { requestLayout(); }); },
   });
   rootNode->addChild(std::move(image));
   setRoot(std::move(rootNode));
@@ -61,7 +64,7 @@ bool DesktopStickerWidget::applySetting(
 ) {
   if (key == "opacity") {
     if (const auto* v = std::get_if<double>(&value)) {
-      m_opacity = std::clamp(static_cast<float>(*v), 0.0f, 1.0f);
+      m_opacity = std::clamp(static_cast<float>(*v), 0.0F, 1.0F);
       if (root() != nullptr) {
         root()->setOpacity(m_opacity);
       }
@@ -98,7 +101,7 @@ void DesktopStickerWidget::doLayout(Renderer& renderer) {
 
   if (m_image->hasImage()) {
     const float ar = m_image->aspectRatio();
-    if (ar >= 1.0f) {
+    if (ar >= 1.0F) {
       height = baseSize / ar;
     } else {
       width = baseSize * ar;
@@ -115,7 +118,7 @@ bool DesktopStickerWidget::tryLoadAnimated(Renderer& renderer) {
     return false;
   }
 
-  auto decoded = decodeAnimatedGif(bytes.data(), bytes.size(), kMaxStickerGifFrames, kMaxStickerGifBytes);
+  auto decoded = codecs::decodeAnimatedGif(bytes.data(), bytes.size(), kMaxStickerGifFrames, kMaxStickerGifBytes);
   if (!decoded) {
     kLog.warn("sticker: failed to decode GIF \"{}\": {}", m_imagePath, decoded.error());
     return false;

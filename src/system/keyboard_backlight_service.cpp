@@ -27,6 +27,7 @@ namespace {
   constexpr auto kUpowerInterface = "org.freedesktop.UPower";
   constexpr auto kKbdBacklightInterface = "org.freedesktop.UPower.KbdBacklight";
   constexpr std::string_view kKbdBacklightPathPrefix = "/org/freedesktop/UPower/KbdBacklight/";
+  constexpr int kKbdBacklightStepPercent = 5;
 
   bool isKbdBacklightPath(const sdbus::ObjectPath& path) {
     return std::string_view{path}.starts_with(kKbdBacklightPathPrefix);
@@ -46,6 +47,17 @@ namespace {
       return value;
     }
     return std::nullopt;
+  }
+
+  // Raw quanta for one device from a percentage of its maximum, floored at one quantum so
+  // LEDs with a small maximum range still move.
+  int keyboardBacklightStepQuanta(int stepPercent, int maxBrightness) {
+    if (stepPercent == 0) {
+      return 0;
+    }
+    const int percent = stepPercent > 0 ? stepPercent : -stepPercent;
+    const int magnitude = std::max(1, static_cast<int>(std::round(percent / 100.0 * maxBrightness)));
+    return stepPercent > 0 ? magnitude : -magnitude;
   }
 
 } // namespace
@@ -171,10 +183,10 @@ bool KeyboardBacklightService::setPercent(int percent) {
   return success;
 }
 
-bool KeyboardBacklightService::adjustBrightness(int delta) {
+bool KeyboardBacklightService::adjustBrightness(int stepPercent) {
   bool success = true;
   for (auto& device : m_devices) {
-    if (!setBrightness(*device, device->brightness + delta)) {
+    if (!setBrightness(*device, device->brightness + keyboardBacklightStepQuanta(stepPercent, device->maxBrightness))) {
       success = false;
     }
   }
@@ -194,64 +206,48 @@ bool KeyboardBacklightService::toggleBrightness() {
 void KeyboardBacklightService::setChangeCallback(ChangeCallback callback) { m_changeCallback = std::move(callback); }
 
 void KeyboardBacklightService::registerIpc(IpcService& ipc) {
-  ipc.registerHandler(
-      "keyboard-backlight-set",
-      [this](const std::string& args) -> std::string {
-        const auto parts = noctalia::ipc::splitWords(args);
-        if (parts.size() != 1) {
-          return "error: keyboard-backlight-set requires <value>\n";
-        }
-        const auto parsed = parseInt(parts[0]);
-        if (!parsed.has_value() || *parsed < 0 || *parsed > 100) {
-          return "error: invalid keyboard backlight value (use 0-100 for percentage)\n";
-        }
-        if (!available()) {
-          return "error: keyboard backlight unavailable\n";
-        }
-        return setPercent(*parsed) ? "ok\n" : "error: failed to set keyboard backlight\n";
-      },
-      "keyboard-backlight-set <value>", "Set all keyboard backlights (0-100 percentage)"
-  );
+  ipc.bind(noctalia::cli::msg::keyboardBacklightSet, [this](const std::string& args) -> std::string {
+    const auto parts = noctalia::ipc::splitWords(args);
+    if (parts.size() != 1) {
+      return "error: keyboard-backlight-set requires <value>\n";
+    }
+    const auto parsed = parseInt(parts[0]);
+    if (!parsed.has_value() || *parsed < 0 || *parsed > 100) {
+      return "error: invalid keyboard backlight value (use 0-100 for percentage)\n";
+    }
+    if (!available()) {
+      return "error: keyboard backlight unavailable\n";
+    }
+    return setPercent(*parsed) ? "ok\n" : "error: failed to set keyboard backlight\n";
+  });
 
-  ipc.registerHandler(
-      "keyboard-backlight-up",
-      [this](const std::string& args) -> std::string {
-        if (auto err = rejectArgs("keyboard-backlight-up", args); err.has_value()) {
-          return *err;
-        }
-        if (!available()) {
-          return "error: keyboard backlight unavailable\n";
-        }
-        return adjustBrightness(1) ? "ok\n" : "error: failed to set keyboard backlight\n";
-      },
-      "keyboard-backlight-up", "Increase all keyboard backlights by one level"
-  );
+  ipc.bind(noctalia::cli::msg::keyboardBacklightUp, [this](const std::string& args) -> std::string {
+    if (auto err = rejectArgs("keyboard-backlight-up", args); err.has_value()) {
+      return *err;
+    }
+    if (!available()) {
+      return "error: keyboard backlight unavailable\n";
+    }
+    return adjustBrightness(kKbdBacklightStepPercent) ? "ok\n" : "error: failed to set keyboard backlight\n";
+  });
 
-  ipc.registerHandler(
-      "keyboard-backlight-down",
-      [this](const std::string& args) -> std::string {
-        if (auto err = rejectArgs("keyboard-backlight-down", args); err.has_value()) {
-          return *err;
-        }
-        if (!available()) {
-          return "error: keyboard backlight unavailable\n";
-        }
-        return adjustBrightness(-1) ? "ok\n" : "error: failed to set keyboard backlight\n";
-      },
-      "keyboard-backlight-down", "Decrease all keyboard backlights by one level"
-  );
+  ipc.bind(noctalia::cli::msg::keyboardBacklightDown, [this](const std::string& args) -> std::string {
+    if (auto err = rejectArgs("keyboard-backlight-down", args); err.has_value()) {
+      return *err;
+    }
+    if (!available()) {
+      return "error: keyboard backlight unavailable\n";
+    }
+    return adjustBrightness(-kKbdBacklightStepPercent) ? "ok\n" : "error: failed to set keyboard backlight\n";
+  });
 
-  ipc.registerHandler(
-      "keyboard-backlight-toggle",
-      [this](const std::string& args) -> std::string {
-        if (auto err = rejectArgs("keyboard-backlight-toggle", args); err.has_value()) {
-          return *err;
-        }
-        if (!available()) {
-          return "error: keyboard backlight unavailable\n";
-        }
-        return toggleBrightness() ? "ok\n" : "error: failed to set keyboard backlight\n";
-      },
-      "keyboard-backlight-toggle", "Toggle all keyboard backlights on/off"
-  );
+  ipc.bind(noctalia::cli::msg::keyboardBacklightToggle, [this](const std::string& args) -> std::string {
+    if (auto err = rejectArgs("keyboard-backlight-toggle", args); err.has_value()) {
+      return *err;
+    }
+    if (!available()) {
+      return "error: keyboard backlight unavailable\n";
+    }
+    return toggleBrightness() ? "ok\n" : "error: failed to set keyboard backlight\n";
+  });
 }

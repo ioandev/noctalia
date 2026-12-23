@@ -18,35 +18,31 @@
 
 namespace {
 
-  bool formatShowsSeconds(const std::string& format) {
-    return format.contains("%S") || format.contains("%T") || format.contains("%X");
-  }
+  float clockFontSize(float contentScale) { return Style::fontSizeBody * 4.0F * contentScale; }
 
-  float clockFontSize(float contentScale) { return Style::fontSizeBody * 4.0f * contentScale; }
-
-  float analogClockSize(float contentScale) { return Style::fontSizeBody * 5.25f * contentScale; }
+  float analogClockSize(float contentScale) { return Style::fontSizeBody * 5.25F * contentScale; }
 
   struct AnalogDialMetrics {
-    float center = 0.0f;
-    float scale = 1.0f;
-    float dialRadius = 0.0f;
-    float borderWidth = 0.0f;
-    float faceSize = 0.0f;
-    float faceOffset = 0.0f;
-    float minuteLength = 0.0f;
-    float minuteWidth = 0.0f;
-    float hourLength = 0.0f;
-    float hourWidth = 0.0f;
+    float center = 0.0F;
+    float scale = 1.0F;
+    float dialRadius = 0.0F;
+    float borderWidth = 0.0F;
+    float faceSize = 0.0F;
+    float faceOffset = 0.0F;
+    float minuteLength = 0.0F;
+    float minuteWidth = 0.0F;
+    float hourLength = 0.0F;
+    float hourWidth = 0.0F;
   };
 
-  [[nodiscard]] AnalogDialMetrics analogDialMetrics(float size, float scale) {
-    const float center = size * 0.5f;
-    const float borderWidth = std::max(1.5f, 2.0f * scale);
-    const float hourLength = std::max(4.0f, 5.5f * scale);
-    const float hourWidth = std::max(1.75f, 2.25f * scale);
-    const float edgePadding = std::max(3.0f, 3.5f * scale) + hourWidth * 0.5f;
-    const float dialRadius = std::max(1.0f, center - edgePadding - borderWidth * 0.5f);
-    const float faceSize = dialRadius * 2.0f;
+  AnalogDialMetrics analogDialMetrics(float size, float scale) {
+    const float center = size * 0.5F;
+    const float borderWidth = std::max(1.5F, 2.0F * scale);
+    const float hourLength = std::max(4.0F, 5.5F * scale);
+    const float hourWidth = std::max(1.75F, 2.25F * scale);
+    const float edgePadding = std::max(3.0F, 3.5F * scale) + hourWidth * 0.5F;
+    const float dialRadius = std::max(1.0F, center - edgePadding - borderWidth * 0.5F);
+    const float faceSize = dialRadius * 2.0F;
     return {
         .center = center,
         .scale = scale,
@@ -54,20 +50,19 @@ namespace {
         .borderWidth = borderWidth,
         .faceSize = faceSize,
         .faceOffset = center - dialRadius,
-        .minuteLength = std::max(2.5f, 3.0f * scale),
-        .minuteWidth = std::max(1.0f, 1.25f * scale),
+        .minuteLength = std::max(2.5F, 3.0F * scale),
+        .minuteWidth = std::max(1.0F, 1.25F * scale),
         .hourLength = hourLength,
         .hourWidth = hourWidth,
     };
   }
 
-  constexpr float kShadowAlpha = 0.6f;
-  constexpr float kShadowOffset = 1.5f;
-  constexpr float kHourHandReach = 0.54f;
-  constexpr float kMinuteHandReach = 0.90f;
-  constexpr float kSecondHandReach = 0.84f;
+  constexpr float kShadowAlpha = 0.3F;
+  constexpr float kHourHandReach = 0.54F;
+  constexpr float kMinuteHandReach = 0.90F;
+  constexpr float kSecondHandReach = 0.84F;
 
-  [[nodiscard]] float degreesToRadians(float degrees) { return degrees * (std::numbers::pi_v<float> / 180.0f); }
+  float degreesToRadians(float degrees) { return degrees * (std::numbers::pi_v<float> / 180.0F); }
 
   struct LocalTimeParts {
     int hour = 0;
@@ -75,15 +70,16 @@ namespace {
     int second = 0;
   };
 
-  [[nodiscard]] LocalTimeParts currentLocalTimeParts(const std::string& tzName) {
+  LocalTimeParts currentLocalTimeParts(const std::string& tzName) {
     using namespace std::chrono;
     const auto now = floor<seconds>(system_clock::now());
     if (tzName.empty()) {
       const std::time_t timestamp = system_clock::to_time_t(now);
       std::tm localTime{};
-#if defined(_WIN32)
+#ifdef _WIN32
       localtime_s(&localTime, &timestamp);
 #else
+      ::tzset();
       localtime_r(&timestamp, &localTime);
 #endif
       return {
@@ -113,33 +109,33 @@ namespace {
     };
   }
 
-  [[nodiscard]] Color resolvedColor(const ColorSpec& spec) { return resolveColorSpec(spec); }
+  Color resolvedColor(const ColorSpec& spec) { return resolveColorSpec(spec); }
 
   RectNode* addHand(Node& pivot, float width, float length, const Color& color) {
     auto hand = std::make_unique<RectNode>();
     hand->setSize(width, length);
-    hand->setPosition(-width * 0.5f, -length);
+    hand->setPosition(-width * 0.5F, -length);
     RoundedRectStyle style;
     style.fill = color;
-    style.radius = width * 0.5f;
+    style.radius = width * 0.5F;
     hand->setStyle(style);
     return static_cast<RectNode*>(pivot.addChild(std::move(hand)));
   }
 
   Node* addHandPivot(Node& parent, float center, float width, float length, const Color& color) {
-    auto pivot = std::make_unique<Node>();
+    auto pivot = ui::node({});
     pivot->setPosition(center, center);
-    pivot->setSize(0.0f, 0.0f);
+    pivot->setSize(0.0F, 0.0F);
     pivot->setParticipatesInLayout(false);
     auto* pivotPtr = static_cast<Node*>(parent.addChild(std::move(pivot)));
-    (void)addHand(*pivotPtr, width, length, color);
+    addHand(*pivotPtr, width, length, color);
     return pivotPtr;
   }
 
   void addTickMark(
       Node& parent, float center, float angleRad, float width, float length, float dialRadius, const Color& color
   ) {
-    auto pivot = std::make_unique<Node>();
+    auto pivot = ui::node({});
     pivot->setPosition(center, center);
     pivot->setRotation(angleRad);
     pivot->setParticipatesInLayout(false);
@@ -147,10 +143,10 @@ namespace {
 
     auto mark = std::make_unique<RectNode>();
     mark->setSize(width, length);
-    mark->setPosition(-width * 0.5f, -dialRadius);
+    mark->setPosition(-width * 0.5F, -dialRadius);
     RoundedRectStyle style;
     style.fill = color;
-    style.radius = width * 0.5f;
+    style.radius = width * 0.5F;
     mark->setStyle(style);
     pivotPtr->addChild(std::move(mark));
   }
@@ -158,7 +154,7 @@ namespace {
   void buildAnalogTicks(Node& ticksRoot, const AnalogDialMetrics& metrics, const Color& color) {
     for (int minute = 0; minute < 60; ++minute) {
       const bool hourMark = (minute % 5) == 0;
-      const float angle = degreesToRadians(static_cast<float>(minute) * 6.0f);
+      const float angle = degreesToRadians(static_cast<float>(minute) * 6.0F);
       addTickMark(
           ticksRoot, metrics.center, angle, hourMark ? metrics.hourWidth : metrics.minuteWidth,
           hourMark ? metrics.hourLength : metrics.minuteLength, metrics.dialRadius, color
@@ -171,7 +167,7 @@ namespace {
       const bool hourMark = (minute % 5) == 0;
       const float width = hourMark ? metrics.hourWidth : metrics.minuteWidth;
       const float length = hourMark ? metrics.hourLength : metrics.minuteLength;
-      const float angle = degreesToRadians(static_cast<float>(minute) * 6.0f);
+      const float angle = degreesToRadians(static_cast<float>(minute) * 6.0F);
 
       auto* pivot = ticksRoot.children()[minute].get();
       pivot->setPosition(metrics.center, metrics.center);
@@ -179,10 +175,10 @@ namespace {
 
       auto* mark = static_cast<RectNode*>(pivot->children().front().get());
       mark->setSize(width, length);
-      mark->setPosition(-width * 0.5f, -metrics.dialRadius);
+      mark->setPosition(-width * 0.5F, -metrics.dialRadius);
       RoundedRectStyle style = mark->style();
       style.fill = color;
-      style.radius = width * 0.5f;
+      style.radius = width * 0.5F;
       mark->setStyle(style);
     }
   }
@@ -208,24 +204,26 @@ DesktopClockWidget::Style DesktopClockWidget::styleFromSetting(std::string_view 
 
 DesktopClockWidget::DesktopClockWidget(Options options)
     : m_style(options.style), m_format(std::move(options.format)), m_color(options.color), m_shadow(options.shadow),
-      m_showCircle(options.showCircle), m_timezone(std::move(options.timezone)), m_centerText(options.centerText),
-      m_showsSeconds(m_style == Style::Analog || formatShowsSeconds(m_format)) {}
+      m_showCircle(options.showCircle), m_showSeconds(options.showSeconds), m_timezone(std::move(options.timezone)),
+      m_centerText(options.centerText),
+      m_showsSeconds((m_style == Style::Analog && m_showSeconds) || formatShowsSeconds(m_format)) {}
 
 void DesktopClockWidget::create() {
-  auto rootNode = std::make_unique<Node>();
+  auto rootNode = ui::node({});
 
-  auto digitalRoot = std::make_unique<Node>();
+  auto digitalRoot = ui::node({});
   m_digitalRoot = digitalRoot.get();
   auto label = ui::label({
       .out = &m_label,
       .fontSize = clockFontSize(contentScale()),
       .fontWeight = FontWeight::Bold,
+      .fontFeatures = "tnum",
       .color = m_color,
   });
   m_digitalRoot->addChild(std::move(label));
   rootNode->addChild(std::move(digitalRoot));
 
-  auto analogRoot = std::make_unique<Node>();
+  auto analogRoot = ui::node({});
   m_analogRoot = analogRoot.get();
   m_analogRoot->setVisible(m_style == Style::Analog);
 
@@ -234,26 +232,26 @@ void DesktopClockWidget::create() {
   m_analogRoot->setSize(size, size);
 
   const Color handColor = resolvedColor(m_color);
-  const Color secondColor = Color(handColor.r, handColor.g, handColor.b, handColor.a * 0.72f);
+  const Color secondColor = Color(handColor.r, handColor.g, handColor.b, handColor.a * 0.72F);
   const AnalogDialMetrics metrics = analogDialMetrics(size, scale);
 
   auto face = std::make_unique<RectNode>();
   m_face = face.get();
   RoundedRectStyle faceStyle;
-  faceStyle.fill = Color(0.0f, 0.0f, 0.0f, 0.0f);
+  faceStyle.fill = Color(0.0F, 0.0F, 0.0F, 0.0F);
   faceStyle.border = handColor;
   m_face->setStyle(faceStyle);
   m_analogRoot->addChild(std::move(face));
 
-  auto ticksRoot = std::make_unique<Node>();
+  auto ticksRoot = ui::node({});
   m_ticksRoot = ticksRoot.get();
   m_ticksRoot->setParticipatesInLayout(false);
   buildAnalogTicks(*m_ticksRoot, metrics, handColor);
   m_analogRoot->addChild(std::move(ticksRoot));
 
-  const float hourWidth = std::max(2.2f, 2.65f * scale);
-  const float minuteWidth = std::max(1.75f, 2.0f * scale);
-  const float secondWidth = std::max(1.0f, 1.25f * scale);
+  const float hourWidth = std::max(2.2F, 2.65F * scale);
+  const float minuteWidth = std::max(1.75F, 2.0F * scale);
+  const float secondWidth = std::max(1.0F, 1.25F * scale);
   m_hourPivot = addHandPivot(*m_analogRoot, metrics.center, hourWidth, metrics.dialRadius * kHourHandReach, handColor);
   m_minutePivot =
       addHandPivot(*m_analogRoot, metrics.center, minuteWidth, metrics.dialRadius * kMinuteHandReach, handColor);
@@ -262,12 +260,12 @@ void DesktopClockWidget::create() {
 
   auto hub = std::make_unique<RectNode>();
   m_hub = hub.get();
-  const float hubSize = std::max(4.0f, 5.0f * scale);
+  const float hubSize = std::max(4.0F, 5.0F * scale);
   hub->setSize(hubSize, hubSize);
-  hub->setPosition(metrics.center - hubSize * 0.5f, metrics.center - hubSize * 0.5f);
+  hub->setPosition(metrics.center - hubSize * 0.5F, metrics.center - hubSize * 0.5F);
   RoundedRectStyle hubStyle;
   hubStyle.fill = handColor;
-  hubStyle.radius = hubSize * 0.5f;
+  hubStyle.radius = hubSize * 0.5F;
   hub->setStyle(hubStyle);
   m_analogRoot->addChild(std::move(hub));
 
@@ -276,8 +274,13 @@ void DesktopClockWidget::create() {
   syncDigitalTextAlign();
   syncStyleVisibility();
   syncCircleVisibility();
+  syncSecondHandVisibility();
   applyShadow();
   syncAnalogColors();
+  m_paletteConn = paletteChanged().connect([this] {
+    syncAnalogColors();
+    requestRedraw();
+  });
   updateAnalogHands();
 }
 
@@ -308,6 +311,12 @@ void DesktopClockWidget::syncCircleVisibility() {
   }
 }
 
+void DesktopClockWidget::syncSecondHandVisibility() {
+  if (m_secondPivot != nullptr) {
+    m_secondPivot->setVisible(m_showSeconds);
+  }
+}
+
 void DesktopClockWidget::syncDigitalTextAlign() {
   if (m_label == nullptr) {
     return;
@@ -321,7 +330,7 @@ void DesktopClockWidget::syncAnalogColors() {
   }
 
   const Color handColor = resolvedColor(m_color);
-  const Color secondColor = Color(handColor.r, handColor.g, handColor.b, handColor.a * 0.72f);
+  const Color secondColor = Color(handColor.r, handColor.g, handColor.b, handColor.a * 0.72F);
   const float scale = contentScale();
   const AnalogDialMetrics metrics = analogDialMetrics(m_analogRoot->width(), scale);
 
@@ -342,6 +351,12 @@ void DesktopClockWidget::syncAnalogColors() {
   applyHandColor(m_hourPivot, handColor);
   applyHandColor(m_minutePivot, handColor);
   applyHandColor(m_secondPivot, secondColor);
+
+  if (m_hub != nullptr) {
+    RoundedRectStyle hubStyle = m_hub->style();
+    hubStyle.fill = handColor;
+    m_hub->setStyle(hubStyle);
+  }
 
   if (m_ticksRoot != nullptr && m_showCircle) {
     layoutAnalogTicks(*m_ticksRoot, metrics, handColor);
@@ -371,18 +386,18 @@ void DesktopClockWidget::layoutAnalog(Renderer& /*renderer*/, float size) {
     m_secondPivot->setPosition(metrics.center, metrics.center);
   }
 
-  const float hourWidth = std::max(2.2f, 2.65f * scale);
-  const float minuteWidth = std::max(1.75f, 2.0f * scale);
-  const float secondWidth = std::max(1.0f, 1.25f * scale);
+  const float hourWidth = std::max(2.2F, 2.65F * scale);
+  const float minuteWidth = std::max(1.75F, 2.0F * scale);
+  const float secondWidth = std::max(1.0F, 1.25F * scale);
   const auto resizeHand = [](Node* pivot, float width, float length) {
     if (pivot == nullptr || pivot->children().empty()) {
       return;
     }
     auto* hand = static_cast<RectNode*>(pivot->children().front().get());
     hand->setSize(width, length);
-    hand->setPosition(-width * 0.5f, -length);
+    hand->setPosition(-width * 0.5F, -length);
     RoundedRectStyle style = hand->style();
-    style.radius = width * 0.5f;
+    style.radius = width * 0.5F;
     hand->setStyle(style);
   };
   resizeHand(m_hourPivot, hourWidth, metrics.dialRadius * kHourHandReach);
@@ -390,12 +405,12 @@ void DesktopClockWidget::layoutAnalog(Renderer& /*renderer*/, float size) {
   resizeHand(m_secondPivot, secondWidth, metrics.dialRadius * kSecondHandReach);
 
   if (m_hub != nullptr) {
-    const float hubSize = std::max(4.0f, 5.0f * scale);
+    const float hubSize = std::max(4.0F, 5.0F * scale);
     m_hub->setSize(hubSize, hubSize);
-    m_hub->setPosition(metrics.center - hubSize * 0.5f, metrics.center - hubSize * 0.5f);
+    m_hub->setPosition(metrics.center - hubSize * 0.5F, metrics.center - hubSize * 0.5F);
     RoundedRectStyle hubStyle = m_hub->style();
     hubStyle.fill = handColor;
-    hubStyle.radius = hubSize * 0.5f;
+    hubStyle.radius = hubSize * 0.5F;
     m_hub->setStyle(hubStyle);
   }
 
@@ -413,36 +428,40 @@ void DesktopClockWidget::layoutDigital(Renderer& renderer) {
   applyShadow();
   update(renderer);
   m_label->measure(renderer);
-  // Start-aligned mode shifts the label right so proportional digits stay visually stable; centered
-  // mode relies on TextAlign::Center inside the reserved widest-digit width.
-  m_label->setPosition(m_centerText ? 0.0f : m_digitOffsetX, 0.0f);
+  // Both alignments use the same stable-width label. The desktop host centers the content root in
+  // its tile; TextAlign then controls the text's position within that stable box.
+  m_label->setPosition(0.0F, 0.0F);
   if (m_digitalRoot != nullptr) {
-    m_digitalRoot->setSize(m_label->width() + m_digitOffsetX, m_label->height());
+    m_digitalRoot->setSize(m_label->width(), m_label->height());
   }
   if (root() != nullptr && m_digitalRoot != nullptr) {
-    root()->setSize(m_digitalRoot->width(), m_digitalRoot->height());
+    // Include the shadow offset so a tight widget box fits the shadow instead of clipping it.
+    const float shadowPadX = m_shadow ? ::Style::textShadowOffsetX : 0.0F;
+    const float shadowPadY = m_shadow ? ::Style::textShadowOffsetY : 0.0F;
+    root()->setSize(m_digitalRoot->width() + shadowPadX, m_digitalRoot->height() + shadowPadY);
   }
 }
 
 void DesktopClockWidget::updateAnalogHands() {
   const LocalTimeParts time = currentLocalTimeParts(m_timezone);
-  if (time.hour == m_lastHour && time.minute == m_lastMinute && time.second == m_lastSecond) {
+  const int second = m_showSeconds ? time.second : 0;
+  if (time.hour == m_lastHour && time.minute == m_lastMinute && second == m_lastSecond) {
     return;
   }
 
   m_lastHour = time.hour;
   m_lastMinute = time.minute;
-  m_lastSecond = time.second;
+  m_lastSecond = second;
 
   const float hourAngle = degreesToRadians(
       (static_cast<float>(time.hour % 12)
-       + static_cast<float>(time.minute) / 60.0f
-       + static_cast<float>(time.second) / 3600.0f)
-      * 30.0f
+       + static_cast<float>(time.minute) / 60.0F
+       + static_cast<float>(second) / 3600.0F)
+      * 30.0F
   );
   const float minuteAngle =
-      degreesToRadians((static_cast<float>(time.minute) + static_cast<float>(time.second) / 60.0f) * 6.0f);
-  const float secondAngle = degreesToRadians(static_cast<float>(time.second) * 6.0f);
+      degreesToRadians((static_cast<float>(time.minute) + static_cast<float>(second) / 60.0F) * 6.0F);
+  const float secondAngle = degreesToRadians(static_cast<float>(second) * 6.0F);
 
   if (m_hourPivot != nullptr) {
     m_hourPivot->setRotation(hourAngle);
@@ -462,9 +481,11 @@ bool DesktopClockWidget::applySetting(
   if (key == "clock_style") {
     if (const auto* v = std::get_if<std::string>(&value)) {
       m_style = styleFromSetting(*v);
-      m_showsSeconds = m_style == Style::Analog || formatShowsSeconds(m_format);
+      m_showsSeconds = (m_style == Style::Analog && m_showSeconds) || formatShowsSeconds(m_format);
       syncStyleVisibility();
       syncCircleVisibility();
+      syncSecondHandVisibility();
+      m_lastHour = m_lastMinute = m_lastSecond = -1;
       requestLayout();
       (void)allSettings;
       (void)renderer;
@@ -485,7 +506,7 @@ bool DesktopClockWidget::applySetting(
   if (key == "format") {
     if (const auto* v = std::get_if<std::string>(&value)) {
       m_format = *v;
-      m_showsSeconds = m_style == Style::Analog || formatShowsSeconds(m_format);
+      m_showsSeconds = (m_style == Style::Analog && m_showSeconds) || formatShowsSeconds(m_format);
       m_lastText.clear();
       requestUpdate();
       return true;
@@ -509,7 +530,7 @@ bool DesktopClockWidget::applySetting(
       m_shadow = *v;
       applyShadow();
       syncAnalogColors();
-      requestRedraw();
+      requestLayout();
       return true;
     }
     return false;
@@ -520,6 +541,17 @@ bool DesktopClockWidget::applySetting(
       syncCircleVisibility();
       syncAnalogColors();
       requestLayout();
+      return true;
+    }
+    return false;
+  }
+  if (key == "show_seconds") {
+    if (const auto* v = std::get_if<bool>(&value)) {
+      m_showSeconds = *v;
+      m_showsSeconds = (m_style == Style::Analog && m_showSeconds) || formatShowsSeconds(m_format);
+      m_lastHour = m_lastMinute = m_lastSecond = -1;
+      syncSecondHandVisibility();
+      requestUpdate();
       return true;
     }
     return false;
@@ -570,31 +602,24 @@ void DesktopClockWidget::updateStableDigitalWidth(Renderer& renderer, const std:
   if (fontSize != m_metricsFontSize || m_fontFamily != m_metricsFontFamily) {
     m_metricsFontSize = fontSize;
     m_metricsFontFamily = m_fontFamily;
-    float widest = -1.0f;
-    float advanceSum = 0.0f;
+    float widest = -1.0F;
     for (char digit = '0'; digit <= '9'; ++digit) {
       const std::string glyph(1, digit);
-      const float advance =
-          renderer.measureText(glyph, fontSize, FontWeight::Bold, 0.0f, 0, TextAlign::Start, m_fontFamily).width;
-      advanceSum += advance;
+      const float advance = renderer.measureText(glyph, fontSize, {FontWeight::Bold, m_fontFamily, "tnum"}).width;
       if (advance > widest) {
         widest = advance;
         m_widestDigit = digit;
       }
     }
-    m_maxDigitAdvance = widest;
-    m_meanDigitAdvance = advanceSum / 10.0f;
     m_stableSample.clear(); // force a width recompute below
   }
 
   // Normalize digits to the widest glyph: the result's width is invariant across
   // seconds (and minutes), so the box keeps a constant size and never reflows.
   std::string sample = text;
-  int digitCount = 0;
   for (char& ch : sample) {
     if (ch >= '0' && ch <= '9') {
       ch = m_widestDigit;
-      ++digitCount;
     }
   }
   if (sample == m_stableSample) {
@@ -602,18 +627,15 @@ void DesktopClockWidget::updateStableDigitalWidth(Renderer& renderer, const std:
   }
   m_stableSample = sample;
 
-  const float width =
-      renderer.measureText(sample, fontSize, FontWeight::Bold, 0.0f, 0, TextAlign::Start, m_fontFamily).width;
-  const float offset = m_centerText ? 0.0f : static_cast<float>(digitCount) * (m_maxDigitAdvance - m_meanDigitAdvance);
-  if (std::abs(width - m_stableWidth) > 0.5f || std::abs(offset - m_digitOffsetX) > 0.5f) {
+  const float width = renderer.measureText(sample, fontSize, {FontWeight::Bold, m_fontFamily, "tnum"}).width;
+  if (std::abs(width - m_stableWidth) > 0.5F) {
     m_stableWidth = width;
-    m_digitOffsetX = offset;
     m_label->setMinWidth(m_stableWidth);
     m_label->setMaxWidth(m_stableWidth);
     // Re-arm layout only when the change surfaces outside layout (a non-digit field like the
-    // date/AM-PM rolling over on the Update tick). During layout() the new width/offset already
+    // date/AM-PM rolling over on the Update tick). During layout() the new width already
     // apply in this same pass, and its two box-fit passes (base then fitted scale) each measure a
-    // different width — re-arming here would loop forever. The nested update() inside doLayout opens
+    // different width; re-arming here would loop forever. The nested update() inside doLayout opens
     // an Update phase scope, so guard on isLayingOut() rather than the phase.
     if (!isLayingOut()) {
       requestLayout();
@@ -648,8 +670,9 @@ void DesktopClockWidget::applyShadow() {
     return;
   }
   if (m_shadow) {
-    const float offset = kShadowOffset * contentScale();
-    m_label->setShadow(Color(0.0f, 0.0f, 0.0f, kShadowAlpha), offset, offset);
+    m_label->setShadow(
+        colorSpecFromRole(ColorRole::Shadow, kShadowAlpha), ::Style::textShadowOffsetX, ::Style::textShadowOffsetY
+    );
   } else {
     m_label->clearShadow();
   }

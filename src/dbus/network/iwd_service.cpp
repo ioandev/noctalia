@@ -1,6 +1,7 @@
 #include "dbus/network/iwd_service.h"
 
 #include "core/log.h"
+#include "dbus/network/iwd_diagnostics.h"
 #include "dbus/network/iwd_secret_agent.h"
 #include "dbus/system_bus.h"
 #include "system/rfkill_helper.h"
@@ -24,6 +25,7 @@ namespace {
   const sdbus::ObjectPath kRootPath{"/"};
   constexpr auto kDeviceInterface = "net.connman.iwd.Device";
   constexpr auto kStationInterface = "net.connman.iwd.Station";
+  constexpr auto kStationDiagnosticInterface = "net.connman.iwd.StationDiagnostic";
   constexpr auto kNetworkInterface = "net.connman.iwd.Network";
   constexpr auto kKnownNetworkInterface = "net.connman.iwd.KnownNetwork";
   constexpr auto kObjectManagerInterface = "org.freedesktop.DBus.ObjectManager";
@@ -43,17 +45,7 @@ namespace {
 
   constexpr auto kPropertiesInterface = "org.freedesktop.DBus.Properties";
 
-  std::uint8_t signalToPercent(std::int16_t dBm) {
-    if (dBm <= -100) {
-      return 0;
-    }
-    if (dBm >= -50) {
-      return 100;
-    }
-    return static_cast<std::uint8_t>(2 * (dBm + 100));
-  }
-
-  std::uint8_t signalFromIwdStrength(std::int16_t centiDbm) { return signalToPercent(centiDbm / 100); }
+  std::uint8_t signalFromIwdStrength(std::int16_t centiDbm) { return iwd_diagnostics::signalToPercent(centiDbm / 100); }
 
   std::optional<std::string> stringProp(const VariantMap& props, std::string_view name) {
     const auto it = props.find(std::string{name});
@@ -272,6 +264,16 @@ void IwdService::refresh() {
         next.signalStrength = std::max(next.signalStrength, strength);
       }
     }
+
+    if (connected) {
+      try {
+        VariantMap diagnostics;
+        stationProxy->callMethod("GetDiagnostics").onInterface(kStationDiagnosticInterface).storeResultsTo(diagnostics);
+        iwd_diagnostics::applyStationDiagnostics(next, diagnostics);
+      } catch (const sdbus::Error& e) {
+        kLog.debug("GetDiagnostics failed on {}: {}", std::string(stationPath), e.what());
+      }
+    }
   }
 
   std::ranges::sort(aps, [](const AccessPointInfo& a, const AccessPointInfo& b) {
@@ -340,7 +342,7 @@ bool IwdService::activateAccessPoint(const AccessPointInfo& ap, const std::strin
   return activateAccessPoint(ap);
 }
 
-void IwdService::setWirelessEnabled(bool enabled) {
+void IwdService::setWirelessEnabled(bool enabled, WirelessEnabledCompletion onComplete) {
   const bool softBlocked = !enabled;
   bool rfkillDone = false;
   for (const auto& [stationPath, ifname] : m_deviceNames) {
@@ -350,8 +352,7 @@ void IwdService::setWirelessEnabled(bool enabled) {
     }
     const RfkillSwitchResult result = setRfkillSoftBlockedForNetInterface(ifname, softBlocked);
     if (result.hardBlocked) {
-      kLog.warn("setWirelessEnabled: rfkill hard block on {}", ifname);
-      break;
+      kLog.warn("setWirelessEnabled: rfkill reports a hard block on {}", ifname);
     }
     if (result.success) {
       rfkillDone = true;
@@ -362,25 +363,31 @@ void IwdService::setWirelessEnabled(bool enabled) {
   if (!rfkillDone) {
     const RfkillSwitchResult fallback = setRfkillSoftBlocked(RfkillDeviceType::Wlan, softBlocked);
     if (fallback.hardBlocked) {
-      kLog.warn("setWirelessEnabled: wlan rfkill hard block is active");
-    } else if (fallback.success) {
+      kLog.warn("setWirelessEnabled: wlan rfkill reports a hard block");
+    }
+    if (fallback.success) {
       rfkillDone = true;
     } else if (!fallback.detail.empty()) {
       kLog.debug("setWirelessEnabled: wlan rfkill fallback: {}", fallback.detail);
     }
   }
 
+  bool poweredUpdated = false;
   for (const auto& [stationPath, ifname] : m_deviceNames) {
     (void)ifname;
     try {
       auto device = sdbus::createProxy(m_bus.connection(), kIwdBusName, sdbus::ObjectPath{stationPath});
       device->setProperty("Powered").onInterface(kDeviceInterface).toValue(enabled);
+      poweredUpdated = true;
     } catch (const sdbus::Error& e) {
       kLog.debug("setting IWD Powered failed on {}: {}", stationPath, e.what());
     }
   }
 
   refresh();
+  if (onComplete) {
+    onComplete(rfkillDone || poweredUpdated);
+  }
 }
 
 void IwdService::disconnect() {

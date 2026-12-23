@@ -3,11 +3,11 @@
 #include "config/config_types.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"
-#include "render/core/texture_manager.h"
-#include "render/core/wallpaper_types.h"
+#include "render/core/shared_texture_cache.h"
 #include "render/scene/node.h"
-#include "render/scene/wallpaper_node.h"
-#include "wayland/layer_surface.h"
+#include "shell/render/wallpaper_node.h"
+#include "shell/render/wallpaper_types.h"
+#include "shell/wayland/layer_surface.h"
 
 #include <cstdint>
 #include <memory>
@@ -39,13 +39,16 @@ struct WallpaperInstance {
   std::string queuedPath;
   WallpaperSourceKind currentSourceKind = WallpaperSourceKind::Image;
   WallpaperSourceKind nextSourceKind = WallpaperSourceKind::Image;
-  Color currentColor = rgba(0.0f, 0.0f, 0.0f, 1.0f);
-  Color nextColor = rgba(0.0f, 0.0f, 0.0f, 1.0f);
-  TextureHandle currentTexture;
-  TextureHandle nextTexture;
+  Color currentColor = rgba(0.0F, 0.0F, 0.0F, 1.0F);
+  Color nextColor = rgba(0.0F, 0.0F, 0.0F, 1.0F);
+  SharedTextureCache::Lease currentImage;
+  SharedTextureCache::Lease nextImage;
+  // Image still decoding; it starts the change to loadingPath once its texture is uploaded.
+  SharedTextureCache::Lease loadingImage;
+  std::string loadingPath;
 
   // Transition state
-  float transitionTime = 0.0f;
+  float transitionTime = 0.0F;
   bool transitioning = false;
   WallpaperTransitionDirection transitionDirection = WallpaperTransitionDirection::Forward;
   AnimationManager::Id transitionAnimId = 0;

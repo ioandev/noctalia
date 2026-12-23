@@ -1,15 +1,15 @@
 {
   "auth": {
     "fingerprint": {
-      "disconnected": "Втрачено зв'язок із датчиком відбитків пальців.",
-      "error": "Помилка автентифікації за відбиком пальця.",
-      "no-match": "Відбиток пальця не збігається.",
-      "not-centered": "Прикладіть палець до центру датчика і спробуйте знову.",
+      "disconnected": "Втрачено зв'язок із датчиком відбитків пальців",
+      "error": "Помилка автентифікації за відбиком пальця",
+      "no-match": "Відбиток пальця не збігається",
+      "not-centered": "Приклади палець до центру датчика та спробуй знову",
       "present": "Зчитування відбитку пальця…",
-      "ready": "Прикладіть палець до датчика.",
-      "remove-and-retry": "Приберіть палець із датчика та спробуйте знову.",
-      "retry": "Відскануйте відбиток пальця повторно.",
-      "swipe-too-short": "Ви занадто швидко прибрали палець. Спробуйте ще раз.",
+      "ready": "Приклади палець до датчика",
+      "remove-and-retry": "Прибери палець із датчика та спробуй знову",
+      "retry": "Відскануй відбиток пальця ще раз",
+      "swipe-too-short": "Ти занадто швидко прибрав палець, спробуй ще раз",
       "too-many-attempts": "Зчитування відбитків пальців вимкнено (забагато спроб)."
     },
     "pam": {
@@ -19,20 +19,64 @@
     },
     "polkit": {
       "authenticate": "Автентифікувати",
-      "authenticating": "Виконання автентифікації…",
-      "default-message": "Пройдіть автентифікацію.",
+      "authenticating": "Автентифікація…",
+      "default-message": "Пройди автентифікацію",
       "invalid-password": "Пароль неправильний.",
       "password-placeholder": "Пароль",
-      "title": "Автентифікуйтеся"
+      "title": "Автентифікуйся"
     }
   },
   "bar": {
+    "annotate": {
+      "capture-new-region": "Захопити нову область (Ctrl+R) · Внесені зміни втрачаються",
+      "close": "Закрити редактор",
+      "color-black": "Чорний (8)",
+      "color-blue": "Синій (4)",
+      "color-green": "Зелений (3)",
+      "color-orange": "Оранжевий (5)",
+      "color-purple": "Фіолетовий (6)",
+      "color-red": "Червоний (1)",
+      "color-white": "Білий (7)",
+      "color-yellow": "Жовтий (2)",
+      "copy": "Копіювати анотоване зображення (Ctrl+C)",
+      "cursor": "Показувати курсор на захопленному екрані (p)",
+      "cursor-capture-failed": "Ховання/Показування курсора з редактора недоступно; поточний композитор не надав зображення курсору",
+      "cursor-live": "Спочатку заморозь екран щоб сховати/показати курсор (Z)",
+      "cursor-not-captured": "Ховання/Показування курсора з редактора недоступно; поточний композитор не може захоплювати курсор окремо",
+      "done": "Застосувати зміни (Enter)",
+      "fill-off": "Заповнення фігур: Вимк. (f)",
+      "fill-opaque": "Заповнення фігур: Непрозоре (f)",
+      "fill-semi": "Заповнення фігур: Напівпрозоре (f)",
+      "freeze": "Заморозити екран під анотаціями (z)",
+      "move-toolbar": "Потягни щоб перемістити панель інструментів",
+      "redo": "Вернути (Ctrl+Shift+Z)",
+      "save": "Зберегти анотоване зображення (Ctrl+S)",
+      "size-decrease": "Тонше ( [ )",
+      "size-increase": "Товще ( ] )",
+      "size-large": "Товстий",
+      "size-medium": "Середній",
+      "size-small": "Тонкий",
+      "tool-arrow": "Стрілка (a) · затисни Shift щоб прилипати до куту",
+      "tool-blur": "Розмити область (u)",
+      "tool-brush": "Пензель (b)",
+      "tool-circle": "Еліпс (o) · затисни Shift щоб намалювати коло",
+      "tool-crop": "Обрізати (c)",
+      "tool-eraser": "Гумка (e)",
+      "tool-highlighter": "Маркер (h)",
+      "tool-line": "Лінія (a) · затисни Shift щоб прилипати до куту",
+      "tool-move": "Перемістити елемент (m)",
+      "tool-numbering": "Нумерована мітка (n)",
+      "tool-rectangle": "Прямокутник (s) · затисни Shift щоб намалювати квадрат",
+      "tool-text": "Текст (t)",
+      "undo": "Скасувати (Ctrl+Z)"
+    },
     "screenshot": {
-      "choose-display": "Виберіть дисплей",
-      "confirm-region": "Enter або пробіл: зробити знімок · Esc: скасувати · Протягніть курсор, утримуючи ліву кнопку миші, щоб вибрати область.",
+      "annotate-export-failed": "Не вдалося експортувати анотоване зображення",
+      "choose-display": "Обери дисплей",
+      "confirm-region": "{copy}: скопіювати · {save}: зберегти · Enter або Пробіл: дія за замовчуванням · {cancel}: відмінити · Затисни та протягни щоб обрати область",
       "fullscreen": "Весь екран",
       "overlay-alloc-failed": "Не вдалося показати інтерфейс створення знімку екрана (імовірно, пам'ять відеокарти заповнена вщент?)",
-      "region": "Виберіть область"
+      "region": "Обери область"
     },
     "widgets": {
       "active-window": {
@@ -43,7 +87,8 @@
       },
       "brightness": {
         "brightness": "Яскравість",
-        "display": "Дисплей"
+        "display": "Дисплей",
+        "unavailable": "Контроль яскравості недоступний"
       },
       "lock-keys": {
         "caps": "Caps",
@@ -59,6 +104,8 @@
       },
       "network": {
         "active": "Активна",
+        "band": "Діапазон",
+        "cellular": "Стільникова мережа",
         "connected": "Під'єднано",
         "connecting": "Триває під'єднання до мережі…",
         "download": "Вхідна швидкість",
@@ -72,10 +119,13 @@
         "not-connected": "Не під'єднано",
         "off": "Вимк.",
         "on": "Увімк.",
+        "operator": "Оператор",
         "scanning": "Триває сканування…",
         "signal": "Рівень сигналу",
+        "technology": "Технологія",
         "upload": "Вихідна швидкість",
         "vpn": "VPN",
+        "wan-ip": "IP-адреса у WAN-мережі",
         "wifi": "Wi-Fi",
         "wired": "Дротове з'єднання",
         "yes": "Так"
@@ -91,8 +141,13 @@
       },
       "sysmon": {
         "cpu": "ЦП",
+        "cpu-freq": "Тактова частота ЦП",
         "cpu-temp": "Температура ЦП",
         "disk": "Диск",
+        "disk-free": "Вільне місце на диску",
+        "disk-free-pct": "Вільне місце на диску, %",
+        "disk-used": "Заповненість диску",
+        "disk-used-pct": "Заповненість диску, %",
         "download": "Вхідна швидкість",
         "gpu-temp": "Температура ГП",
         "gpu-usage": "Завантаженість ГП",
@@ -111,8 +166,20 @@
         "default": "Прогноз погоди",
         "error": "Збій у роботі прогнозу погоди",
         "loading": "Завантаження прогнозу погоди…",
-        "no-location": "Розташування не вказане.",
-        "off": "Прогноз погоди вимкнено."
+        "no-location": "Місцеперебування не вказане",
+        "off": "Прогноз погоди вимкнено.",
+        "tooltip": {
+          "condition": "Умови",
+          "feels-like": "Відчувається як",
+          "high": "Найвища температура",
+          "humidity": "Вологість повітря",
+          "low": "Найвища температура",
+          "sunrise": "Схід сонця",
+          "sunset": "Захід сонця",
+          "temperature": "Температура",
+          "uv": "УФ-індекс",
+          "wind": "Швидкість вітру"
+        }
       }
     }
   },
@@ -123,8 +190,8 @@
       "keep-pinned": "Залишити закріпленим"
     },
     "confirm": {
-      "clear-desc": "Оберіть, чи зберігати закріплені елементи.",
-      "clear-desc-all-pinned": "Кожен запис закріплений. Скористайтеся «Очистити все», щоб видалити їх усі.",
+      "clear-desc": "Обери, чи зберігати закріплені елементи.",
+      "clear-desc-all-pinned": "Закріплено усі записи. Скористайся «Очистити все», щоб видалити їх усі.",
       "clear-desc-no-pinned": "Видаляє всі записи з історії буфера обміну.",
       "clear-title": "Очистити історію буфера обміну?",
       "delete-desc": "Це видаляє вибраний елемент з історії буфера обміну.",
@@ -140,8 +207,9 @@
       "image": "Зображення",
       "title": "Запис буфера обміну"
     },
-    "filter-placeholder": "Фільтрувати буфер обміну...",
+    "filter-placeholder": "Фільтрувати буфер обміну…",
     "preview": {
+      "empty-text-payload": "(нема текстового вмісту. Можливо, файл?)",
       "image-title": "Запис зображення",
       "loading": "Завантаження попереднього перегляду…",
       "text-title": "Запис текстового буфера обміну",
@@ -154,20 +222,27 @@
       "apply": "Застосувати",
       "cancel": "Скасувати"
     },
+    "minimize": "Згорнути",
+    "minimized": "Згорнуто",
+    "minimized-count": "{count} згорнуто",
+    "restore": "Відновити",
     "states": {
       "auto": "Авто",
       "custom": "Користувацький",
       "inherit": "Успадкувати",
-      "off": "Вимкнено"
+      "inherit-value": "Успадкувати ({value})",
+      "off": "Вимк.",
+      "on": "Увімкнено"
     }
   },
   "control-center": {
     "audio": {
       "application-volumes": "Гучність застосунків",
-      "choose-effects-profile": "Виберіть профіль",
+      "choose-effects-profile": "Обери профіль",
+      "default-device": "Типовий пристрій",
       "effects-profile": "Ефекти",
       "input-device-prefix": "Ввід",
-      "no-application-audio": "Немає звуку застосунку",
+      "no-application-audio": "Жоден застосунок не виводить аудіо",
       "no-application-audio-body": "Наразі жодна програма не намагається відтворити звук.",
       "no-input-devices": "Немає пристроїв введення",
       "no-input-devices-body": "Немає доступних джерел для запису звуку.",
@@ -175,84 +250,117 @@
       "no-output-devices": "Немає пристроїв виведення",
       "no-output-devices-body": "Немає доступних пристроїв для відтворення звуку.",
       "no-output-selected": "Вихідний пристрій не вибрано",
+      "output-device-prefix": "Вивід",
       "unavailable-body": "PipeWire неактивний.",
       "unavailable-title": "Аудіосистема недоступна"
     },
     "bluetooth": {
       "accept": "Прийняти",
-      "auto-reconnect": "Автоперепідключення",
+      "address": "Адреса",
+      "auto-reconnect": "Автоматично з'єднуватися",
       "bluetooth": "Bluetooth",
-      "enter-code": "Введіть код",
-      "no-devices": "Пристроїв не знайдено. Почніть сканування, щоб знайти пристрої Bluetooth поблизу.",
+      "enter-code": "Введи код",
+      "no-devices": "Перелік доступних пристроїв наразі пустий. Почни сканування, щоб виявити пристрої з увімкненим Bluetooth поблизу.",
       "off": "Bluetooth вимкнено",
-      "pair-title": "З'єднати {device}",
+      "pair-title": "Пов'язати {device}",
       "pairing-detail": {
-        "authorize": "Прийняти вхідний запит на з'єднання?",
+        "authorize": "Прийняти вхідний запит на пов'язання?",
         "authorize-service": "Дозволити доступ до служби {uuid}?",
-        "confirm": "Підтвердьте, що цей код відповідає тому, що відображається на пристрої:",
-        "display-passkey": "Введіть цей код на пристрої:",
-        "display-pin": "Введіть цей PIN на пристрої:",
-        "passkey": "Введіть ключ доступу, показаний на пристрої:",
-        "pin-code": "Введіть PIN-код, показаний на пристрої."
+        "confirm": "Підтвердь, чи відповідає цей код тому, який показаний на пристрої:",
+        "display-passkey": "Введи цей код на пристрої:",
+        "display-pin": "Введи цей ПІН-код на пристрої:",
+        "passkey": "Введи ключ доступу, показаний на пристрої:",
+        "pin-code": "Введи ПІН-код, показаний на пристрої:"
       },
       "reject": "Відхилити",
-      "rfkill-blocked": "Bluetooth заблоковано системою. Увімкніть його, щоб зняти блокування.",
+      "rfkill-blocked": "Bluetooth заблоковано системою. Увімкни його, щоб зняти блокування.",
       "sections": {
         "available": "Доступні пристрої",
-        "connected": "Підключено",
-        "paired": "З'єднано"
+        "connected": "Під'єднано",
+        "paired": "Пов'язано"
       },
+      "trust-and-allow": "Довіряти й дозволити",
       "unavailable": "Служба Bluetooth недоступна",
       "unknown-device": "Невідомий пристрій",
-      "visible": "Виявлення пристроями поблизу"
+      "visible": "Видимість пристроям поблизу"
     },
     "calendar": {
       "all-day": "Весь день",
       "events": "Події",
       "no-events": "Подій немає.",
-      "today": "Сьогодні"
+      "today": "Сьогодні",
+      "toggle-events-card": "Список подій"
     },
     "display": {
       "disabled": "Вимкнено",
       "no-displays": "Немає доступних моніторів",
+      "rescan": "Пересканувати DDC/CI монітори",
       "unknown-resolution": "Невідома роздільна здатність"
     },
     "home": {
+      "avatar-error-title": "Аватар не оновлено",
       "media": {
         "idle": "Простій",
         "no-active-player": "Немає активного програвача",
-        "nothing-playing": "Нічого не відтворюється",
+        "nothing-playing": "Нічого не грає",
         "paused": "Призупинено",
-        "playback-unavailable": "Відтворення недоступне",
-        "playing": "Відтворення",
+        "playback-unavailable": "Стан недоступний",
+        "playing": "Грає",
         "unavailable": "Недоступно",
         "unknown-artist": "Невідомий виконавець",
         "unknown-track": "Невідомий трек"
       },
       "select-avatar": "Вибрати аватар",
       "unknown": "невідомо",
-      "uptime": "Час роботи - {uptime}",
+      "uptime": "Час роботи – {uptime}",
       "weather": {
         "data-unavailable": "Дані про погоду недоступні.",
-        "disabled": "Погода вимкнена у конфігурації.",
-        "fetching": "Отримання прогнозу..."
+        "fetching": "Отримання прогнозу…"
       }
     },
     "media": {
       "active-player": "Активний програвач",
-      "nothing-playing": "Нічого не відтворюється",
+      "nothing-playing": "Нічого не грає",
       "now-playing": "Зараз грає",
-      "start-playback": "Почати відтворення в застосунку MPRIS"
+      "start-playback": "Почни відтворення в застосунку, який підтримує стандарт MPRIS",
+      "toggle-visualizer": "Перемкнути візуалізатор"
     },
     "network": {
+      "anonymous-identity": "Анонімний ідентифікатор (необов'язково)",
+      "available": "Доступні мережі",
+      "ca-certificate": "Шлях до сертифікату CA (необов'язково)",
+      "cellular": "Стільникова мережа",
+      "cellular-connected": "Під'єднано",
+      "cellular-connecting": "Під'єднання...",
+      "cellular-connection": "Стільникова мережа",
+      "cellular-enabling": "Ввімкнення...",
+      "cellular-failed": "Невдача",
+      "cellular-locked": "SIM Заблокована",
+      "cellular-no-service": "Немає зв'язку",
+      "cellular-off": "Вимкнено",
+      "cellular-registered": "Зареєстровано",
+      "cellular-searching": "Пошук...",
       "connect": "Підключити",
-      "current-connection": "Поточне підключення",
+      "current-connection": "Поточне з'єднання",
+      "domain-suffix-match": "Суффікс домену сервера",
+      "eap-method": "Метод EAP",
+      "enterprise-prompt-for": "Увійти до {ssid}",
+      "error-ca-not-absolute": "Шлях до сертифікату має бути абсолютним, починаючись з /.",
+      "error-certificate-required": "Ця мережа використовує автентифікацію по клієнтським сертифікатам (EAP-TLS), що ще не підтримується.",
+      "error-enterprise-unsupported": "Поточний менеджер мереж не підтримує налаштування 802.1X мереж.",
+      "error-missing-identity": "Введи ідентифікатор виданий твоєю організацією.",
+      "error-missing-password": "Введи свій пароль.",
+      "error-unsupported-phase2": "PEAP вимагає MSCHAPv2 як метод внутрішньої автентифікації.",
+      "external-ip": "WAN: {ip}",
+      "identity": "Ідентифікатор",
       "no-networks": "Немає мереж в зоні дії",
       "not-connected": "Не підключено",
       "password": "Пароль",
-      "password-prompt": "Введіть пароль",
-      "password-prompt-for": "Введіть пароль для {ssid}",
-      "unavailable-detail": "Встанови та увімкни NetworkManager, щоб керувати мережами звідси.",
+      "password-prompt": "Введи пароль",
+      "password-prompt-for": "Введи пароль для {ssid}",
+      "phase2-auth": "Внутрішня автентифікація",
+      "saved": "Збережені мережі",
+      "unavailable-detail": "Встанови та увімкни NetworkManager, wpa_supplicant, або iwd щоб керувати мережами звідси.",
       "unavailable-title": "NetworkManager недоступний",
       "vpns": "VPN",
       "wi-fi": "Wi-Fi",
@@ -262,13 +370,16 @@
       "wired-connection": "Дротове з'єднання"
     },
     "notifications": {
+      "clear-all": "Очистити список сповіщень",
+      "dnd-off": "Вимкнення режиму «Без сповіщень»",
+      "dnd-on": "Увімкнення режиму «Без сповіщень»",
       "empty-body": "Останні сповіщення з'являться тут.",
       "empty-title": "Немає сповіщень",
       "filter": {
         "all": "Усі",
         "older": "Старіші",
-        "today": "Сьогодні",
-        "yesterday": "Вчора"
+        "today": "Сьогоднішні",
+        "yesterday": "Учорашні"
       },
       "filter-empty-body": "Немає сповіщень, що відповідають цьому фільтру.",
       "filter-empty-title": "Тут нічого немає",
@@ -276,6 +387,22 @@
     },
     "power": {
       "battery": "Акумулятор",
+      "charging": {
+        "configured": "Налаштовано: {limits}",
+        "display-only": "Тільки показувати",
+        "error-denied": "Помилка авторизації. Пороги заряджання не змінено.",
+        "error-failed": "Не вдалося змінити пороги заряджяння.",
+        "externally-managed": "Визначені іншим засобом. Налаштуй UPower, щоб визначити пороги тут.",
+        "firmware-managed": "Заряджанням керує системна мікропрограма",
+        "full-charge": "Заряджати до 100%",
+        "starts": "Починати, коли менше {start}%",
+        "starts-stops": "поріг початку: {start}% · поріг зупинки: {end}%",
+        "stops": "Поріг зупинки: {end}%",
+        "title": "Заряджання акумулятора",
+        "unreadable": "Недоступно",
+        "unsupported": "Регулювання порогів заряджання не підтримується.",
+        "use-thresholds": "Застосовувати пороги заряджання"
+      },
       "design-capacity": "Залишок розрахункової місткості",
       "health": "Роботоздатність акумулятора",
       "performance-inhibited": "Потужність недоступна",
@@ -286,8 +413,9 @@
       "unknown-device": "Невідомий пристрій"
     },
     "screen-time": {
-      "disabled": "Відстеження екранного часу вимкнено. Увімкніть його в Налаштуваннях, щоб записувати використання для кожної програми.",
-      "empty": "Використання програм ще не записано. Сфокусуйте вікно, щоб почати відстеження.",
+      "back": "Назад",
+      "disabled": "Відстеження екранного часу вимкнено. Ввімкни його в Налаштуваннях щоб відстежувати час використання застосунків.",
+      "empty": "Статистики використання застосунків ще немає. Сфокусуй вікно, щоб почати відстеження.",
       "hour-0": "12 ночі",
       "hour-12": "12 ПП",
       "hour-18": "6 вечора",
@@ -297,29 +425,30 @@
         "14-days": "14 днів",
         "3-days": "3 дні",
         "today": "Сьогодні"
-      }
+      },
+      "view-day": "Переглянути деталі за день"
     },
     "shortcuts": {
       "audio": "Аудіо",
       "bluetooth": "Bluetooth",
-      "caffeine": "Кофеїн",
+      "caffeine": "Не\nприсипляти",
       "clipboard": "Буфер обміну",
       "dark-mode": {
         "auto": "Автоматичний режим",
         "dark": "Темний режим",
         "light": "Світлий режим"
       },
-      "keyboard-layout": "Макет",
+      "keyboard-layout": "Розкладка",
       "media": "Медіа",
       "mic-mute": "Мікрофон",
-      "nightlight": "Нічне світло",
+      "nightlight": "Нічний\nрежим",
       "nightlight-states": {
-        "forced": "Завжди увімкнено",
-        "off": "Нічне світло",
+        "forced": "Завжди ввімкнено",
+        "off": "Нічний\nрежим",
         "scheduled-day": "Заплановано",
         "scheduled-night": "Запущено"
       },
-      "notification": "DND",
+      "notification": "Без\nсповіщень",
       "power-profile": "Живлення",
       "screen-time": "Час екрану",
       "session": "Сесія",
@@ -331,7 +460,8 @@
     "system": {
       "labels": {
         "load": "Завантаженість ЦП",
-        "ram": "ОЗП"
+        "ram": "ОЗП",
+        "swap": "Підкачування"
       },
       "titles": {
         "cpu": "CPU",
@@ -342,7 +472,7 @@
         "system": "Система"
       },
       "tooltips": {
-        "load": "Середнє навантаження за 1 / 5 / 15 хв."
+        "load": "Середнє навантаження за 1 / 5 / 15 хв"
       },
       "unknown": "невідомо",
       "uptime-prefix": "Працює {uptime} · {osAge}"
@@ -364,6 +494,9 @@
     "weather": {
       "daily": {
         "tooltip": {
+          "condition": "Умови",
+          "high": "Найвища",
+          "low": "Найнижча",
           "sunrise": "Схід сонця",
           "sunset": "Захід сонця"
         }
@@ -371,20 +504,21 @@
       "data-unavailable": "Дані про погоду недоступні",
       "details": {
         "elevation": "Висота",
+        "feels-like": "Відчувається як",
         "sunrise": "Схід сонця",
         "sunset": "Захід сонця",
         "temp-max": "Максимальна температура",
         "temp-min": "Мінімальна температура",
         "timezone": "Часовий пояс",
         "uv-index": "УФ-індекс",
-        "wind": "Вітер"
+        "wind": "Швидкість вітру"
       },
       "disabled": "Увімкнути [weather] у config.toml",
-      "fetching": "Завантаження прогнозу...",
+      "fetching": "Завантаження прогнозу…",
       "forecast-placeholder": {
         "day": "Неділя",
         "description": "Погода",
-        "temperature": "10 / 4С"
+        "temperature": "10 / 4°C"
       },
       "forecast-view": {
         "daily": "По днях",
@@ -393,14 +527,16 @@
       "hourly": {
         "summary": "{condition} / дощ {precip}%",
         "tooltip": {
+          "condition": "Умови",
           "humidity": "Вологість",
           "rain": "Дощ",
           "wind": "Швидкість вітру"
         }
       },
       "location-unavailable": "Місцезнаходження недоступне",
+      "no-location-body": "Вкажи своє місто чи ввімкни автоматичне визнечення місцеперебування в параметрах місцеперебування.",
       "no-location-title": "Місцеперебування не вказане",
-      "refreshing": "Оновлення погоди...",
+      "refreshing": "Оновлення погоди…",
       "waiting": "Очікування даних про погоду"
     }
   },
@@ -423,16 +559,20 @@
         "select-sticker-image": "Обрати зображення стікера"
       },
       "settings": {
+        "album-art-background": "Фон обкладинки альбому ",
+        "album-art-blur": "Розмиття обкладинки альбому",
         "aspect-ratio": "Співвідношення сторін",
-        "background": "Фон",
+        "audio-visualizer": "Аудіовізуалізатор",
+        "background": "Тло",
         "background-color": "Колір",
         "background-opacity": "Непрозорість",
         "background-padding": "Відступи",
         "background-radius": "Радіус",
-        "background-section": "Фон",
+        "background-section": "Тло",
         "bands": "Смуги",
         "bar-width": "Ширина панелі",
         "bloom-intensity": "Bloom",
+        "center-password-text": "Центрувати текст пароля",
         "center-text": "Центрувати текст",
         "centered": "По центру",
         "change-image": "Змінити…",
@@ -445,50 +585,87 @@
         "color-2": "Колір 2",
         "color2": "Колір 2",
         "command": "Команда",
-        "custom-color": "Власний…",
+        "custom-color": "Власний",
         "description": "Опис",
+        "device": "Пристрій",
         "display": "Дисплей",
+        "display-gauge": "Шкала",
         "display-graph": "Графік",
         "fade-when-idle": "Тьмяніти при бездіяльності",
+        "fill-color": "Колір заповнення",
         "font-family": "Шрифт",
         "font-family-default": "За замовчуванням системи",
+        "forecast-days": "Кількість днів",
         "format": "Формат",
+        "gauge-layout": "Розташування шкали",
+        "glyph": "Значок",
         "hide-when-no-media": "Приховувати, коли немає медіа",
         "highlight-color": "Колір виділення",
         "horizontal": "Горизонтальний",
+        "hover-background": "Фон при наведенні",
+        "hover-foreground": "Колір при наведенні",
         "image-path": "Зображення",
         "inner-diameter": "Внутрішній діаметр",
+        "input-opacity": "Непрозорість поля введення",
+        "input-radius": "Радіус поля введення",
+        "interface": "Інтерфейс",
+        "label": "Напис",
+        "label-min-width": "Мінімальна ширина напису",
         "layout": "Макет",
         "mirrored": "Віддзеркалений",
         "network-speed-compact": "Швидкість мережі (компактно)",
         "network-speed-unit": "Одиниці вимірювання швидкості мережі",
         "network-speed-unit-auto": "Автоматично",
+        "network-speed-unit-kilobytes": "кБ/с",
+        "network-speed-unit-megabytes": "МБ/с",
         "opacity": "Непрозорість",
         "primary-color": "Основний колір",
         "reset-defaults": "Повернути початкові",
+        "reversed": "Зворотний",
         "ring-opacity": "Непрозорість кільця",
         "rotation-speed": "Швидкість обертання",
-        "secondary-color": "Додатковий колір",
+        "scroll-step": "Крок прокручування",
+        "secondary-color": "Другорядний колір",
         "sensitivity": "Чутливість",
         "shadow": "Тінь",
+        "show-caps-lock": "Попереджати про Caps Lock",
+        "show-device": "Показати пристрій",
+        "show-events": "Показувати події",
         "show-forecast": "Показати прогноз погоди",
         "show-keyboard-layout": "Розкладка клавіатури",
         "show-label": "Показати мітку",
+        "show-login-button": "Кнопка підтвердження входу",
+        "show-media": "Що грає",
+        "show-password-hint": "Підказка до пароля",
+        "show-session-buttons": "Кнопки керування сеансом",
+        "show-unlock-hint": "Підказка до розблокування",
+        "show-vpn-label": "Показувати напис VPN",
+        "show-weather": "Прогноз погоди",
+        "show-week-numbers": "Номери тижнів",
         "show-when-idle": "Показувати, коли неактивний",
         "stat": "Стан",
+        "stat-cpu-freq": "Тактова частота ЦП",
         "stat-cpu-temp": "Температура CPU",
         "stat-cpu-usage": "Використання CPU",
         "stat-gpu-temp": "Температура GPU",
         "stat-gpu-usage": "Використання GPU",
         "stat-gpu-vram": "GPU VRAM",
+        "stat-gpu-vram-used": "Зайнята пам'ять відеокарти",
         "stat-net-rx": "Вхідна швидкість мережі",
         "stat-net-tx": "Мережа: Вихідна швидкість",
         "stat-none": "Немає",
         "stat-ram-pct": "RAM %",
-        "stat-swap-pct": "Підкачка %",
+        "stat-swap-pct": "Підкачування, %",
         "stat2": "Статистика 2",
         "title": "Заголовок",
+        "track-color": "Колір доріжки",
         "variant": "Стиль",
+        "variant-default": "Типовий",
+        "variant-destructive": "Деструктивний",
+        "variant-ghost": "Без контуру й заповнення",
+        "variant-outline": "Лише контур",
+        "variant-primary": "Основний",
+        "variant-secondary": "Другорядний",
         "vertical": "Вертикальний",
         "visualization-mode": "Режим",
         "visualization-mode-all": "Усі",
@@ -501,24 +678,32 @@
         "widget-section": "Віджет"
       },
       "state": {
-        "grid-off": "Сітка вимкнена",
-        "grid-on": "Сітка увімкнена"
+        "grid": "Сітка"
       },
       "title": "Віджети робочого столу",
+      "title-lockscreen": "Віджети на екрані блокування",
       "types": {
         "audio-visualizer": "Аудіовізуалізатор",
         "button": "Кнопка",
+        "calendar": "Календар",
         "clock": "Годинник",
         "fancy-audio-visualizer": "Ефектний аудіовізуалізатор",
         "label": "Мітка",
+        "login-box": "Поле входу",
         "media-player": "Медіаплеєр",
         "sticker": "Стікер",
         "system-monitor": "Системний монітор",
+        "volume": "Гучність",
         "weather": "Погода"
       }
     },
     "media": {
-      "nothing-playing": "Нічого не відтворюється"
+      "nothing-playing": "Нічого не грає"
+    },
+    "volume": {
+      "mic": "Мікрофон",
+      "muted": "Заглушено",
+      "volume": "Гучність"
     },
     "weather": {
       "error": "Помилка",
@@ -540,6 +725,32 @@
     }
   },
   "launcher": {
+    "browser": {
+      "actions": {
+        "power": "Живлення",
+        "settings": "Налаштування"
+      },
+      "navigation": {
+        "all": "Усі",
+        "all-apps": "Усі застосунки",
+        "categories": "Категорії",
+        "pinned": "Закріплені",
+        "providers": "Постачальники",
+        "recent": "Нещодавні"
+      },
+      "options": {
+        "show-grid": "Перегляд сіткою",
+        "show-list": "Перегляд списком"
+      },
+      "sections": {
+        "all-apps": "Усі застосунки",
+        "other-apps": "Інші застосунки",
+        "pinned": "Закріплені",
+        "providers": "Постачальники",
+        "recent": "Нещодавні",
+        "search-results": "Результати пошуку"
+      }
+    },
     "categories": {
       "all": "Усі",
       "applications": {
@@ -554,26 +765,37 @@
         "utilities": "Утиліти"
       },
       "emoji": {
-        "activity": "Активність",
+        "activity": "Заняття",
         "animals": "Тварини",
-        "flags": "Прапорці",
+        "flags": "Прапори",
         "food": "Їжа",
         "nature": "Природа",
         "objects": "Об'єкти",
         "people": "Люди",
         "symbols": "Символи",
-        "travel": "Подорожі"
+        "travel": "Мандри"
       },
       "recently-used": "Нещодавно використані"
     },
     "context-menu": {
       "open": "Відкрити",
-      "pin-to-dock": "Закріпити до Dock",
-      "unpin-from-dock": "Відкріпити від Dock"
+      "pin": "Закріпити в запускачі",
+      "pin-to-dock": "Закріпити на док-панелі",
+      "unpin": "Відкріпити в запускачі",
+      "unpin-from-dock": "Відкріпити від док-панелі"
     },
     "empty": {
+      "loading": "Завантажуємо результати...",
       "no-results": "Нічого не знайдено",
-      "type-to-search": "Введіть для пошуку..."
+      "type-to-search": "Введи для пошуку..."
+    },
+    "origins": {
+      "appimage": "AppImage",
+      "flatpak": "Flatpak",
+      "nix": "Nix",
+      "snap": "Snap",
+      "system": "Системний пакет",
+      "user": "Користувацький"
     },
     "providers": {
       "applications": {
@@ -585,8 +807,21 @@
       "emoji": {
         "title": "Емодзі"
       },
+      "panel": {
+        "builtin": {
+          "clipboard": "Буфер обміну",
+          "control-center": "Центр Керування",
+          "launcher": "Запускач",
+          "polkit": "Запит автентифікації",
+          "session": "Сеанс",
+          "test": "Тестова панель",
+          "tray-drawer": "Шухляда Tray",
+          "wallpaper": "Тло екрана"
+        },
+        "title": "Панелі"
+      },
       "session": {
-        "action-subtitle": "Виконати дію сесії",
+        "action-subtitle": "Виконати дію сеансу",
         "command-subtitle": "Виконати налаштовану команду",
         "title": "Сеанс"
       },
@@ -594,10 +829,10 @@
         "title": "Тло екрана"
       },
       "window": {
-        "title": "Windows"
+        "title": "Вікна"
       }
     },
-    "search-placeholder": "Пошук застосунків..."
+    "search-placeholder": "Пошук застосунків…"
   },
   "location": {
     "errors": {
@@ -607,22 +842,23 @@
       "parse-ip-geolocation": "Не вдалося розібрати відповідь геолокації IP"
     },
     "locations": {
-      "current": "Поточне місцезнаходження"
+      "current": "Поточне місцеперебування"
     },
     "source": {
       "address": "Адреса",
-      "auto": "Авто"
+      "auto": "Авто",
+      "manual": "Вручну"
     }
   },
   "lockscreen": {
-    "authenticating": "Автентифікація...",
+    "authenticating": "Автентифікація…",
     "authentication-failed": "Автентифікація не вдалася",
     "caps-lock-on": "Caps Lock увімкнено",
     "password-cleared": "Пароль очищено",
     "password-placeholder": "Пароль",
-    "ready": "Введіть свій пароль і натисніть Enter.",
+    "ready": "Введи пароль і натисни Enter.",
     "unlocked": "Розблоковано",
-    "waiting": "Очікування підтвердження блокування..."
+    "waiting": "Очікування підтвердження блокування…"
   },
   "notifications": {
     "actions": {
@@ -631,39 +867,78 @@
     },
     "inline-reply": {
       "button": "Відповісти",
-      "placeholder": "Введіть відповідь..."
+      "placeholder": "Введи відповідь..."
     },
     "internal": {
-      "battery": "Батарея",
-      "battery-critical-body": "{device}: {percent}% — комп'ютер скоро вимкнеться",
+      "battery": "Акумулятор",
+      "battery-critical-body": "{device}: {percent}%; комп'ютер скоро вимкнеться",
       "battery-critical-title": "Критично низький заряд акумулятора",
-      "battery-device": "Пристрій батареї",
+      "battery-device": "Пристрій акумулятора",
       "battery-low-body": "{device}: залишилося {percent}%",
-      "battery-low-title": "Низький заряд батареї",
+      "battery-low-title": "Низький заряд акумулятора",
+      "bluetooth": "Bluetooth",
+      "bluetooth-connect-failed-title": "Не вдалося під'єднатися до {device}",
+      "bluetooth-connected-title": "{device} під'єднано",
+      "bluetooth-disconnected-title": "{device} від'єднано",
       "calendar": "Календар",
+      "calendar-credential-locked-body": "Розблокуйте сховище ключів, яке використовує Secret Service, а потім повторіть спробу в налаштуваннях. Якщо ви використовуєте GNOME Keyring, установіть сховище ключів, яке розблоковується автоматично, наприклад Login, як сховище за замовчуванням.",
+      "calendar-credential-locked-title": "Сховище ключів календаря заблоковано",
+      "calendar-digest-more": "+{count} більше",
+      "calendar-digest-title": "Сьогодні весь день",
       "calendar-google-connect-browser-failed": "Не вдалося запустити браузер для авторизації Google. Перевірте свій типовий браузер або налаштування xdg-open.",
-      "calendar-google-connect-expired": "Термін дії авторизації Google закінчився до завершення входу. Почни підключення знову.",
+      "calendar-google-connect-credential-store-failed": "Авторизацію завершено, але не вдалося зберегти токен оновлення. Розблокуйте сховище ключів або запустіть Secret Service, а потім підключіться знову.",
+      "calendar-google-connect-expired": "Термін дії авторизації Google вичерпався до виконання входу. Спробуйте з'єднатися знову.",
       "calendar-google-connect-failed-title": "З'єднання з Google Календарем не вдалося",
       "calendar-google-connect-missing-account": "Жоден налаштований обліковий запис Google Календаря не відповідає \"{account}\".",
       "calendar-google-connect-rate-limited": "Авторизація Google тимчасово обмежена за частотою запитів. Зачекайте трохи, потім спробуйте ще раз.",
       "calendar-google-connect-result-failed": "Не вдалося завершити авторизацію Google. Спробуйте підключитися знову.",
       "calendar-google-connect-start-failed": "Не вдалося розпочати авторизацію Google. Перевірте своє мережеве з'єднання та спробуйте ще раз.",
       "calendar-google-connect-start-http": "Не вдалося запустити авторизацію Google. Брокер OAuth повернув HTTP {status}.",
-      "calendar-google-connect-timeout": "Час очікування авторизації Google вичерпано. Почніть підключення знову, коли будете готові увійти.",
+      "calendar-google-connect-timeout": "Час очікування авторизації Google вичерпано. Спробуйте з'єднатися знову, коли будете готові ввійти.",
+      "calendar-reminder-catchup-body": "{count} більше подій починаються скоро.",
+      "calendar-reminder-catchup-title": "Більше майбутніх подій",
+      "calendar-reminder-now": "Починається зараз · {time}",
+      "calendar-reminder-open": "Відкрити",
+      "calendar-reminder-untitled": "Подія без назви",
+      "config-migration-body": "Оновіть {path} у вихідному файлі. Noctalia застосовує цю заміну лише тимчасово. Виконайте команду \"noctalia config validate\", щоб переглянути всі необхідні зміни.",
+      "config-migration-title": "Потрібно оновити конфігурацію",
       "dbus-disabled": "Сповіщення DBus вимкнено",
       "desktop-widgets-editor": "Редактор віджетів",
-      "desktop-widgets-editor-enabled": "Редактор віджетів робочого столу увімкнено. Перейдіть на порожній робочий простір, щоб побачити оверлей редактора.",
-      "greeter-sync": "Noctalia Привітання",
+      "desktop-widgets-editor-enabled": "Редактор віджетів робочого столу увімкнено. Перейди на порожній робочий простір, щоб побачити оверлей редактора.",
+      "greeter-sync": "Вітальний екран Noctalia",
+      "greeter-sync-pending": "Синхронізація вигляду з greeter. Якщо з’явиться запит адміністратора, підтвердьте його; авторизація без пароля залежить від системної політики.",
+      "greeter-sync-pending-console": "Синхронізація зовнішнього вигляду з екраном входу. Якщо потрібна авторизація, підтвердьте запит polkit у Noctalia, у TTY або в консолі.",
+      "greeter-sync-pending-legacy": "Синхронізація через автентифікований застарілий допоміжний засіб. Потрібне підтвердження адміністратора.",
+      "greeter-sync-pending-manual": "Файли підготовлено для синхронізації через автентифікований застарілий механізм. Запустіть допоміжну команду застосування з позиційними аргументами в терміналі, зберігши значення NOCTALIA_GREETER_STATE_DIR, якщо використовуєте власний шлях, або налаштуйте shell.greeter_sync.privilege_command і повторіть синхронізацію.",
+      "greeter-sync-pending-manual-pkexec": "Синхронізація зовнішнього вигляду з екраном входу. Якщо потрібна авторизація адміністратора, але запит не з’являється, виконайте в терміналі: pkexec noctalia-greeter-apply-appearance --sync \"/run/user/$(id -u)/noctalia-greeter-sync\".",
       "greeter-sync-success": "Оформлення синхронізовано. Зміни будуть застосовані при наступному екрані входу.",
+      "greeter-sync-timeout": "Синхронізація з екраном входу все ще очікує на авторизацію. Перевірте, чи є запит polkit у TTY або консолі, увімкніть агент polkit у налаштуваннях безпеки або виконайте команду pkexec вручну.",
+      "greeter-sync-timeout-manual": "Для синхронізації через автентифікований застарілий механізм усе ще потрібне підтвердження адміністратора. Запустіть допоміжну команду застосування з позиційними аргументами в терміналі та збережіть значення NOCTALIA_GREETER_STATE_DIR, якщо використовуєте власний шлях.",
+      "greeter-sync-timeout-manual-pkexec": "Для синхронізації з екраном входу все ще потрібна авторизація. Виконайте в терміналі: pkexec noctalia-greeter-apply-appearance --sync \"/run/user/$(id -u)/noctalia-greeter-sync\"",
       "keybind-app": "Noctalia",
       "keybind-invalid-modifier": "Це поєднання клавіш приймає одну клавішу без модифікаторів.",
       "keybind-invalid-printable": "Клавіші з друкованими символами (літери, цифри тощо) працюватимуть лише з модифікатором, як-от Ctrl або Alt.",
       "keybind-invalid-super": "Клавіша Super/Windows не може бути використана у прив'язках клавіш оболонки.",
       "keybind-invalid-title": "Прив'язка клавіш не дозволена",
+      "launcher-usage-reset": "Запускач",
+      "launcher-usage-reset-success": "Історію видалено.",
       "lockscreen-widgets-editor": "Редактор віджетів екрана блокування",
       "lockscreen-widgets-editor-blocked-locked": "Розблокуйте сеанс, перш ніж редагувати віджети екрана блокування.",
-      "lockscreen-widgets-editor-enabled": "Редагування віджетів на екрані блокування розпочато. Розташовуйте віджети на шарі попереднього перегляду, а потім заблокуйте сеанс, щоб перевірити їх розташування.",
+      "lockscreen-widgets-editor-enabled": "Відкрито редактор віджетів на екрані блокування. Перемкнись на пустий робочий простір, аби жодні відкриті вікна не заважали.",
       "mpris-disabled": "MPRIS вимкнено",
+      "network": "Мережа",
+      "network-connect-failed-auth": "Пароль відхилено або не надано.",
+      "network-connect-failed-generic": "NetworkManager не зміг завершити підключення.",
+      "network-connect-failed-ip": "Підключено до мережі, але не вдалося отримати IP-адресу.",
+      "network-connect-failed-no-reply": "NetworkManager не відповів. Можливо, є запит на авторизацію, на який немає агента polkit, який міг би відповісти.",
+      "network-connect-failed-not-found": "Мережа більше не знаходиться в зоні дії.",
+      "network-connect-failed-permission": "Немає прав на зміну мережевих підключень. Увімкніть агент polkit у налаштуваннях «Безпека» або дозвольте дії NetworkManager у правилі polkit.",
+      "network-connect-failed-timeout": "Мережа не відповіла вчасно.",
+      "network-connect-failed-title": "Не вдалося підключитися до {ssid}",
+      "polkit-agent": "Агент Polkit",
+      "polkit-no-session": "Агентові Polkit треба logind, elogind або XDG_SESSION_ID. У системах, що працюють виключно на seatd він не може показувати запити у вікні. Щоб синхронізувати вітальний екран із оболонкою, користуйтеся pkexec у консолі чи встановіть elogind, щоб показувати вікно із запитом у сеансі.",
+      "screen-time-reset": "Екранний час",
+      "screen-time-reset-success": "Історію видалено.",
       "session-bus-unavailable": "Шина сеансу недоступна",
       "wallpaper-palette-export": "Особлива палітра",
       "wallpaper-palette-export-success": "Палітру «{name}» збережено і встановлено як поточну в режимі особливої палітри."
@@ -671,29 +946,39 @@
   },
   "osd": {
     "bluetooth": {
-      "off": "Bluetooth Вимкнено",
-      "on": "Bluetooth Увімкнено"
+      "off": "Bluetooth вимкнено",
+      "on": "Bluetooth увімкнено"
     },
     "caffeine": {
-      "off": "Кофеїн вимкнено",
-      "on": "Активність увімкнено"
+      "off": "Присипляння ввімкнено",
+      "on": "Присипляння вимкнено"
     },
     "dnd": {
-      "off": "DND Вимкнено",
-      "on": "DND Увімкнено"
+      "off": "Сповіщення увімкнено",
+      "on": "Сповіщення вимкнено"
+    },
+    "effects": {
+      "input": "Ефекти введення",
+      "output": "Ефекти виведення"
     },
     "lock-keys": {
-      "caps-off": "Caps Lock Вимкнено",
-      "caps-on": "Caps Lock Увімкнено",
+      "caps-off": "Caps Lock вимкнено",
+      "caps-on": "Caps Lock увімкнено",
       "num-off": "Num Lock вимкнено",
       "num-on": "Num Lock увімкнено",
-      "scroll-off": "Scroll Lock Вимкнено",
-      "scroll-on": "Scroll Lock Увімкнено"
+      "scroll-off": "Scroll Lock вимкнено",
+      "scroll-on": "Scroll Lock увімкнено"
+    },
+    "nightlight": {
+      "forced": "Завжди увімкнено",
+      "off": "Нічний режим вимкнено",
+      "running": "Виконається",
+      "scheduled": "За розкладом"
     },
     "privacy": {
       "camera-off": "Відеокамеру вимкнено",
-      "camera-on": "Мікрофон увімкнено",
-      "mic-off": "Мікрофон вимкнено",
+      "camera-on": "Відеокамеру ввімкнено",
+      "mic-off": "Мікрофон заглушено",
       "mic-on": "Мікрофон увімкнено",
       "screen-off": "Демонстрацію екрана зупинено.",
       "screen-on": "Демонстрація екрана триває."
@@ -705,9 +990,14 @@
   },
   "plugins": {
     "auto-disabled": {
+      "body-errors": "Додаток «{plugin}» було вимкнено через завелику кількість помилок у роботі. Усунь їх причину й перезапусти його.",
+      "body-timeouts": "Додаток «{plugin}» не відповідає, тож його було вимкнено. Усунь причину цього й перезапусти його.",
       "title": "Додаток вимкнутий."
     },
     "enable-failed": {
+      "body-error": "{plugin}: {error}",
+      "body-incompatible": "{plugin} очікує API {version}; ця версія Noctalia підтримує API {oldest}–{current}.",
+      "body-timeout": "Установлення додатку «{plugin}» тривало надто довго.",
       "title": "Додаток не увімкнено."
     }
   },
@@ -728,7 +1018,7 @@
         "rate": "Споживання",
         "status": "Стан",
         "time-left": "Залишилося часу",
-        "time-to-full": "Час до повного заряду",
+        "time-to-full": "До повного заряду",
         "unknown-device": "Невідомий пристрій"
       }
     },
@@ -742,9 +1032,10 @@
     "actions": {
       "custom": "Користувацький",
       "lock": "Заблокувати",
-      "lock-and-suspend": "Блокування та призупинення",
+      "lock-and-suspend": "Заблокувати й приспати",
       "logout": "Вийти",
-      "reboot": "Перезавантажити",
+      "reboot": "Перезапустити",
+      "reboot-uefi": "Перезапуститись до UEFI",
       "shutdown": "Вимкнути",
       "suspend": "Призупинити"
     },
@@ -755,25 +1046,36 @@
   },
   "settings": {
     "actions": {
+      "confirm-reset": "Підтвердити скидання",
       "reset": "Скинути"
     },
     "badges": {
-      "advanced": "Додатково",
+      "advanced": "Додаткові",
       "community": "Спільнота",
+      "deprecated": "Застаріло",
       "inherited": "Успадковано",
       "monitor": "Монітор",
       "official": "Офіційні",
-      "override": "Перевизначити"
+      "override": "Змінено"
     },
     "calendar-accounts": {
       "add-title": "Додати обліковий запис календаря",
+      "calendars-label": "Календарі",
+      "client-cert-label": "Сертифікат клієнту (PEM)",
+      "client-key-label": "Ключ клієнту (PEM)",
       "color-label": "Колір",
+      "credential-source-file": "Файл із паролями",
+      "credential-source-keyring": "Сховище ключів",
+      "credential-source-label": "Сховище облікових даних",
       "delete-error": "Не вдалося видалити обліковий запис календаря.",
       "edit-title": "Редагувати обліковий запис календаря",
+      "ics-url-label": "URL-адреса файла ICS",
       "id-label": "ID облікового запису",
       "invalid": "Перевірте виділені поля облікового запису календаря.",
       "name-label": "Ім'я для відображення",
       "name-placeholder": "Особистий календар",
+      "password-file-error": "Не вдалося прочитати вказаний файл із паролями. Перевірте, чи існує він, чи доступний він для читання, і чи міститься в ньому пароль.",
+      "password-file-label": "Файл паролів",
       "password-keep-placeholder": "Залиш порожнім, щоб зберегти поточний пароль.",
       "password-label": "Пароль додатка",
       "password-placeholder": "Пароль для додатка",
@@ -781,21 +1083,29 @@
       "provider": {
         "custom": "CalDAV",
         "google": "Google",
-        "icloud": "iCloud"
+        "icloud": "iCloud",
+        "ics": "URL-адреса файла ICS",
+        "vdir": "Локальне (vdir)"
       },
       "provider-label": "Провайдер",
       "save": "Зберегти",
       "save-connect": "Зберегти та підключитися",
       "save-error": "Не вдалося зберегти обліковий запис календаря.",
+      "secret-cleanup-error": "Не вдалося зберегти обліковий запис, а також відновити або видалити його облікові дані зі сховища ключів. Повторіть спробу після розблокування Secret Service.",
+      "secret-service-cancelled": "Запит Secret Service було скасовано. Повторіть спробу, коли будете готові розблокувати сховище ключів.",
+      "secret-service-error": "Не вдалося отримати доступ до облікових даних календаря в Secret Service. Повторіть спробу.",
+      "secret-service-locked": "Облікові дані календаря заблоковано або в доступі відмовлено. Розблокуйте Secret Service та повторіть спробу.",
+      "secret-service-unavailable": "Провайдер Secret Service недоступний. Запусти сумісний провайдер і повтори спробу.",
       "server-url-label": "URL-адреса сервера",
       "username-label": "Ім'я користувача",
-      "username-placeholder": "name@example.com"
+      "username-placeholder": "name@example.com",
+      "vdir-path-label": "Шлях до теки"
     },
     "controls": {
       "keybind": {
-        "add": "Натисніть, щоб додати прив'язку клавіш",
-        "recording-placeholder": "Натисніть комбінацію клавіш…",
-        "unset-placeholder": "Натисніть, щоб прив'язати…"
+        "add": "Натисни, щоб додати гарячу клавішу",
+        "recording-placeholder": "Натисни комбінацію клавіш…",
+        "unset-placeholder": "Натисни, щоб прив'язати…"
       },
       "list": {
         "add-entry-placeholder": "Додати запис…"
@@ -810,7 +1120,7 @@
     },
     "dialogs": {
       "color-picker": {
-        "title": "Виберіть колір"
+        "title": "Обери колір"
       }
     },
     "entities": {
@@ -819,9 +1129,9 @@
         "delete": "Видалити",
         "delete-confirm-desc": "Цю створену у GUI панель буде видалено з settings.toml.",
         "delete-confirm-title": "Видалити «{name}»?",
-        "id-placeholder": "Ідентифікатор панелі",
+        "id-placeholder": "ID Bar",
         "label": "Панель: {name}",
-        "management": "Смуга",
+        "management": "Панель",
         "move-down": "Перемістити вниз",
         "move-up": "Перемістити вгору",
         "new": "Нова панель",
@@ -830,13 +1140,16 @@
       },
       "monitor-override": {
         "create": "Створити",
+        "custom": "Індивідуальний",
         "delete": "Видалити",
-        "delete-confirm-desc": "Це створене через GUI перевизначення монітора буде видалено з settings.toml.",
+        "delete-confirm-desc": "Змінені через за допомогою графічного інтерфейса параметри для окремого монітора будуть прибрані з файлу settings.toml.",
         "delete-confirm-title": "Видалити «{name}»?",
+        "exists": "Перевизначення для цього монітора вже існує.",
         "label": "Монітор: {name}",
-        "management": "Перевизначення монітора",
-        "match-placeholder": "Збіг монітора",
-        "new": "Перевизначення монітора",
+        "management": "Змінити на моніторі",
+        "match-placeholder": "Введи монітор",
+        "new": "Зміни для монітора",
+        "new-title": "Нове перевизначення монітора",
         "rename": "Перейменувати",
         "rename-save": "Зберегти"
       },
@@ -850,15 +1163,38 @@
           "title": "Віджети панелі"
         },
         "group": {
+          "accordion": "Акордеон",
+          "accordion-delay-description": "Скільки мілісекунд курсор повинен висіти над групою щоб її розгорнути (0 реагує одразу)",
+          "accordion-description": "Показувати тільки перший віджет; наведення курсором покаже решту",
+          "accordion-direction": "Напрямок розгортання",
+          "accordion-direction-description": "З якого боку першого віджета будуть розгортатися приховані.",
+          "accordion-duration": "Довжина розгортання",
+          "accordion-duration-description": "Довжина анімації розгортання в мілісекундах (0 вимикає)",
           "action": "Група",
-          "border": "Рамка",
+          "border": "Контур",
           "border-description": "Роль кольору обведення капсули; залиште за замовчуванням для відсутності обведення",
+          "border-width": "Ширина межі",
+          "border-width-description": "Товщина контуру капсули в пікселях; відображається лише тоді, коли задано колір межі.",
           "clear": "Очистити",
+          "deselect": "Зняти вибір",
+          "drag": "Змінити порядок",
+          "drawer-columns": "Кількість стовпців висувної панелі",
+          "drawer-columns-description": "Кількість віджетів у рядку висувної панелі",
+          "drawer-detached": "Окрема панель",
+          "drawer-detached-description": "Відкривати висувну панель як окрему плаваючу панель із власним фоном, а не об’єднувати її з основною панеллю",
+          "drawer-enabled": "Висувна панель",
+          "drawer-enabled-description": "Вкласти згруповані віджети в \"шухляду\" яку можна розкрити кнопкою",
+          "drawer-glyph-closed": "Іконка коли закрито",
+          "drawer-glyph-closed-description": "Іконка на перемикачі \"шухляди\" коли її закрито",
+          "drawer-glyph-opened": "Іконка коли відкрито",
+          "drawer-glyph-opened-description": "Іконка на перемикачі \"шухляди\" коли її відкрито",
           "edit": "Редагувати стиль",
-          "fill": "Фон",
+          "fill": "Тло",
           "fill-description": "Роль кольору тла Капсули; також підтримуються фіксовані шістнадцяткові кольори",
           "foreground": "Передній план",
           "foreground-description": "Роль кольору іконки та підпису для віджетів у цій групі",
+          "hide": "Сховати цю групу",
+          "hide-widget": "Сховати цей віджет",
           "hint": "Частина групи капсул",
           "members": "{count} віджетів",
           "opacity": "Непрозорість",
@@ -868,15 +1204,25 @@
           "padding-description": "Внутрішній відступ між краєм капсули та її віджетами, у пікселях",
           "radius": "Радіус",
           "radius-description": "Радіус заокруглення капсули в пікселях; Авто успадковує радіус капсули панелі",
+          "remove-from-group": "Вилучити з групи",
+          "remove-orphan": "Прибрати пусті/невідомі групи",
+          "remove-widget": "Прибрати з Bar",
+          "select": "Обрати для групування",
           "selected": "{count} вибрано",
+          "settings-widget": "Параметри віджета",
+          "show": "Показувати цю групу",
+          "show-widget": "Показувати цей віджет",
           "style": "Стиль",
           "title": "Група капсул",
-          "ungroup": "Розгрупувати"
+          "ungroup": "Розгрупувати",
+          "widget-spacing": "Інтервал",
+          "widget-spacing-description": "Проміжок між віджетами у цій групі. Якщо вибрати «Авто», буде такий, як на решті панелі."
         },
         "inspector": {
-          "add-instance-title": "Додати новий іменований віджет {widget} до {lane}",
-          "add-title": "Додати widget до {lane}",
-          "move-to-lane": "Перемістити до {lane}"
+          "add-instance-title": "Додати новий іменований віджет «{widget}» на {lane}",
+          "add-title": "Додати віджет на {lane}",
+          "move-to-lane": "Перенести на {lane}",
+          "reset-defaults": "Повернути початкові"
         },
         "instance": {
           "create-save": "Створити",
@@ -889,18 +1235,17 @@
           "rename-save": "Зберегти"
         },
         "lanes": {
-          "center": "Центр",
+          "center": "центр",
           "customize": "Налаштувати",
           "empty": "Немає віджетів",
           "empty-hint": "Додайте віджет, щоб заповнити цю смугу.",
-          "end": "Кінець",
-          "start": "Почати"
+          "end": "кінець",
+          "start": "початок"
         },
         "picker": {
           "empty": "Віджетів не знайдено",
-          "instance-description": "Іменований віджет для типу \"{type}\"",
           "instance-toggle": "Іменований віджет",
-          "placeholder": "Шукати віджети..."
+          "placeholder": "Шукати віджети…"
         },
         "raw": {
           "delete": "Видалити",
@@ -910,18 +1255,28 @@
         "settings": {
           "empty": "Жодні налаштування не відповідають поточним фільтрам.",
           "groups": {
-            "grouping": "Групування",
-            "presentation": "Презентація",
-            "runtime": "Час виконання",
+            "actions": "Дії",
+            "behavior": "Поведінка",
             "taskbar": {
-              "windows": "Вікна"
+              "grouping": "Групування",
+              "windows": "Вікна",
+              "workspace-labels": "Назви робочих просторів"
             },
-            "widget": "Віджет"
+            "widget": "Віджет",
+            "workspaces": {
+              "colors": "Кольори",
+              "list": "Робочі простори",
+              "pills": "Стиль капсули"
+            }
           }
         }
       }
     },
     "errors": {
+      "avatar-accounts": "Не вдалося оновити портрет для системного облікового запису.",
+      "avatar-invalid-path": "За вибраним шляхом не знайдено файлу зображення, придатного до читання.",
+      "avatar-load": "Не вдалося завантажити вибране зображення. Перевірте, чи має вибраний файл формат PNG, JPEG, WebP, GIF, BMP, чи SVG.",
+      "avatar-write": "Не вдалося підготувати портрет до збереження.",
       "bar": {
         "create": "Не вдалося створити панель.",
         "delete": "Не вдалося видалити панель.",
@@ -929,6 +1284,7 @@
         "rename": "Не вдалося перейменувати панель."
       },
       "batch-write": "Деякі налаштування не вдалося зберегти.",
+      "custom-schedule-times": "Свій розклад потребує обидва часи світанку та сутінок в правильному форматі (ГГ:ХХ:СС)",
       "export-config": "Не вдалося зберегти експорт конфігурації.",
       "export-wallpaper-palette": "Не вдалося зберегти створену на основі кольорів тла палітру.",
       "monitor-override": {
@@ -939,6 +1295,9 @@
       "reset-page": "Не вдалося скинути деякі налаштування.",
       "support-report": "Не вдалося зберегти звіт підтримки.",
       "sync-greeter": "Не вдалося синхронізувати вигляд з Noctalia Greeter.",
+      "sync-greeter-timeout": "Синхронізація з екраном входу ще чекає на авторизацію. Перевір усі TTY або термінали на запит від Polkit, увімкни агент Polkit в налаштуваннях безпеки, або виконай pkexec вручну.",
+      "sync-greeter-timeout-manual": "Для синхронізації через автентифікований застарілий механізм усе ще потрібне підтвердження адміністратора. Запустіть допоміжну команду застосування з позиційними аргументами в терміналі та збережіть значення \"NOCTALIA_GREETER_STATE_DIR\", якщо використовуєте власний шлях.",
+      "sync-greeter-timeout-manual-pkexec": "Для синхронізації з екраном входу все ще потрібна авторизація. Виконайте в терміналі: pkexec noctalia-greeter-apply-appearance --sync \"/run/user/$(id -u)/noctalia-greeter-sync\"",
       "widget": {
         "rename": "Не вдалося перейменувати іменований віджет."
       },
@@ -952,6 +1311,8 @@
       "merged-user-description": "Об'єднує файли конфігурації та перевизначення графічного інтерфейсу в один файл TOML. Вбудовані значення за замовчуванням залишаються неявними.",
       "merged-user-save-title": "Зберегти об'єднану конфігурацію користувача",
       "merged-user-title": "Об'єднана конфігурація користувача (Рекомендовано)",
+      "privacy-warning-description": "Облікові дані — URL-адреси серверів календаря і git-репозиторіїв із початковим кодом додатків, а також значення параметрів, які додатки вважають секретними. Усе інше, що ви вручну дописали в конфігурацію, як-от електронні ключі безпеки для команд, завжди експортуються. Передивіться файл, перш ніж ним із кимось ділитися.",
+      "privacy-warning-title": "Експорт може містити конфіденційні дані",
       "title": "Експортувати конфігурацію"
     },
     "idle": {
@@ -962,43 +1323,49 @@
         "kind": {
           "custom": "Користувацькі",
           "lock": "Заблокувати",
-          "lock-and-suspend": "Заблокувати та призупинити",
+          "lock-and-suspend": "Заблокувати й приспати",
           "screen-off": "Екран вимкнено",
           "suspend": "Призупинити"
         },
         "kind-section-label": "Дія",
+        "locked-timeout-label": "Час очікування в заблокованому стані (секунди, 0 = вимкнено)",
         "name-label": "Ім'я",
         "name-placeholder": "Поведінка в режимі простою",
         "resume-command-label": "Команда відновлення",
-        "resume-command-placeholder": "",
+        "resume-command-placeholder": "notify-send 'Знов активний'",
         "summary": "{name} · {seconds}с",
         "summary-disabled-timeout": "{name} · таймаут вимкнено",
-        "timeout-label": "Таймаут (секунди)",
+        "timeout-label": "Таймаут (с)",
         "unnamed": "Безіменна поведінка"
       },
       "live-status": {
         "active": "Активно",
-        "idle-for-one": "Простоює 1 секунду",
-        "idle-for-seconds": "Простоює {seconds} секунд"
+        "idle-for-one": "Немає активності 1 с",
+        "idle-for-seconds": "Немає активності {seconds} с"
       }
     },
     "navigation": {
       "groups": {
         "accessibility": "Доступність",
         "audio": "Аудіо",
+        "authentication": "Автентифікація",
         "automation": "Автоматизація",
         "backdrop": "Фон",
-        "background": "Фон",
-        "battery": "Батарея",
+        "background": "Тло",
+        "battery": "Акумулятор",
         "behavior": "Поведінка",
+        "borders": "Контури",
         "brightness": "Яскравість",
         "built-in": "Вбудований",
-        "calendar": "Календар",
+        "calendar-accounts": "Профілі",
+        "calendar-reminders": "Нагадування",
         "capsules": "Капсули",
         "clipboard": "Буфер обміну",
         "community": "Спільнота",
         "control-center": "Центр керування",
+        "dead-zone": "Мертва зона",
         "directories": "Каталоги",
+        "display": "Дисплей",
         "effects": "Ефекти",
         "filtering": "Фільтрування",
         "focus-styling": "Стиль фокусу",
@@ -1006,15 +1373,18 @@
         "general": "Загальні",
         "greeter": "Вітальний екран",
         "grouping": "Групування",
+        "history": "Історія",
         "home": "Головна",
+        "hot-corners": "Гарячі кути",
         "idle": "Неактивний",
         "interface": "Інтерфейс",
         "keybinds": "Гарячі клавіші",
+        "keyboard-layout": "Розкладка клавіатури",
         "kinds": "Види",
         "launcher": "Запускач",
         "layout": "Макет",
         "lifecycle": "Життєвий цикл",
-        "location": "Розташування",
+        "location": "Місцеперебування",
         "lock-screen": "Екран блокування",
         "media": "Медіа",
         "monitor": "Монітор системи",
@@ -1022,17 +1392,24 @@
         "monitor-thresholds": "Пороги підсвічування",
         "monitors": "Монітори",
         "motion": "Рух",
+        "navigation": "Навігація",
         "network": "Мережа",
-        "night-light": "Нічне світло",
+        "night-light": "Нічний режим",
         "notifications": "Сповіщення",
         "osd": "OSD",
         "overview": "Огляд",
         "pinned-apps": "Закріплені застосунки",
+        "polkit": "Polkit",
         "power": "Живлення",
+        "privacy": "Конфіденційність",
         "profile": "Профіль",
+        "providers": "Провайдери",
         "screen-corners": "Кути екрана",
         "screen-time": "Екранний час",
         "screenshot": "Знімок екрана",
+        "screenshot-annotation": "Анотація",
+        "screenshot-capture": "Захоплення",
+        "screenshot-output": "Вивід",
         "security": "Безпека",
         "session-panel": "Сеанс",
         "shape": "Форма",
@@ -1044,19 +1421,22 @@
         "wallpaper": "Тло екрана",
         "weather": "Погода",
         "widget-list": "Список віджетів",
-        "widgets": "Віджети"
+        "widgets": "Віджети",
+        "window-switcher": "Перемикання вікон"
       },
       "sections": {
         "accessibility": "Доступність",
         "appearance": "Вигляд",
         "backdrop": "Фон",
         "bar": "Панель",
+        "calendar": "Календар",
+        "control-center": "Центр керування",
         "desktop": "Робочий стіл",
-        "dock": "Dock",
+        "dock": "Док-панель",
         "hooks": "Hooks",
         "keybinds": "Гарячі клавіші",
         "launcher": "Запускач",
-        "location": "Розташування",
+        "location": "Місцеперебування",
         "niri": "Niri",
         "notifications": "Сповіщення",
         "osd": "OSD",
@@ -1064,15 +1444,57 @@
         "plugins": "Додатки",
         "popups": "Спливаючі вікна",
         "power": "Живлення",
-        "security": "Безпека",
+        "screenshot": "Знімки екрана",
+        "security": "Конфіденційність\nі безпека",
         "services": "Служби",
         "shell": "Оболонка",
         "system": "Система",
         "templates": "Шаблони",
+        "umbriel": "Umbriel",
         "wallpaper": "Тло екрана"
       }
     },
+    "notifications": {
+      "filter": {
+        "add": "Додати фільтр",
+        "add-title": "Додавання фільтру сповіщень",
+        "allow-permanent": "Дозволити висячі",
+        "allowed-urgencies-label": "Дозволені рівні терміновості",
+        "bypass-dnd": "Ігнорувати режим «Без сповіщень»",
+        "flag": {
+          "dnd-bypass": "Навіть у режимі «Без сповіщень»",
+          "history": "історія",
+          "permanent": "висячі",
+          "sound": "звук",
+          "toast": "Сповіщення"
+        },
+        "flags-label": "Повна відповідність",
+        "match-content-label": "Регулярний вираз",
+        "match-content-placeholder": "Регулярний вираз для пошуку заголовка або основного тексту…",
+        "match-label": "Програма",
+        "match-placeholder": "Назва програми, запис на робочому столі або категорія…",
+        "override-duration": "Перевизначити тривалість",
+        "play-sound": "Грати звук",
+        "save-history": "Зберегти до історії",
+        "show-toast": "Спливне сповіщення",
+        "summary": "{match} · {flags}",
+        "summary-blocked": "{match} · заблоковано",
+        "summary-disabled": "{match} · вимкнено",
+        "unnamed": "Фільтр без назви"
+      }
+    },
     "options": {
+      "accordion-direction": {
+        "end": "Після першого віджета",
+        "start": "Перед першим віджетом"
+      },
+      "bar": {
+        "auto-hide": {
+          "off": "Вимк.",
+          "on": "Увімк.",
+          "smart": "Розумне"
+        }
+      },
       "clipboard": {
         "auto-paste": {
           "ctrl-shift-v": "Ctrl+Shift+V",
@@ -1093,9 +1515,9 @@
         "start": "Почати"
       },
       "edge": {
-        "bottom": "Низ",
-        "left": "Зліва",
-        "right": "Права",
+        "bottom": "Внизу",
+        "left": "Ліворуч",
+        "right": "Праворуч",
         "top": "Зверху"
       },
       "font-weight": {
@@ -1114,11 +1536,30 @@
         "ultra-light": "Ультра світлий"
       },
       "hot-corners": {
-        "none": "Немає"
+        "command": "Виконати команду",
+        "control-center": "Центр керування",
+        "launcher": "Запускач",
+        "none": "Немає",
+        "window-switcher": "Вибір вікна"
       },
       "layer": {
         "overlay": "Накладка",
         "top": "Зверху"
+      },
+      "lockscreen": {
+        "transition": {
+          "diamond": "Діамант",
+          "disc": "Диск",
+          "fade": "Поява з поступовим проявленням",
+          "golden": "Золотий переріз",
+          "honeycomb": "Стільники",
+          "melt": "Розплавлення",
+          "pixel": "Пікселі",
+          "stripes": "Смуги",
+          "vortex": "Вихор",
+          "wipe": "Витирання",
+          "zoom": "Масштабування"
+        }
       },
       "notification-urgency": {
         "critical": "Критичний",
@@ -1129,17 +1570,42 @@
         "horizontal": "Горизонтально",
         "vertical": "Вертикально"
       },
+      "panel-position": {
+        "auto": "Біля панелі"
+      },
+      "plugins": {
+        "auto-update": {
+          "all": "Усі",
+          "none": "Немає",
+          "official": "Офіційні"
+        }
+      },
       "screen-position": {
-        "bottom-center": "Знизу по центру",
-        "bottom-left": "Внизу ліворуч",
-        "bottom-right": "Внизу праворуч",
-        "center-left": "По центру ліворуч",
-        "center-right": "Праворуч по центру",
-        "top-center": "Зверху по центру",
-        "top-left": "Згори ліворуч",
+        "bottom-center": "Унизу посередині",
+        "bottom-left": "Унизу ліворуч",
+        "bottom-right": "Унизу праворуч",
+        "center": "Посередині екрана",
+        "center-left": "Посередині ліворуч",
+        "center-right": "Посередині праворуч",
+        "top-center": "Угорі посередині",
+        "top-left": "Угорі ліворуч",
         "top-right": "Угорі праворуч"
       },
       "shell": {
+        "launcher-default-view": {
+          "all": "Усі",
+          "categories": "Категорії",
+          "pinned": "Закріплені",
+          "recent": "Нещодавні"
+        },
+        "launcher-layout": {
+          "full": "Повний",
+          "simple": "Простий"
+        },
+        "launcher-search-position": {
+          "bottom": "Знизу",
+          "top": "Вгорі"
+        },
         "panel-placement": {
           "attached": "Прикріплений",
           "floating": "Плаваюча"
@@ -1161,7 +1627,7 @@
           "left": "Ліворуч",
           "right": "Праворуч",
           "up": "Активно",
-          "up-left": "Вгорі Зліва",
+          "up-left": "Вгору ліворуч",
           "up-right": "Вгору праворуч"
         }
       },
@@ -1171,14 +1637,14 @@
           "light": "Світлий"
         },
         "source": {
-          "built-in": "Вбудований",
-          "community": "Спільнота",
-          "custom": "Користувацький",
+          "built-in": "Вбудована",
+          "community": "Від спільноти",
+          "custom": "Власна",
           "wallpaper": "Тло екрана"
         }
       },
       "theme-role": {
-        "custom": "Власне…",
+        "custom": "Власне",
         "default": "Типово"
       },
       "wallpaper": {
@@ -1191,14 +1657,19 @@
           "stretch": "Розтягнути"
         },
         "order": {
-          "alphabetical": "Алфавітний порядок",
-          "random": "Випадковий порядок"
+          "alphabetical": "Алфавітний",
+          "random": "Довільний"
         },
         "transition": {
+          "diamond": "Діамант",
           "disc": "Круг",
           "fade": "Проступання",
+          "golden": "Золотий переріз",
           "honeycomb": "Стільники",
+          "melt": "Розплавлення",
+          "pixel": "Пікселі",
           "stripes": "Смуги",
+          "vortex": "Вихор",
           "wipe": "Штора",
           "zoom": "Наближення"
         }
@@ -1210,19 +1681,110 @@
         }
       }
     },
+    "palette-inspector": {
+      "copied": "Скопійовано {value}",
+      "copy-failed": "Не вдалося скопіювати колір до буферу.",
+      "copy-hex": "Копіювати hex код",
+      "copy-name": "Копіювати назву кольору",
+      "filter-all": "Усі кольори",
+      "filter-palette": "Палітра",
+      "filter-terminal": "Термінал",
+      "missing": "Нема",
+      "search-placeholder": "Пошук по назві або hex коду кольору..."
+    },
     "plugins": {
+      "panels": {
+        "placement": {
+          "label": "Розташування"
+        },
+        "position": {
+          "label": "Позиція"
+        }
+      },
       "plugins": {
-        "empty": "Немає ввімкнених додатків."
+        "configure": "Налаштувати",
+        "delete": "Видалити",
+        "delete-confirm-desc": "Цей додаток буде видалено з оболонки й диску.",
+        "delete-confirm-title": "Видалити «{name}»?",
+        "deprecated": "закинуто",
+        "empty": "Немає ввімкнених додатків.",
+        "held-back": "старіша версія",
+        "held-back-hint": "v{version} вимагає API {required}; ця версія оболонки Noctalia підтримує версії до API {current}. Онови оболонку Noctalia щоб мати змогу встановити цей додаток.",
+        "incompatible-plugin-api": "Несумісний API",
+        "remove": "Вилучити додаток",
+        "requires": "Вимагає: {dependencies}",
+        "search-placeholder": "Пошук серед встановлених додатків оболонки",
+        "title": "Додатки",
+        "update-all": "Оновити всі ({count} шт.)",
+        "update-available": "доступне оновлення",
+        "update-to": "Оновити до {version}"
       },
       "settings": {
         "empty": "Немає доступних параметрів."
       },
       "sources": {
-        "empty": "Джерела не налаштовані."
+        "add": "Додати джерело",
+        "add-title": "Додавання джерела додатків",
+        "auto-update": "Оновлювати додатки автоматично",
+        "auto-update-desc": "Підтримувати додатки в актуальному стані, автоматично перевіряючи наявність оновлень у вибраних джерелах.",
+        "edit": "Редагувати джерело",
+        "edit-title": "Редагування джерела додатків",
+        "empty": "Джерела не налаштовані.",
+        "errors": {
+          "duplicate-name": "Джерело з таким ідентифікатором уже існує.",
+          "invalid-name": "Ідентифікатор джерела мусить містити літери, цифри, а також символи «., _, і -», і має починатися з літери чи цифри.",
+          "location-required": "Адресу джерела  обов'язково треба вказати."
+        },
+        "kind": {
+          "git": "Git",
+          "path": "Шлях"
+        },
+        "kind-label": "Тип",
+        "location-label": "Адреса",
+        "location-placeholder-git": "https://github.com/me/noctalia-plugins",
+        "location-placeholder-path": "~/dev/noctalia-plugins",
+        "name-label": "Ідентифікатор джерела",
+        "name-placeholder": "my-plugins",
+        "precedence-hint": "Джерела нижче мають вищий приорітет понад джерелами нижче, якщо вони мають той самий додаток.",
+        "remove": "Прибрати джерело",
+        "save": "Зберегти",
+        "title": "Джерела",
+        "update": "Оновити джерело"
       },
       "store": {
+        "add": "Додати до Noctalia",
+        "back-to-catalog": "Назад до каталогу додатків",
+        "categories": "Категорії",
+        "category-all": "Усі",
         "empty": "Додатки не знайдені.",
-        "no-readme": "Немає доступного опису."
+        "held-back": "Старіша версія",
+        "held-back-hint": "Встановлює v{version} для API {resolved}. Найновіша v{latest} потребує API {latestRequired}; ця версія оболонки Noctalia підтримує тільки до API {current}.",
+        "incompatible": "Несумісно",
+        "incompatible-hint": "Потребує API {required}; ця версія оболонки Noctalia підтримує {oldest}–{current}.",
+        "installed": "Встановлено",
+        "loading": "Триває завантаження каталогу…",
+        "no-readme": "Немає доступного опису.",
+        "open-page": "Відкрити сторінку додатка на noctalia.dev",
+        "open-source": "Відкрити репозиторій із початковим кодом додатка",
+        "recommendation-pending": "Надсилаємо рекомендацію…",
+        "recommendation-protocol-error": "Сервіс надав неочікувану відповідь. Твоя минула рекомендація так і лишилася.",
+        "recommendation-rate-limited": "Забагато запитів. Спробуй трохи пізніше.",
+        "recommendation-retry": "Повторити зміну рекомендації",
+        "recommendation-state-error": "Стан рекомендації не вдалося ані прочитати, ані зберегти. Перевір state.toml перед тим як спробувати знов.",
+        "recommendation-unavailable": "Рекомендації тимчасово недоступні. Твоя минула рекомендація так і лишилася. Спробуй трохи пізніше.",
+        "remove-recommendation": "Прибрати рекомендацію",
+        "results-count": "Доступно додатків: {count}",
+        "search-placeholder": "Введи назву додатка…",
+        "sort-added-at-asc": "Сортувати по даті додавання (старіші перші)",
+        "sort-added-at-desc": "Сортувати по даті додавання (новіші перші)",
+        "sort-most-recommended": "Більш рекомендовані",
+        "sort-name-asc": "Сортувати по назві (А-Я)",
+        "sort-name-desc": "Сортувати по назві (Я-А)",
+        "sort-trending": "Популярні",
+        "sort-updated-at-asc": "Сортувати по даті оновлення (старіші перші)",
+        "sort-updated-at-desc": "Сортувати по даті оновлення (новіші перші)",
+        "source-all": "Усі джерела",
+        "title": "Крамниця додатків"
       }
     },
     "schema": {
@@ -1236,7 +1798,7 @@
           "label": "Анімації"
         },
         "app-icon-color": {
-          "description": "Колір палітри, що використовується для розфарбовування іконок застосунків",
+          "description": "Колір із загальної палітри, який застосовується, коли ввімкнене забарвлення значків програм ",
           "label": "Колір іконки додатка"
         },
         "app-icon-colorize": {
@@ -1244,22 +1806,30 @@
           "label": "Розфарбувати іконки програм"
         },
         "builtin-palette": {
-          "description": "Виберіть палітру з вбудованого каталогу",
+          "description": "Обери палітру з вбудованого каталогу",
           "label": "Вбудована палітра"
         },
+        "button-borders": {
+          "description": "Малювати контур коло кнопок по оболонці",
+          "label": "Контури кнопок"
+        },
+        "card-borders": {
+          "description": "Малювати контур коло карток секцій усередині панелей та в налаштуваннях",
+          "label": "Контури карток"
+        },
         "community-palette": {
-          "description": "Виберіть палітру з каталогу спільноти",
+          "description": "Обери палітру з каталогу спільноти",
           "label": "Палітра спільноти",
-          "search-placeholder": "Пошук палітр..."
+          "search-placeholder": "Пошук палітр…"
         },
         "corner-roundness": {
           "description": "Масштабувати радіус заокруглення для контейнерів та елементів керування інтерфейсу оболонки",
           "label": "Закруглення кутів"
         },
         "custom-palette": {
-          "description": "Виберіть палітру з ~/.config/noctalia/palettes/",
+          "description": "Обери палітру з ~/.config/noctalia/palettes/",
           "label": "Користувацька палітра",
-          "search-placeholder": "Пошук власних палітр..."
+          "search-placeholder": "Пошук власних палітр…"
         },
         "export-wallpaper-palette": {
           "button": "Зберегти як особливу палітру",
@@ -1270,11 +1840,18 @@
           "description": "Гарнітура шрифтів для інтерфейсу оболонки",
           "label": "Сімейство шрифтів"
         },
+        "font-scale": {
+          "description": "Регулює розмір тексту, не змінюючи розміру значків і величини інтервалів.",
+          "label": "Масштабування шрифту"
+        },
         "global-shadow-alpha": {
           "description": "Глобальна непрозорість тіні поверхні"
         },
         "global-shadow-direction": {
           "description": "Напрямок, з якого відкидається тінь від поверхонь"
+        },
+        "input-borders": {
+          "description": "Малювати контур коло текстових полей та полей вводу по оболонці"
         },
         "language": {
           "description": "Перевизначити автоматичне визначення локалі",
@@ -1282,10 +1859,10 @@
         },
         "palette-source": {
           "description": "Звідки брати палітру кольорів",
-          "label": "Джерело палітри"
+          "label": "Палітра"
         },
         "theme-mode": {
-          "description": "Виберіть темний, світлий або авто, залежно від часу доби",
+          "description": "Темний, світлий або авто (перемикається сам залежно від часу доби); також впливає на програми, для яких увімкнуті шаблони оформлення.",
           "label": "Режим теми"
         },
         "ui-scale": {
@@ -1312,7 +1889,7 @@
       },
       "bar": {
         "auto-hide": {
-          "description": "Автоматично приховувати панель, коли вона не використовується"
+          "description": "Автоматично ховати панель, коли нею не користуються"
         },
         "background-opacity": {
           "description": "Непрозорість фону Бару"
@@ -1346,8 +1923,11 @@
           "label": "Відступ капсули"
         },
         "capsule-radius": {
-          "description": "Радіус заокруглення кутів за замовчуванням для капсул віджетів, пігулок робочих просторів та груп робочих просторів панелі завдань; залиште пустим для автоматичної форми пігулки або встановіть 0 для квадратних кутів",
+          "description": "Радіус заокруглення кутів за замовчуванням для капсул віджетів, пігулок робочих просторів та груп робочих просторів на панелі завдань; залиш пустим для автоматичної форми пігулки або встанови 0 для квадратних кутів",
           "label": "Радіус капсули"
+        },
+        "capsule-thickness": {
+          "label": " Товщина капсули"
         },
         "center-widgets": {
           "description": "Віджети по центру панелі",
@@ -1374,13 +1954,16 @@
           "description": "Радіус заокруглення панелі"
         },
         "corner-top-left": {
-          "description": "Радіус верхнього лівого кута панелі"
+          "description": "Радіус заокруглення верхнього лівого кута панелі"
         },
         "corner-top-right": {
-          "description": "Радіус верхнього правого кута для панелі"
+          "description": "Радіус заокруглення верхнього правого кута панелі"
+        },
+        "dead-zone-action": {
+          "description": "Дія, яку виконує клацання на вільному місці на панелі."
         },
         "edge-margin": {
-          "description": "Відстань від найближчого краю екрана; позитивні значення віддаляють Bar від нього"
+          "description": "Відстань від краю екрана, на якому сидить Bar; позитивні значення віддаляють Bar від нього"
         },
         "enabled": {
           "description": "Показати або приховати цю панель"
@@ -1390,14 +1973,22 @@
           "label": "Кінцеві віджети"
         },
         "ends-margin": {
-          "description": "Відступ від кожного кінця панелі вздовж її головної осі"
+          "description": "На скільки треба зменшити довжину панелі з обох боків (у пікселях чи відсотках розміру екрана); якщо 0, панель займатиме всю ширину чи висоту екрана (залежно від орієнтації)."
+        },
+        "font-family": {
+          "description": "Шрифт для віджетів на цій панелі. Залиште це поле пустим, щоб застосувати загальний шрифт оболонки. Визначений для окремого віджета шрифт має приорітет перед цим параметром.",
+          "label": "Сім'я шрифтів"
+        },
+        "font-scale": {
+          "description": "Масштабування тексту по всім віджетам цього Bar; множиться на font_scale окремих віджетів  ",
+          "label": "Масштаб шрифту"
         },
         "font-weight": {
           "description": "Стандартна вага для міток віджетів на цій панелі.",
           "label": "Вага шрифту"
         },
         "layer": {
-          "description": "Використовуйте Overlay, щоб показувати панель над повноекранними програмами. Прикріплені панелі слідують за панеллю.",
+          "description": "«Верхній» — панель перекриватимуть повноекранні програми; «Над усіма» — панель буде видно навіть якщо відкрито повноекранну програму; «Авто» — панель буде видно над повноекранною програмою лише якщо відкрито прикріплену до неї панель.",
           "label": "Шар Wayland"
         },
         "panel-overlap": {
@@ -1412,6 +2003,12 @@
         },
         "shadow": {
           "description": "Відкидати глобальну тінь поверхні з панелі"
+        },
+        "show-on-workspace-switch": {
+          "label": "Показувати при перемиканні робочих просторів"
+        },
+        "show-tooltip": {
+          "label": "Показувати підказки"
         },
         "start-widgets": {
           "description": "Віджети на початку панелі (ліворуч/зверху)",
@@ -1429,12 +2026,55 @@
           "description": "Роль кольору іконки та мітки за замовчуванням для віджетів на цій панелі; також підтримуються фіксовані шістнадцяткові кольори",
           "label": "Колір віджета"
         },
+        "widget-icon-color": {
+          "label": "Колір іконки віджету"
+        },
         "widget-spacing": {
           "description": "Відстань між віджетами панелі",
           "label": "Відстань між віджетами"
         }
       },
       "desktop": {
+        "hot-corners-bottom-left": {
+          "description": "Дія яку слід виконати при дотику курсором до нижнього лівого куту",
+          "label": "Нижній лівий кут"
+        },
+        "hot-corners-bottom-left-command": {
+          "description": "Команда оболонки яку слід виконати при дотику курсором до нижнього лівого куту",
+          "label": "Команда"
+        },
+        "hot-corners-bottom-right": {
+          "description": "Дія яку слід виконати при дотику курсором до нижнього правого куту",
+          "label": "Нижній правий кут"
+        },
+        "hot-corners-bottom-right-command": {
+          "description": "Команда оболонки яку слід виконати при дотику курсором до верхнього правого куту",
+          "label": "Команда"
+        },
+        "hot-corners-delay-ms": {
+          "description": "Скільки часу курсор повинен залишатися в куту для виконання дії (0 = виконує одразу)",
+          "label": "Затримка виконання"
+        },
+        "hot-corners-enabled": {
+          "description": "Виконувати дії при торканні курсором до країв екрану ",
+          "label": "Гарячі кути"
+        },
+        "hot-corners-top-left": {
+          "description": "Дія яку слід виконати при дотику курсором до верхнього лівого куту",
+          "label": "Верхній лівий кут"
+        },
+        "hot-corners-top-left-command": {
+          "description": "Команда оболонки яку слід виконати при дотику курсором до верхнього лівого куту",
+          "label": "Команда"
+        },
+        "hot-corners-top-right": {
+          "description": "Дія яку слід виконати при дотику курсором до верхнього правого куту",
+          "label": "Верхній правий кут"
+        },
+        "hot-corners-top-right-command": {
+          "description": "Команда оболонки яку слід виконати при дотику курсором до верхнього правого куту",
+          "label": "Команда"
+        },
         "screen-corners-enabled": {
           "description": "Закруглити кути екрана чорним Overlay",
           "label": "Кути екрана"
@@ -1467,10 +2107,13 @@
           "label": "Лише активний монітор"
         },
         "auto-hide": {
-          "description": "Автоматично приховувати dock, коли він не використовується"
+          "description": "Автоматично ховати док-панель, коли нею не користуються"
         },
         "background-opacity": {
           "description": "Прозорість фону Dock"
+        },
+        "border-width": {
+          "label": "Товщина рамки"
         },
         "corner-bottom-left": {
           "description": "Радіус нижнього лівого кута для Dock"
@@ -1515,6 +2158,15 @@
           "description": "Відстань між елементами Dock",
           "label": "Інтервал між елементами"
         },
+        "launcher-custom-image": {
+          "description": "Використовувати певне зображення намість іконки запускача",
+          "label": "Власна іконка запускача",
+          "placeholder": "Шлях до зображення"
+        },
+        "launcher-custom-image-colorize": {
+          "description": "Тонувати власне зображення під колір іконок",
+          "label": "Розфарбувати власне зображення"
+        },
         "launcher-icon": {
           "description": "Іконка Tabler, що відображається на кнопці запуску Dock",
           "label": "Іконка Launcher"
@@ -1522,6 +2174,10 @@
         "launcher-position": {
           "description": "Показати кнопку Launcher на початку або в кінці Dock",
           "label": "Кнопка Запускача"
+        },
+        "layer": {
+          "description": "Обери Overlay щоб також показувати док понад повноекранними вікнами ",
+          "label": "Шар Wayland"
         },
         "magnification": {
           "description": "Збільшити іконки Dock біля вказівника, у стилі macOS",
@@ -1534,10 +2190,6 @@
         "main-axis-padding": {
           "description": "Внутрішній відступ уздовж головної осі дока (між іконками та короткими кінцями капсули)"
         },
-        "monitors": {
-          "description": "Виберіть, на яких моніторах відображати Dock (залиште порожнім для всіх); фільтрація за активним монітором застосовується в межах цих моніторів",
-          "label": "Монітори"
-        },
         "pinned-apps": {
           "description": "Ідентифікатори записів робочого столу програм, закріплених у Dock",
           "label": "Закріплені програми"
@@ -1546,13 +2198,13 @@
           "description": "На якій грані екрана розташований Dock"
         },
         "reserve-space": {
-          "description": "Зарезервувати місце на екрані для Dock"
+          "description": "Відсувати вікня від краю Dock"
         },
         "shadow": {
           "description": "Відкидати глобальну тінь поверхні від dock"
         },
         "show-dots": {
-          "description": "Показувати крапки запущених вікон біля іконок Dock",
+          "description": "Показувати крапку-індикатор запущених вікон під іконками на Dock",
           "label": "Показувати крапки"
         },
         "show-instance-count": {
@@ -1584,11 +2236,11 @@
             "label": "При підключенні зарядного пристрою"
           },
           "bluetooth-disabled": {
-            "description": "Команда для виконання, коли Bluetooth вимкнено",
+            "description": "Команда яку треба виконати під час вимкнення Bluetooth",
             "label": "При вимкненні Bluetooth"
           },
           "bluetooth-enabled": {
-            "description": "Команда для виконання, коли Bluetooth увімкнено",
+            "description": "Команда яку треба виконати під час ввімкнення Bluetooth",
             "label": "При увімкненні Bluetooth"
           },
           "colors-changed": {
@@ -1608,12 +2260,12 @@
             "label": "При перезавантаженні"
           },
           "session-locked": {
-            "description": "Команда для виконання, коли сесія заблокована",
-            "label": "При заблокованій сесії"
+            "description": "Команда, яку треба виконати під час блокування сеансу",
+            "label": "Блокування сеансу"
           },
           "session-unlocked": {
-            "description": "Команда, що виконується після розблокування сесії",
-            "label": "При розблокуванні сесії"
+            "description": "Команда, яку треба виконати під час розблокування сеансу",
+            "label": "Розблокування сеансу"
           },
           "shutting-down": {
             "description": "Команда для виконання перед вимкненням",
@@ -1647,7 +2299,7 @@
           "label": "Поведінки"
         },
         "pre-action-fade": {
-          "description": "Секунди затемнення на весь екран перед командою бездіяльності; використовуйте 0, щоб вимкнути",
+          "description": "Секунди поступового повноекранного затемнення перед виконанням команди бездіяльності (0 вимикає)",
           "label": "Затемнення при простої"
         }
       },
@@ -1655,6 +2307,14 @@
         "cancel": {
           "description": "Закрити спливаючі вікна, відхилити панелі або скасувати поточну операцію",
           "label": "Скасувати"
+        },
+        "copy": {
+          "description": "Копіювати елемент або обране",
+          "label": "Копіювати"
+        },
+        "delete": {
+          "description": "Вилучити обраний елемент",
+          "label": "Вилучити"
         },
         "down": {
           "description": "Перемістити фокус або виділення на один рядок вниз",
@@ -1667,6 +2327,10 @@
         "right": {
           "description": "Перемістити фокус або виділення праворуч",
           "label": "Перейти праворуч"
+        },
+        "save": {
+          "description": "Зберегти елемент або обране",
+          "label": "Зберегти"
         },
         "up": {
           "description": "Перемістити фокус або виділення на один рядок вгору",
@@ -1686,16 +2350,20 @@
           "description": "Використовувати знімок робочого столу як фон екрана блокування",
           "label": "Захоплення робочого столу"
         },
+        "fingerprint": {
+          "description": "Дозволити розблокування за відбитком пальця через fprintd",
+          "label": "Розблокування за відбитком пальця"
+        },
         "monitors": {
-          "description": "Виберіть, на яких моніторах відображати екран блокування; залиште порожнім, щоб відображати на всіх моніторах",
+          "description": "Обери, на яких моніторах відображати екран блокування; залиш порожнім, щоб відображати на всіх моніторах",
           "label": "Монітори"
         },
         "tint-intensity": {
-          "description": "Відтінок кольору поверхні поверх фону екрана блокування",
+          "description": "Насиченість забарвлення тла на екрані блокування",
           "label": "Інтенсивність відтінку"
         },
         "wallpaper": {
-          "description": "Власне зображення для фону екрана блокування. Залиште порожнім, щоб використовувати шпалери робочого столу.",
+          "description": "Власне зображення тла екрана блокування; Залиш порожнім, щоб використовувати тло робочого столу",
           "label": "Тло екрана",
           "placeholder": "Як на стільниці"
         },
@@ -1730,11 +2398,11 @@
           "label": "Демон сповіщень"
         },
         "layer": {
-          "description": "Використовуйте Overlay, щоб показувати сповіщення Toast над повноекранними програмами.",
+          "description": "Використовуй Overlay, щоб показувати Toast-сповіщення над повноекранними програмами",
           "label": "Шар Wayland"
         },
         "monitors": {
-          "description": "Виберіть, на яких моніторах показувати Toast-повідомлення; залиште порожнім, щоб показувати на всіх моніторах",
+          "description": "Обери, на яких моніторах показувати Toast-повідомлення; залиш порожнім, щоб показувати на всіх моніторах",
           "label": "Монітори"
         },
         "offset-x": {
@@ -1746,8 +2414,8 @@
           "label": "Вертикальний відступ"
         },
         "position": {
-          "description": "Позиція на екрані для Toast-сповіщень",
-          "label": "Позиція на екрані"
+          "description": "Розташування спливних сповіщень на екрані",
+          "label": "Розташування на екрані"
         },
         "scale": {
           "description": "Масштабувати Toast-повідомлення відповідно до масштабу інтерфейсу оболонки",
@@ -1768,76 +2436,89 @@
       },
       "panels": {
         "borders": {
-          "description": "Відобразити Outline на панелях та картках розділів всередині панелей",
+          "description": "Малювати контур на плаваючих Panel",
           "label": "Рамки"
         },
         "control-center-sidebar": {
-          "description": "При Головній та загальних відкриттях",
+          "description": "Обери, як показувати бічну панель",
           "label": "Бічна панель"
         },
         "control-center-sidebar-section": {
           "description": "При відкритті певної вкладки (гучність, медіа тощо)",
           "label": "Бічна панель при відкритті вкладки"
         },
+        "control-center-tabs": {
+          "label": "Вкладки центру керування"
+        },
+        "control-center-width": {
+          "label": "Ширина центру керування"
+        },
         "home-shortcuts": {
-          "description": "Оберіть до шести кнопок швидкого доступу для вкладки \"Головна\"",
+          "description": "Обери до шести кнопок швидкого доступу для вкладки «Головна»",
           "label": "Головні ярлики"
         },
         "launcher-categories": {
-          "description": "Показати фільтри категорій у Launcher; покажіть їх F6, потім перемикайте F6 і Shift+F6",
+          "description": "Показати  «Усі», «Нещодавні», та інші категорії під полем пошуку",
           "label": "Показати категорії"
         },
         "launcher-compact": {
           "description": "Використовувати менші іконки та щільніші рядки результатів",
           "label": "Щільні рядки"
         },
+        "launcher-reset-usage": {
+          "button": "Скинути"
+        },
         "launcher-show-icons": {
           "description": "Показувати іконки програм у результатах Launcher",
           "label": "Показувати іконки програм"
         },
         "open-near-click-clipboard": {
-          "description": "Розташувати панель буфера обміну біля кліку на панелі замість центрування її вздовж панелі",
-          "label": "Відкрити біля кліку"
+          "description": "Відкрити Буфер Обміну біля Bar-віджету замість усталеної позиції, якщо той було натиснуто",
+          "label": "Відкрити біля Bar-віджету"
         },
         "open-near-click-control-center": {
-          "description": "Розташувати панель Control Center біля місця натискання на панелі замість центрування вздовж панелі",
-          "label": "Відкрити біля кліку"
+          "description": "Відкрити Центр Керування біля Bar-віджету замість усталеної позиції, якщо той було натиснуто",
+          "label": "Відкрити біля Bar-віджету"
         },
         "open-near-click-launcher": {
-          "description": "Розташувати панель запуску біля місця натискання на панель замість центрування її вздовж панелі",
-          "label": "Відкрити біля натискання"
+          "description": "Відкрити Запускач біля Bar-віджету замість усталеної позиції, якщо той було натиснуто",
+          "label": "Відкрити біля Bar-віджету"
         },
         "open-near-click-session": {
-          "description": "Розташувати панель меню сесії біля точки натискання на Bar, а не центрувати її вздовж Bar",
-          "label": "Відкрити біля курсора"
+          "description": "Відкрити Меню Сесії біля Bar-віджету замість усталеної позиції, якщо той було натиснуто",
+          "label": "Відкрити біля Bar-віджету"
         },
         "open-near-click-wallpaper": {
-          "description": "Вікно вибору тла екрана виринатиме там, де ви клацнули, а не посередині панелі.",
-          "label": "Біля курсора"
+          "description": "Відкрити Вібір Тла біля Bar-віджету замість усталеної позиції, якщо той було натиснуто",
+          "label": "Відкрити біля Bar-віджету"
         },
         "placement-clipboard": {
-          "description": "Оберіть, чи буфер обміну прикріплюється до панелі, плаває поруч, чи відкривається по центру",
+          "description": "Обери, чи панель буфера обміну прикріплюється до Bar або плаває в зазначеному місці екрану",
           "label": "Розміщення"
         },
         "placement-control-center": {
-          "description": "Оберіть, чи Центр керування прикріплюється до панелі, плаває поруч з нею, чи відкривається по центру",
+          "description": "Обери, чи Центр Керування прикріплюється до Bar або плаває в зазначеному місці екрану",
           "label": "Розміщення"
         },
         "placement-launcher": {
-          "description": "Виберіть, чи Launcher буде прикріплений до панелі, плаватиме поруч із нею, або відкриватиметься по центру",
+          "description": "Обери, чи запускач прикріплюється до Bar або плаває в зазначеному місці екрану",
+          "label": "Розміщення"
+        },
+        "placement-polkit": {
+          "description": "Обери, чи панель автентифікації через Polkit прикріплюється до Bar або плаває в зазначеному місці екрану",
           "label": "Розміщення"
         },
         "placement-session": {
-          "description": "Оберіть, чи меню сесії прикріплюється до бару, плаває поруч з ним, або відкривається по центру.",
+          "description": "Обери, чи меню сеансу прикріплюється до Bar або плаває в зазначеному місці екрану",
           "label": "Розміщення"
         },
         "placement-wallpaper": {
-          "description": "Виберіть, чи зливатиметься вікно вибору тла екрана з панеллю чи ні.",
-          "label": "Розташування"
+          "description": "Обери, чи панель вибору тла екрана прикріплюється до Bar або плаває в зазначеному місці екрану",
+          "label": "Розміщення"
         },
         "position-wallpaper": {
-          "description": "Вкажіть, де на екрані відкриватиметься вікно вибору тла екрана. Якщо вибрати «Біля панелі», воно завжди відкриватиметься біля панелі.",
-          "label": "Позиція"
+          "description": "Якщо плаваючий: де розташувати Вибір Тла на екрані; «Біля Bar» тримає його біля Bar. Якщо прикріплений:  Вирівнює позицію вздовж Bar до вказаного краю Bar",
+          "label": "Розташування"
         },
         "shadow": {
           "description": "Відкидати глобальну тінь від поверхонь панелей"
@@ -1872,29 +2553,39 @@
         },
         "calendar-add": {
           "button": "Додати обліковий запис",
-          "description": "Додати облікові записи iCloud, CalDAV або Google",
+          "description": "Додати облікові записи iCloud, CalDAV, Google. або ICS URL",
           "label": "Облікові записи календаря"
         },
         "calendar-edit": {
-          "button": "Редагувати",
-          "description": "Оновити цей обліковий запис календаря"
+          "button": "Редагувати"
         },
         "calendar-refresh-interval": {
-          "description": "Як часто синхронізувати події календаря (хвилини)",
+          "description": "Інтервал синхронізації подій календаря (хв)",
           "label": "Інтервал оновлення"
         },
+        "calendar-storage": {
+          "button": "Повторити"
+        },
+        "calendar-week-numbers": {
+          "description": "Показувати номери тижнів за стандартом ISO 8601 біля сітки календаря.",
+          "label": "Номери тижнів"
+        },
+        "custom-schedule": {
+          "description": "Тут можна вказати час сходу/заходу сонця на власний розсуд, щоб не треба було його обчислювати за координатами.",
+          "label": "Власний розклад"
+        },
         "day-temperature": {
-          "description": "Колірна температура вдень (Кельвінів)",
+          "description": "Колірна температура зображенян на екрані вдень (у кельвінах)",
           "label": "Денна температура"
         },
         "ddcutil": {
           "description": "Керувати яскравістю зовнішнього монітора через DDC/CI",
           "label": "DDC/CI (ddcutil)",
-          "requires-ddcutil": "Встановіть ddcutil, щоб увімкнути керування яскравістю DDC/CI"
+          "requires-ddcutil": "Встанови ddcutil, щоб увімкнути керування яскравістю через DDC/CI"
         },
         "force-night-light": {
-          "description": "Завжди застосовувати нічне світло незалежно від часу",
-          "label": "Примусове нічне світло"
+          "description": "Залишати нічний режим увімкнутим незалежно від часу доби.",
+          "label": "Примусовий нічний режим"
         },
         "latitude": {
           "description": "Ручна широта для розкладу сходу/заходу сонця, використовується, коли автовизначення місцезнаходження та адреса вимкнені",
@@ -1906,12 +2597,15 @@
           "placeholder": "Місто, Країна"
         },
         "location-auto-locate": {
-          "description": "Визначати ваше місцезнаходження автоматично за IP-адресою",
+          "description": "Визначати ваше місцеперебування автоматично за IP-адресою через сайт noctalia.dev",
           "label": "Автовизначення (IP)"
         },
         "longitude": {
           "description": "Ручна довгота для розкладу сходу/заходу сонця, використовується, коли автовизначення місцезнаходження та адреса вимкнені",
           "label": "Довгота"
+        },
+        "minimum-brightness": {
+          "label": "Мінімальна яскравість"
         },
         "mpris-blacklist": {
           "description": "Програвачі, які ігноруватимуться для медіаконтролю та \"Зараз грає\"",
@@ -1919,11 +2613,11 @@
         },
         "night-light": {
           "description": "Змінити кольори екрана на тепліші вночі",
-          "label": "Нічне світло",
+          "label": "Нічний режим",
           "requires-gamma-control": "Композитор не підтримує керування гамою"
         },
         "night-temperature": {
-          "description": "Температура кольору вночі (Кельвін)",
+          "description": "Колірна температура зображення на екрані вночі (у кельвінах)",
           "label": "Нічна температура"
         },
         "notification-sound": {
@@ -1947,27 +2641,30 @@
           "description": "Ручний час заходу сонця у HH:MM, використовується, коли місцезнаходження не встановлено",
           "label": "Захід сонця"
         },
+        "sync-monitor-brightness": {
+          "description": "Синхронізувати яскравість усіх наявних моніторів.",
+          "label": "Синхронізація яскравості моніторів"
+        },
         "system-monitor": {
           "cpu-poll": {
-            "description": "Інтервал у секундах між вимірюваннями використання CPU, температури CPU та середнього навантаження (0 вимикає)",
+            "description": "Інтервал вимірювання використання ЦП, його температури й середнього навантаження на нього (якщо 0 — не вимірюється)",
             "label": "Інтервал опитування CPU"
           },
           "description": "Зразок статистики CPU, пам'яті, мережі, навантаження, температури та диска",
           "disk-poll": {
-            "description": "Секунди між зразками використання диска та swap (0 вимикає)",
+            "description": "Інтервал вимірювання використання диска та підкачування в секундах (якщо 0 — не вимірюється)",
             "label": "Інтервал опитування диска"
           },
           "gpu-poll": {
-            "description": "Секунди між зразками температури GPU та VRAM. 0 вимикає його (за замовчуванням), що дозволяє уникнути пробудження дискретного GPU; 5 – хороший інтервал, якщо ви його ввімкнете",
             "label": "Інтервал опитування GPU"
           },
           "label": "Монітор системи",
           "memory-poll": {
-            "description": "Секунди між зразками використання RAM (0 вимикає)",
+            "description": "Інтервал вимірювання кількості зайнятої ПЗУ у секундах (якщо 0 — не вимірюється)",
             "label": "Інтервал опитування пам'яті"
           },
           "network-poll": {
-            "description": "Інтервал між вимірюваннями пропускної здатності мережі (0 вимикає)",
+            "description": "Інтервал вимірювання пропускної здатності мережі у секундах (якщо 0 — не вимірюється)",
             "label": "Інтервал опитування мережі"
           },
           "stats": {
@@ -1980,7 +2677,7 @@
             "network-rx": "Вхідна швидкість мережі",
             "network-tx": "Вихідна швидкість мережі",
             "ram-usage": "Використання RAM",
-            "swap-usage": "Використання Swap"
+            "swap-usage": "Підкачування"
           },
           "threshold": {
             "description": "Поріг активності (зліва) та критичний поріг (справа)",
@@ -1993,7 +2690,7 @@
           "placeholder": "/path/to/sound.wav"
         },
         "weather": {
-          "description": "Увімкнути службу погоди",
+          "description": "Увімкнути службу погоди (через open-meteo.com)",
           "label": "Погода"
         },
         "weather-effects": {
@@ -2001,7 +2698,7 @@
           "label": "Погодні ефекти"
         },
         "weather-refresh-interval": {
-          "description": "Як часто оновлювати дані про погоду (хвилини)",
+          "description": "Інтервал оновлення прогнозу погоди (хв)",
           "label": "Інтервал оновлення"
         },
         "weather-unit": {
@@ -2050,7 +2747,7 @@
           "label": "Відступ по головній осі"
         },
         "position": {
-          "label": "Позиція"
+          "label": "Розташування"
         },
         "reserve-space": {
           "label": "Зарезервувати місце"
@@ -2067,7 +2764,7 @@
       },
       "shell": {
         "avatar-path": {
-          "description": "Шлях до власного зображення аватара",
+          "description": "Шлях до власної аватарки; великі зображення обрізаються та змінюють розмір автоматично",
           "label": "Шлях аватара",
           "placeholder": "/path/to/avatar.png"
         },
@@ -2088,28 +2785,28 @@
           "label": "Розмір історії"
         },
         "clipboard-image-action": {
-          "description": "Команда для запуску з елементів буфера обміну зображень; використовуйте {path} для шляху до файлу, {stdin} для позначення позиції stdin, або пропустіть {path} для автоматичного перенаправлення",
+          "description": "Команда, яка виконуватиметься після вибору зображення з буфера обміну; Використовуй {path}, щоб вставити шлях, {stdin} щоб позначити місце  stdin, або прибери {path} щоб пропустити обраний вміст автоматично",
           "label": "Команда дії зображення",
           "placeholder": "gimp {path} або satty -f -"
+        },
+        "clipboard-storage": {
+          "button": "Повторити"
         },
         "date-format": {
           "description": "Формат дати за замовчуванням для інтерфейсу оболонки без власного налаштування",
           "label": "Формат дати"
         },
         "greeter-sync-auto": {
-          "description": "Автоматично синхронізувати вигляд вітального екрана, щоразу як змінюється тло, колірна палітра або стиль оформлення."
+          "description": "Автоматично синхронізувати greeter щоразу, коли змінюються шпалери, кольори, режим теми або шрифт оболонки. Авторизація й надалі здійснюється відповідно до системної політики; цей параметр не вмикає синхронізацію без пароля.",
+          "label": "Автоматично синхронізувати"
         },
         "launch-apps-as-systemd-services": {
           "description": "Запускає програми в окремих службах systemd, щоб вони не ділили cgroup Noctalia",
           "label": "Запускати програми як служби systemd"
         },
-        "middle-click-opens-widget-settings": {
-          "description": "Відкрити налаштування віджета панелі з панелі середнім кліком",
-          "label": "Середній клік відкриває налаштування віджета"
-        },
         "niri-overview-type-to-launch": {
           "description": "Відкриває Launcher під час введення тексту в Niri Overview; використовує невелику поверхню для фокусування клавіатури, поки Overview відкрито",
-          "label": "Наберіть, щоб запустити"
+          "label": "Набери, щоб запустити"
         },
         "offline-mode": {
           "description": "Блокувати всі вихідні мережеві запити",
@@ -2118,6 +2815,9 @@
         "osd-background-opacity": {
           "description": "Прозорість фону OSD спливаючих вікон",
           "label": "Непрозорість фону"
+        },
+        "osd-border": {
+          "label": "Контур"
         },
         "osd-kinds-bluetooth": {
           "description": "Показувати спливаюче вікно OSD, коли Bluetooth перемикається",
@@ -2128,12 +2828,15 @@
           "label": "Яскравість"
         },
         "osd-kinds-caffeine": {
-          "description": "Показувати OSD спливаюче вікно, коли змінюється стан Caffeine (блокувальника бездіяльності)",
-          "label": "Кофеїн"
+          "description": "Показувати спливне вікно, коли змінюється стан присипляння.",
+          "label": "Присипляння"
         },
         "osd-kinds-dnd": {
-          "description": "Показувати OSD спливаюче вікно при перемиканні Do Not Disturb",
-          "label": "Не турбувати"
+          "description": "Показувати OSD спливаюче вікно при перемиканні режиму «Без сповіщень»",
+          "label": "Режим «Без сповіщень»"
+        },
+        "osd-kinds-keyboard-backlight": {
+          "label": "Підсвічування клавіатури"
         },
         "osd-kinds-keyboard-layout": {
           "description": "Показувати спливаюче OSD, коли змінюється розкладка клавіатури",
@@ -2142,6 +2845,9 @@
         "osd-kinds-lock-keys": {
           "description": "Показувати OSD спливаючі вікна для змін Caps Lock, Num Lock та Scroll Lock",
           "label": "Клавіші блокування"
+        },
+        "osd-kinds-nightlight": {
+          "label": "Нічний режим"
         },
         "osd-kinds-power-profile": {
           "description": "Показувати екранний індикатор в разі зміни профілю живлення",
@@ -2164,7 +2870,7 @@
           "label": "Wi-Fi"
         },
         "osd-monitors": {
-          "description": "Виберіть, на яких моніторах показувати OSD спливаючі вікна; залиште порожнім, щоб показувати на всіх моніторах",
+          "description": "Обери, на яких моніторах показувати спливаючі вікна OSD ; залиш порожнім, щоб показувати на всіх моніторах",
           "label": "Монітори"
         },
         "osd-offset-x": {
@@ -2180,8 +2886,8 @@
           "label": "Орієнтація"
         },
         "osd-position": {
-          "description": "Розташування на екрані для OSD спливаючих вікон",
-          "label": "Позиція на екрані"
+          "description": "Місце на екрані, де з'являтимуться спливних екранних елементів сповіщення",
+          "label": "Розташування на екрані"
         },
         "osd-scale": {
           "description": "Масштабувати OSD спливаючі вікна відносно масштабу інтерфейсу оболонки (1.0 зберігає розмір за замовчуванням)",
@@ -2199,25 +2905,36 @@
           "description": "Відстежувати використання кожної програми та показувати його в Control Center",
           "label": "Екранний час"
         },
+        "screenshot-annotate": {
+          "description": "Відкривати редактор після кожному знімку; Натискання \"Готово\" застосовує параметри збереження, копіювання в буфер, та передачі в команди",
+          "label": "Анотувати перед збереженням"
+        },
+        "screenshot-confirm-region": {
+          "description": "Після вибору області, залишати оверлей з підказками допоки не тиснеш Enter або Пробіл",
+          "label": "Підтвердити область"
+        },
         "screenshot-copy-to-clipboard": {
           "description": "Помістити захоплений PNG у буфер обміну",
           "label": "Копіювати в буфер обміну"
         },
         "screenshot-directory": {
-          "description": "Папка для збережених файлів PNG; залиште порожнім, щоб використовувати ~/Pictures",
-          "label": "Каталог виводу",
-          "placeholder": "~/Pictures"
+          "description": "Тека для збережених знімків екрана; залиш порожнім, щоб використовувати XDG_PICTURES_DIR (Зазвичай ~/Pictures або ~/Картинки)",
+          "label": "Тека виводу",
+          "placeholder": "XDG_PICTURES_DIR (Зазвичай ~/Pictures або ~/Картинки)"
         },
         "screenshot-filename-pattern": {
-          "description": "Шаблон strftime без розширення (.png додається); використовуйте %s для unix epoch",
+          "description": "Шаблон strftime без розширення (розширення формату додається саме); напр. %s для часу з епохи UNIX в секундах",
           "label": "Шаблон імені файлу"
         },
         "screenshot-freeze-screen": {
           "description": "Захопити робочий стіл перед вибором області, щоб рухомий вміст залишався нерухомим",
           "label": "Заморозити екран"
         },
+        "screenshot-output": {
+          "description": "Дії, які буде виконано після захоплення або натискання \"Готово\" в редакторі."
+        },
         "screenshot-pipe-command": {
-          "description": "Команда, що виконується як /bin/sh -lc з PNG на stdin; для анотаторів або завантажувачів (наприклад: swappy -f - або satty -f -)",
+          "description": "Команда виконується як /bin/sh -lc з PNG файлом в stdin; для зовнішніх анотаторів або вивантажувачів (наприклад: swappy -f - або satty -f -)",
           "label": "Команда конвеєра",
           "placeholder": "swappy -f -"
         },
@@ -2225,17 +2942,29 @@
           "description": "Надіслати захоплений PNG команді оболонки через stdin",
           "label": "Передати в команду"
         },
+        "screenshot-remember-last-region": {
+          "description": "Запам'ятати останню вибрану область екрану (навіть якщо було скасовано)",
+          "label": "Запам'ятати останню область"
+        },
         "screenshot-save-to-file": {
-          "description": "Зберігати знімки екрана як файли PNG у вихідну теку",
+          "description": "Зберігати знімки екрана у вихідну теку в обраному форматі",
           "label": "Зберегти у файл"
         },
+        "screenshot-show-cursor": {
+          "description": "Показувати курсор на знімках",
+          "label": "Показувати курсор"
+        },
+        "settings-window-translucent": {
+          "description": "Зробити тло вікна налаштувань прозорим для застосування ефектів композитора",
+          "label": "Прозоре тло налаштувань"
+        },
         "show-location": {
-          "description": "Показувати назву локації у віджетах погоди",
-          "label": "Показати розташування"
+          "description": "Показувати ваше місцеперебування на віджетах погоди",
+          "label": "Показати місцеперебування"
         },
         "sync-greeter": {
           "button": "Синхронізувати зараз",
-          "description": "Застосувати поточне тло й колірну палітру до вітального екрану Noctalia (потрібні права адміністратора)",
+          "description": "Скопіювати поточний вигляд і розташування моніторів у Noctalia Greeter. Буде запитано дозвіл адміністратора, якщо системна політика не дозволяє синхронізацію без пароля для вашого користувача.",
           "label": "Noctalia Привітання"
         },
         "telemetry": {
@@ -2249,11 +2978,11 @@
       },
       "system": {
         "battery-device-warning-threshold": {
-          "description": "Перевизначити поріг попередження про низький заряд батареї для цього пристрою. Встановіть 0, щоб вимкнути попередження для цього пристрою.",
+          "description": "Перевизначити поріг попередження про низький заряд батареї для цього пристрою (0 вимикає)",
           "label": "{device} Поріг попередження"
         },
         "battery-warning-threshold": {
-          "description": "Відсоток заряду системної батареї, при якому або нижче якого оболонка надсилає сповіщення про низький заряд, а віджети батареї використовують свій попереджувальний колір. Встановіть 0, щоб вимкнути.",
+          "description": "Відсоток заряду акумулятора, при якому або нижче якого оболонка надсилає сповіщення про низький заряд, а віджети батареї використовують свій попереджувальний колір (0 вимикає)",
           "label": "Поріг попередження про батарею"
         }
       },
@@ -2264,17 +2993,18 @@
           "label": "Вбудовані шаблони"
         },
         "community-ids": {
-          "description": "Перемкнути кешовані шаблони спільноти для рендерингу при кожній зміні теми",
-          "empty": "Наразі немає доступних шаблонів спільноти. Спочатку увімкніть шаблони спільноти та оновіть каталог.",
+          "description": "Шукай та вмикай шаблони спільноти які застосовуватимуться при кожній зміні теми",
+          "empty": "Наразі немає доступних шаблонів від спільноти. Спочатку увімкни шаблони від спільноти та онови каталог.",
           "label": "Шаблони спільноти"
         },
+        "dynamic-output": "Вихідний шлях визначиться після застосування Шаблону",
         "enable-builtins": {
           "description": "Використовуйте вбудований каталог Templates тем для програм",
           "label": "Увімкнути вбудовані шаблони"
         },
         "enable-community-templates": {
           "description": "Тут можна завантажити й застосовати шаблони від спільноти.",
-          "label": "Увімкнути спільнотні шаблони"
+          "label": "Увімкнути шаблони від спільноти"
         }
       },
       "wallpaper": {
@@ -2283,7 +3013,7 @@
           "label": "Автоматична зміна"
         },
         "automation-interval": {
-          "description": "Кількість інтервалу в секундах між зміною тла.",
+          "description": "Тривалість інтервалу зміни тла в секундах.",
           "label": "Інтервал зміни"
         },
         "automation-order": {
@@ -2295,7 +3025,7 @@
           "label": "Включно з підтеками"
         },
         "directory": {
-          "description": "Тут оболонка шукатиме зображення тла.",
+          "description": "Тут оболонка шукатиме зображення тла; залиш порожнім, щоб використовувати XDG_PICTURES_DIR (Зазвичай ~/Pictures або ~/Картинки)",
           "label": "Тека із зображеннями тла"
         },
         "directory-dark": {
@@ -2363,6 +3093,7 @@
       "command-label": "Команда оболонки",
       "command-placeholder": "Необов'язкова команда bash, залиште порожнім для вбудованої поведінки",
       "command-required-placeholder": "Команда оболонки для виконання",
+      "countdown-seconds-label": "Зворотний відлік (с)",
       "glyph-label": "Гліф",
       "glyph-picker-title": "Гліф дії",
       "kind-section-label": "Поведінка",
@@ -2372,14 +3103,101 @@
       "variant": {
         "default": "Типово",
         "destructive": "Деструктивна",
-        "ghost": "Ghost",
+        "ghost": "Без контуру й заповнення",
         "outline": "Outline",
         "primary": "Основний",
-        "secondary": "Додатковий"
+        "secondary": "Другорядний"
       },
       "variant-label": "Стиль кнопки"
     },
+    "templates": {
+      "store": {
+        "categories": "Категорії",
+        "category-all": "Усі",
+        "empty": "Жодних шаблонів за вказаним фільтром",
+        "enabled-count": "{count} увімкнено",
+        "filter-all": "Усі",
+        "filter-enabled": "Увімкнені",
+        "results-count": "{count} Шаблон/ів",
+        "search-placeholder": "Шукати Шаблони...",
+        "sort-category-asc": "За категорією (A-Z)",
+        "sort-category-desc": "За категорією (Z-A)",
+        "sort-name-asc": "За назвою (A-Z)",
+        "sort-name-desc": "За назвою (Z-A)",
+        "title": "Шаблони від спільноти"
+      }
+    },
     "widgets": {
+      "actions": {
+        "command-placeholder": "Команда оболонки",
+        "commands": {
+          "lockscreen-widgets-edit": {
+            "description": "Відкрити редактор віджетів на екрані блокування",
+            "label": "Редагувати віджети на екрані блокування"
+          },
+          "lockscreen-widgets-exit": {
+            "description": "Закрити редактор віджетів на екрані блокування",
+            "label": "Вийти з редактору віджетів на екрані блокування"
+          },
+          "lockscreen-widgets-toggle-edit": {
+            "description": "Перемкнути режим редагування віджетів на екрані блокування",
+            "label": "Перемкнути редактор віджетів на екрані блокування"
+          },
+          "mic-volume-set": {
+            "label": "Встановити гучність мікрофону"
+          },
+          "mic-volume-up": {
+            "description": "Збільшити гучність мікрофону",
+            "label": "Збільшити гучність мікрофону"
+          },
+          "nightlight-disable": {
+            "label": "Вимкнути нічний режим"
+          },
+          "nightlight-enable": {
+            "description": "Увімкнути розклад нічного режиму",
+            "label": "Увімкнути нічний режим"
+          },
+          "nightlight-force-toggle": {
+            "description": "Перемкнути нічний режим примусово ",
+            "label": "Перемкнути нічний режим примусово "
+          },
+          "nightlight-toggle": {
+            "description": "Перемкнути розклад нічного режиму"
+          },
+          "notification-clear-active": {
+            "description": "Відкинути всі активні сповіщення",
+            "label": "Відкинути активні сповіщення"
+          },
+          "notification-clear-history": {
+            "description": "Очистити історію сповіщень",
+            "label": "Очистити історію сповіщень"
+          },
+          "panel-close": {
+            "description": "Закрити поточну Panel або за ім'ям, якщо вона активна",
+            "label": "Закрити Panel"
+          },
+          "panel-open": {
+            "description": "Відкрити Panel за ідентифікатором, по бажанню з контекстом (напр. launcher /emo, control-center audio)",
+            "label": "Відкрити Panel"
+          },
+          "panel-toggle": {
+            "description": "Перемкнути Panel за ідентифікатором, по бажанню з контекстом (напр. launcher /emo, control-center audio)",
+            "label": "Перемкнути Panel"
+          },
+          "screenshot-annotate": {
+            "description": "Заморозити екран та анотувати, потім копіювати або зберегти",
+            "label": "Анотувати знімок екрану"
+          },
+          "screenshot-fullscreen": {
+            "description": "Захопити сфокусований екран за замовчуванням, pick щоб обрати вручну, або all щоб обрати усі",
+            "label": "Знімок всього екрану"
+          },
+          "screenshot-region": {
+            "description": "Показати ручний вибір області знімку екрану",
+            "label": "Знімок області екрану"
+          }
+        }
+      },
       "instances": {
         "cpu": "CPU",
         "date": "Дата",
@@ -2392,15 +3210,21 @@
       },
       "options": {
         "always": "Завжди",
+        "auto": "Автоматично",
+        "cpu-freq": "Частота ЦП",
         "cpu-temp": "Температура CPU",
         "cpu-usage": "Використання CPU",
-        "disk-percent": "Відсоток диска",
+        "disk-free": "Диску вільно",
+        "disk-free-percent": "Диску вільно %",
+        "disk-used": "Диску використано",
+        "disk-used-percent": "Диску використано %",
         "full": "Повний",
         "gauge": "Gauge",
         "glyph": "Гліф",
         "gpu-temp": "Температура GPU",
         "gpu-usage": "Використання GPU",
         "gpu-vram": "GPU VRAM",
+        "gpu-vram-used": "Пам'яті ГП використано",
         "graph": "Графік",
         "graphic": "Графіка",
         "icon-and-text": "Іконка та Текст",
@@ -2408,28 +3232,29 @@
         "id": "ID",
         "input": "Введення",
         "instance": "За розташуванням",
+        "kilobytes": "кБ/с",
+        "megabytes": "МБ/с",
         "name": "Ім'я",
         "net-rx": "Вхідна швидкість мережі",
         "net-tx": "Мережа: вихідна швидкість",
         "none": "Немає",
         "on-hover": "При наведенні",
         "output": "Виведення",
-        "ram-percent": "RAM Відсоток",
+        "ram-percent": "% RAM",
         "ram-used": "Використано RAM",
-        "screenshot-primary-fullscreen": "На весь екран",
-        "screenshot-primary-region": "Регіон",
         "shared": "Спільний",
         "short": "Короткий",
-        "swap-percent": "Відсоток свопу",
+        "swap-percent": "% підкачування (SWAP)",
         "text": "Текст",
         "text-only": "Тільки текст",
+        "time": "Час",
         "workspace-label-centered": "По центру",
         "workspace-label-corner": "Кут",
         "workspace-label-inside": "Всередині капсули"
       },
       "settings": {
         "active-opacity": {
-          "description": "Прозорість іконки активного (фокусованого) вікна.",
+          "description": "Прозорість іконки активного (фокусованого) вікна",
           "label": "Непрозорість активного значка"
         },
         "anchor": {
@@ -2450,7 +3275,7 @@
         },
         "capsule-border": {
           "description": "Роль кольору для контуру капсули; також підтримуються фіксовані шістнадцяткові кольори",
-          "label": "Рамка капсули"
+          "label": "Контур капсули"
         },
         "capsule-fill": {
           "description": "Роль кольору для фону капсули; також підтримуються фіксовані шістнадцяткові кольори",
@@ -2482,12 +3307,8 @@
           "description": "Роль кольору для переднього плану віджета; також підтримуються фіксовані шістнадцяткові кольори",
           "label": "Колір"
         },
-        "command": {
-          "description": "Команда оболонки, що виконується при натисканні лівою кнопкою миші на цю кнопку",
-          "label": "Команда лівого кліку"
-        },
         "custom-image": {
-          "description": "Шлях до власного зображення. Залиште порожнім, щоб використовувати гліф іконки.",
+          "description": "Шлях до власного зображення. Залиш порожнім, щоб використовувати вбудовані іконки",
           "dialog-title": "Вибрати власне зображення",
           "label": "Власне зображення"
         },
@@ -2495,16 +3316,8 @@
           "description": "Тонувати власне зображення за допомогою налаштування кольору widget",
           "label": "Розфарбувати власне зображення"
         },
-        "custom-labels": {
-          "description": "Зіставити назви розкладок клавіатури з власними мітками",
-          "label": "Користувацькі мітки"
-        },
-        "cycle-command": {
-          "description": "Команда, що виконується при перемиканні розкладок клавіатури",
-          "label": "Команда перемикання"
-        },
         "detached-panel": {
-          "description": "Відкрити шухляду як Floating Panel з власним фоном замість злиття з Bar",
+          "description": "Відкрити шухляду як плаваючу Panel намість прикріплення до краю Bar ",
           "label": "Від'єднана панель"
         },
         "device": {
@@ -2512,12 +3325,12 @@
           "label": "Пристрій"
         },
         "display": {
-          "active-window-description": "Іконка, заголовок або обидва на горизонтальних панелях. Вертикальні панелі залишаються лише з іконками.",
+          "active-window-description": "Іконка, заголовок або обидва на горизонтальних Bar. Вертикальні Bar залишаються лише з іконками",
           "description": "Режим відображення для цього віджета",
           "label": "Дисплей"
         },
         "display-mode": {
-          "description": "Відображати батарею як графічну фігуру або гліф Tabler",
+          "description": "Відображати батарею як графічну фігуру, гліф Tabler, або просто текстом",
           "label": "Режим відображення"
         },
         "drawer": {
@@ -2553,7 +3366,7 @@
           "label": "Групувати за робочим простором"
         },
         "group-single-icon-per-app": {
-          "description": "При групуванні за робочим простором, згортати кілька вікон однієї програми в одну іконку зі значком-лічильником.",
+          "description": "При групуванні за робочим простором, згортати кілька вікон одного застосунку в одну іконку зі значком-лічильником.",
           "label": "Одна іконка на застосунок"
         },
         "height": {
@@ -2606,7 +3419,7 @@
           "label": "Колір виділення"
         },
         "hot-reload": {
-          "description": "Перезавантажити скриптовий віджет, коли змінюється його джерело",
+          "description": "Перезавантажувати віджети, що виконують сценарії, одразу після зміни коду.",
           "label": "Hot Reload"
         },
         "icon-size": {
@@ -2614,7 +3427,7 @@
           "label": "Розмір іконок"
         },
         "inactive-opacity": {
-          "description": "Непрозорість іконок для неактивних (нефокусованих) вікон.",
+          "description": "Непрозорість іконок для неактивних (нефокусованих) вікон",
           "label": "Прозорість неактивної іконки"
         },
         "label": {
@@ -2628,7 +3441,7 @@
         "labels-only-when-occupied": {
           "description": "Приховати мітки робочих просторів на порожніх, неактивних робочих просторах",
           "label": "Мітки лише при зайнятості",
-          "workspaces-description": "Показувати мітки ідентифікатора або назви робочого простору на робочих просторах з відкритими вікнами та на активному робочому просторі, навіть якщо він порожній; інші порожні теги залишаються без міток"
+          "workspaces-description": "Показувати ідентифікатор або назву робочого простору з відкритими вікнами чи активного робочого простору, навіть якщо він пустий. Ховати мітки на решті пустих робочих просторів."
         },
         "length": {
           "description": "Довжина пробілу в пікселях",
@@ -2641,22 +3454,18 @@
         "max-label-chars": {
           "description": "Максимальна кількість символів для відображення назв робочих просторів",
           "label": "Макс. символів мітки",
-          "workspaces-description": "Максимальна кількість символів для назв робочих просторів"
+          "workspaces-description": "Максимальна кількість символів для (ненумерованих) назв робочих просторів"
         },
         "max-length": {
           "description": "Максимальна довжина віджета у пікселях",
           "label": "Максимальна довжина"
-        },
-        "middle-command": {
-          "description": "Команда оболонки, що виконується при натисканні середньою кнопкою миші на цю кнопку. Якщо встановлено, натискання середньою кнопкою миші відкриває цю команду замість налаштувань віджета.",
-          "label": "Команда середнього кліку"
         },
         "min-length": {
           "description": "Мінімальна довжина віджета в пікселях",
           "label": "Мінімальна довжина"
         },
         "minimal": {
-          "description": "Показати лише мітки ID або назви робочого простору, без анімованих пігулок",
+          "description": "Показувати лише ідентифікатор робочого простору чи його назву, без анімованих капсул.",
           "label": "Мінімальний стиль"
         },
         "mirrored": {
@@ -2668,7 +3477,7 @@
           "label": "Колір зайнятості"
         },
         "only-active-workspace": {
-          "description": "Приховувати вікна на неактивних робочих просторах.",
+          "description": "Приховувати вікна на неактивних робочих просторах",
           "label": "Лише активний робочий стіл"
         },
         "path": {
@@ -2684,13 +3493,8 @@
           "description": "Ідентифікатори елементів Tray, які залишаються видимими на панелі, коли увімкнено режим шухляди",
           "label": "Закріплені елементи"
         },
-        "primary-click": {
-          "description": "Дія при натисканні лівою кнопкою миші кнопки Bar",
-          "label": "Основний клік"
-        },
-        "right-command": {
-          "description": "Команда оболонки, яка виконується при натисканні правою кнопкою миші на цій кнопці",
-          "label": "Команда правого кліка"
+        "pinned-opacity": {
+          "label": "Непрозорість закріплених застосунків"
         },
         "scale": {
           "description": "Масштабувати цей віджет відносно масштабу вмісту панелі",
@@ -2704,24 +3508,12 @@
           "description": "Шлях до lua-скрипту",
           "label": "Скрипт"
         },
-        "scroll-down-command": {
-          "description": "Команда оболонки, що виконується при прокручуванні вниз над цією кнопкою",
-          "label": "Команда прокручування вниз"
-        },
-        "scroll-step": {
-          "description": "Відсоткова зміна, що застосовується при кожному кроці коліщатка миші",
-          "label": "Крок прокрутки"
-        },
-        "scroll-up-command": {
-          "description": "Команда оболонки, що виконується при прокручуванні вгору над цією кнопкою",
-          "label": "Команда прокрутки вгору"
-        },
         "show-active-indicator": {
-          "description": "Показувати маленьку крапку під іконкою активного вікна в Taskbar.",
+          "description": "Показувати маленьку крапку під іконкою активного вікна в Taskbar",
           "label": "Індикатор активного вікна"
         },
         "show-all-outputs": {
-          "description": "Включити вікна з усіх дисплеїв на цьому віджеті",
+          "description": "Показувати вікна з усіх дисплеїв на цьому віджеті",
           "label": "Показати всі монітори"
         },
         "show-caps-lock": {
@@ -2732,12 +3524,8 @@
           "description": "Відображати текст стану погоди",
           "label": "Показати умову"
         },
-        "show-icon": {
-          "description": "Показати іконку цього віджета",
-          "label": "Показати іконку"
-        },
         "show-label": {
-          "description": "Показувати текст поруч з іконкою",
+          "description": "Показувати текстову мітку  віджету",
           "label": "Показати мітку"
         },
         "show-num-lock": {
@@ -2757,7 +3545,7 @@
           "label": "Показувати заголовок вікна"
         },
         "show-workspace-label": {
-          "description": "Показувати маленьку мітку робочого простору на згрупованих капсулах панелі завдань. Вимкнути для груп лише з іконками.",
+          "description": "Показувати на групувальних капсулах панелі завдань маленьку мітку робочого простору. Якщо вимкнути, залишаться лише значки в капсулі.",
           "label": "Мітка капсули робочого столу"
         },
         "stat": {
@@ -2788,6 +3576,10 @@
           "description": "Необов'язковий формат, що використовується на вертикальних панелях",
           "label": "Вертикальний формат"
         },
+        "vpn-status": {
+          "description": "Як показувати стан VPN: \"Замінити\" міняє іконку мережі на щиток VPN, \"Обидва\" показує їх біч-о-біч, а \"Приховати\" ховає індикатор VPN",
+          "label": "Стан VPN"
+        },
         "warning-color": {
           "description": "Колір, що застосовується, коли заряд батареї досягає або опускається нижче системного порогу попередження.",
           "label": "Колір попередження"
@@ -2801,7 +3593,7 @@
           "label": "Максимальна ширина заголовка вікна"
         },
         "workspace-group-capsule": {
-          "description": "Намалювати фон та рамку навколо кожного згрупованого робочого простору. Вимкніть, щоб залишити лише групування іконок та мітки дисків робочих просторів.",
+          "description": "Малювати фон та рамку навколо кожного згрупованого робочого простору. Вимкни, щоб залишити лише групування іконок та мітки дисків робочих просторів.",
           "label": "Капсула групи робочих столів"
         },
         "workspace-label-placement": {
@@ -2812,10 +3604,10 @@
       "types": {
         "active-window": "Активне вікно",
         "audio-visualizer": "Аудіовізуалізатор",
-        "battery": "Батарея",
+        "battery": "Акумулятор",
         "bluetooth": "Bluetooth",
         "brightness": "Яскравість",
-        "caffeine": "Кофеїн",
+        "caffeine": "Присипляння",
         "clipboard": "Буфер обміну",
         "clock": "Годинник",
         "control-center": "Центр керування",
@@ -2825,13 +3617,13 @@
         "lock-keys": "Клавіші блокування",
         "media": "Медіа",
         "network": "Мережа",
-        "nightlight": "Нічне світло",
+        "nightlight": "Нічний режим",
         "notifications": "Сповіщення",
         "power-profile": "Профіль живлення",
-        "screenshot": "Знімок екрана",
+        "screenshot": "Знімок екрану",
         "scripted": "Скриптовий",
         "session": "Сеанс",
-        "settings": "Налаштування",
+        "settings": "Параметри",
         "spacer": "Розділювач",
         "sysmon": "Системний монітор",
         "taskbar": "Панель завдань",
@@ -2847,17 +3639,22 @@
     "window": {
       "export-config": "Експортувати конфігурацію…",
       "export-config-saved": "Конфігурацію експортовано.",
-      "filter-modified": "Змінено",
-      "native-title": "Налаштування Noctalia",
-      "no-results": "Налаштування не знайдено",
+      "filter-overridden": "Змінені",
+      "native-title": "Параметри Noctalia",
+      "no-results": "Параметр не знайдено",
       "no-results-hint": "Спробуйте іншу назву налаштування або config key.",
+      "offline-mode-notice": {
+        "template-store": "Завантаження Шаблонів від спільноти не працюватимуть.",
+        "templates": "Завантаження Шаблонів від спільноти та їх оновлення не працюватимуть.",
+        "title": "Офлайн-режим"
+      },
       "reset-page": "Скинути сторінку",
       "reset-page-confirm": "Підтвердити скидання",
-      "search-placeholder": "Пошук налаштувань…",
+      "search-placeholder": "Назва параметра…",
       "support-report": "Звіт підтримки",
       "support-report-saved": "Звіт підтримки збережено.",
       "support-report-title": "Зберегти звіт підтримки",
-      "title": "Налаштування"
+      "title": "Параметри"
     }
   },
   "setup-wizard": {
@@ -2867,7 +3664,7 @@
     "get-started": "Почати",
     "mode": "Режим",
     "no-wallpaper-selected": "Тло екрана не вибрано.",
-    "select-wallpaper": "Виберіть тло екрана.",
+    "select-wallpaper": "Обери тло екрана.",
     "subtitle": "Кілька швидких варіантів для початку.",
     "title": "Ласкаво просимо до Noctalia",
     "wallpaper": "Шпалери",
@@ -2883,20 +3680,24 @@
   },
   "theme": {
     "scheme": {
-      "dysfunctional": "Нефункціональний",
-      "faithful": "Вірний",
-      "m3-content": "Вміст M3",
-      "m3-fruit-salad": "M3 Фруктовий салат",
-      "m3-monochrome": "M3 Монохромний",
-      "m3-rainbow": "M3 веселка",
-      "m3-tonal-spot": "М3 Тональна Пляма",
-      "muted": "Вимкнено звук",
-      "vibrant": "Яскравий"
+      "dysfunctional": "Різнобійна",
+      "faithful": "Відповідна",
+      "m3-content": "M3: уміст",
+      "m3-fruit-salad": "M3: фруктовий салат",
+      "m3-monochrome": "M3: монохромна",
+      "m3-rainbow": "M3: веселка",
+      "m3-tonal-spot": "М3: тональна пляма",
+      "muted": "Приглушена",
+      "soft": "М'яка",
+      "vibrant": "Яскрава"
     }
   },
   "time": {
     "duration": {
-      "less-than-minute": "1хв"
+      "less-than-day": "менше, ніж 1 д",
+      "less-than-minute": "< 1 хв",
+      "three-parts": "{first} {second} {third}",
+      "two-parts": "{first} {second}"
     },
     "file": {
       "unknown": "Невідомо"
@@ -2909,11 +3710,25 @@
       "just-now": "щойно",
       "minutes-ago": "{count} хв тому",
       "minutes-ago-plural": "{count} хв тому"
+    },
+    "units": {
+      "day": "{count} д",
+      "day-plural": "{count} д",
+      "hour": "{count} год",
+      "hour-compact": "{count} год",
+      "hour-plural": "{count} год",
+      "minute": "{count} хв",
+      "minute-compact": "{count} хв",
+      "minute-plural": "{count} хв",
+      "month": "{count} міс",
+      "month-plural": "{count} міс",
+      "year": "{count} р",
+      "year-plural": "{count} р"
     }
   },
   "tray": {
     "menu": {
-      "empty": "Немає пунктів меню...",
+      "empty": "Немає пунктів меню…",
       "pin": "Закріпити",
       "unpin": "Відкріпити"
     }
@@ -2922,10 +3737,10 @@
     "controls": {
       "search-picker": {
         "empty": "Немає результатів",
-        "placeholder": "Пошук..."
+        "placeholder": "Пошук…"
       },
       "select": {
-        "placeholder": "Виберіть опцію"
+        "placeholder": "Обери опцію"
       }
     },
     "dialogs": {
@@ -2943,7 +3758,7 @@
           "folder": "Папка"
         },
         "filename-placeholder": "Ім'я файлу",
-        "filter-placeholder": "Фільтр...",
+        "filter-placeholder": "Фільтр…",
         "sort": {
           "ascending": "Вгору",
           "date": "Дата",
@@ -2961,22 +3776,28 @@
       "glyph-picker": {
         "all-categories": "Усі",
         "search-placeholder": "Пошук символів…",
-        "title": "Виберіть гліф"
+        "title": "Обери іконку"
       }
     }
   },
   "wallpaper": {
     "panel": {
       "all-monitors": "УСІ МОНІТОРИ",
+      "choose-color": "Обрати колір тла",
       "color-title": "Колір тла",
+      "favorite-current": "Додати поточне тло до вподобайок",
       "filter-placeholder": "Пошук...",
       "flatten": "Включно з підтеками",
       "loading": "Завантаження зображень тла…",
+      "navigate-up": "До кореня",
+      "refresh": "Оновити тла",
       "sort-date-asc": "Упорядкувати за датою (спочатку найстаріші)",
       "sort-date-desc": "Упорядкувати за датою (спочатку найновіші)",
       "sort-name-asc": "Упорядкувати за назвою (прямий порядок)",
       "sort-name-desc": "Упорядкувати за назвою (зворотний порядок)",
-      "title": "Тло екрана"
+      "sort-random": "Сортувати випадково (перемішати)",
+      "title": "Тло екрана",
+      "unfavorite-current": "Прибрати поточне тло з вподобайок"
     }
   },
   "weather": {
@@ -2995,7 +3816,7 @@
         "unknown": "Невідомо"
       },
       "short": {
-        "clear": "Очистити",
+        "clear": "Ясно",
         "cloudy": "Хмарно",
         "drizzle": "Мряка",
         "fog": "Туман",
@@ -3015,7 +3836,7 @@
   },
   "window-switcher": {
     "empty": "Немає відкритих вікон",
-    "hint": "Tab · Shift+Tab · Клавіші зі стрілками · Відпустіть Alt, щоб перемкнути · Esc, щоб скасувати",
+    "hint": "Tab · Shift+Tab · Клавіші зі стрілками · Відпусти клавішу-модифікатор, щоб перемкнути · Esc, щоб скасувати",
     "title": "Windows"
   }
 }

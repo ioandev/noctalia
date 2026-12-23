@@ -5,6 +5,7 @@
 #include "shell/bar/widget.h"
 #include "shell/bar/widget_custom_image.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -19,22 +20,30 @@ struct wl_output;
 
 class ScreenshotWidget : public Widget {
 public:
+  enum class PrimaryClick : std::uint8_t {
+    Region,
+    Fullscreen,
+  };
+
+  struct Options {
+    std::string glyph = "screenshot";
+    std::string customImage;
+    bool customImageColorize = false;
+  };
+
   ScreenshotWidget(
-      wl_output* output, std::string barGlyphId, ScreenshotService& screenshots, ConfigService& configService,
-      CompositorPlatform& platform, RenderContext& renderContext, std::string barPosition = "top",
-      WidgetCustomImage customImage = {}
+      wl_output* output, ScreenshotService& screenshots, ConfigService& configService, CompositorPlatform& platform,
+      RenderContext& renderContext, std::string barPosition, Options options
   );
   ~ScreenshotWidget() override;
 
   void create() override;
-  [[nodiscard]] bool onPointerEvent(const PointerEvent& event) override;
+  bool onPointerEvent(const PointerEvent& event) override;
 
 private:
   void doLayout(Renderer& renderer, float containerWidth, float containerHeight) override;
   void openCaptureMenu();
-  void runPrimaryClickAction();
-  [[nodiscard]] ScreenshotService::OutputOptions outputOptions() const;
-  [[nodiscard]] bool primaryClickIsFullscreen() const;
+  ScreenshotService::OutputOptions outputOptions() const;
 
   std::string m_barGlyphId;
   wl_output* m_output = nullptr;
@@ -42,7 +51,7 @@ private:
   ConfigService& m_configService;
   CompositorPlatform& m_platform;
   RenderContext& m_renderContext;
-  ShellConfig::ShadowConfig m_shadowConfig;
+  ShadowStyle m_shadowConfig;
   std::string m_barPosition;
   WidgetCustomImage m_customImage;
   Glyph* m_glyph = nullptr;

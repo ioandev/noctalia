@@ -1,11 +1,21 @@
 #include "shell/bar/widgets/battery_widget_definition.h"
 
+#include "shell/bar/glyph_value_definition.h"
 #include "system/battery_warning_monitor.h"
 
 const noctalia::bar::WidgetDefinition<BatteryWidget::Options, BatteryWidgetDefinitionContext>&
 batteryWidgetDefinition() {
   using noctalia::bar::field;
   using Options = BatteryWidget::Options;
+  using noctalia::bar::glyphPositionField;
+  using noctalia::bar::peekDelayField;
+  using noctalia::bar::peekField;
+
+  settings::WidgetSettingVisibility glyphAndLabel;
+  glyphAndLabel.all = {
+      {.key = "display_mode", .values = {"glyph"}},
+      {.key = "show_label", .values = {"true"}},
+  };
 
   static const noctalia::bar::WidgetDefinition<Options, BatteryWidgetDefinitionContext> definition{
       .type = "battery",
@@ -15,6 +25,11 @@ batteryWidgetDefinition() {
                   .key = "display_mode",
                   .choices =
                       {
+                          {
+                              .value = BatteryDisplayMode::None,
+                              .configValue = "none",
+                              .labelKey = "settings.widgets.options.none",
+                          },
                           {
                               .value = BatteryDisplayMode::Glyph,
                               .configValue = "glyph",
@@ -30,6 +45,35 @@ batteryWidgetDefinition() {
               field<&Options::showLabel>({
                   .key = "show_label",
               }),
+              field<&Options::labelContent>({
+                  .key = "label_content",
+                  .choices =
+                      {
+                          {
+                              .value = BatteryLabelContent::Percent,
+                              .configValue = "percent",
+                              .labelKey = "settings.widgets.options.percent",
+                          },
+                          {
+                              .value = BatteryLabelContent::Time,
+                              .configValue = "time",
+                              .labelKey = "settings.widgets.options.time",
+                          },
+                          {
+                              .value = BatteryLabelContent::Rate,
+                              .configValue = "rate",
+                              .labelKey = "settings.widgets.options.rate",
+                          },
+                      },
+                  .presentation =
+                      settings::WidgetSettingPresentation{
+                          .visibleWhen = settings::WidgetSettingVisibility{"show_label", {"true"}},
+                          .horizontalBarOnly = true,
+                      },
+              }),
+              glyphPositionField<Options>(glyphAndLabel),
+              peekField<Options>(glyphAndLabel),
+              peekDelayField<Options>(glyphAndLabel),
               field<&Options::hideWhenPlugged>({
                   .key = "hide_when_plugged",
               }),

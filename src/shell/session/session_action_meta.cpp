@@ -6,22 +6,14 @@ namespace session_action {
 
   namespace {
 
-    [[nodiscard]] bool isBuiltinAction(std::string_view action) {
+    bool isBuiltinAction(std::string_view action) {
       return action == "lock"
           || action == "logout"
           || action == "suspend"
           || action == "lock_and_suspend"
           || action == "reboot"
+          || action == "reboot_uefi"
           || action == "shutdown";
-    }
-
-    [[nodiscard]] std::optional<SessionPanelActionConfig> defaultBuiltinAction(std::string_view action) {
-      for (const SessionPanelActionConfig& row : defaultSessionPanelActions()) {
-        if (row.action == action) {
-          return row;
-        }
-      }
-      return std::nullopt;
     }
 
   } // namespace
@@ -32,6 +24,7 @@ namespace session_action {
         || action == "suspend"
         || action == "lock_and_suspend"
         || action == "reboot"
+        || action == "reboot_uefi"
         || action == "shutdown"
         || action == "command";
   }
@@ -51,6 +44,9 @@ namespace session_action {
     }
     if (action == "reboot") {
       return "session.actions.reboot";
+    }
+    if (action == "reboot_uefi") {
+      return "session.actions.reboot-uefi";
     }
     if (action == "shutdown") {
       return "session.actions.shutdown";
@@ -74,6 +70,9 @@ namespace session_action {
     if (action == "reboot") {
       return "reboot";
     }
+    if (action == "reboot_uefi") {
+      return "reboot-uefi";
+    }
     if (action == "shutdown") {
       return "shutdown";
     }
@@ -84,25 +83,13 @@ namespace session_action {
     if (ipcOrConfigAction == "lock-and-suspend") {
       return std::string_view{"lock_and_suspend"};
     }
+    if (ipcOrConfigAction == "reboot-uefi") {
+      return std::string_view{"reboot_uefi"};
+    }
     if (isBuiltinAction(ipcOrConfigAction)) {
       return ipcOrConfigAction;
     }
     return std::nullopt;
-  }
-
-  std::optional<SessionPanelActionConfig>
-  resolveConfiguredAction(const ShellSessionConfig& session, std::string_view action) {
-    if (!isBuiltinAction(action)) {
-      return std::nullopt;
-    }
-
-    for (const SessionPanelActionConfig& row : session.actions) {
-      if (row.action != action) {
-        continue;
-      }
-      return row;
-    }
-    return defaultBuiltinAction(action);
   }
 
 } // namespace session_action

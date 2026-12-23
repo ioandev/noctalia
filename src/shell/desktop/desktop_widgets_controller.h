@@ -1,8 +1,10 @@
 #pragma once
 
 #include "config/config_types.h"
+#include "shell/desktop/desktop_widget_layout.h"
 #include "shell/desktop/desktop_widget_services.h"
-#include "ui/dialogs/layer_popup_host.h"
+#include "shell/desktop/wallpaper_mask.h"
+#include "shell/dialogs/layer_popup_host.h"
 
 #include <cstdint>
 #include <functional>
@@ -37,14 +39,19 @@ public:
   void registerIpc(IpcService& ipc);
   void onOutputChange();
   void onSecondTick();
+  // True when a visible widget renders a value that changes every second.
+  bool wantsSecondTicks() const;
   void requestUpdate();
   void requestLayout();
   void requestRedraw();
+  void setWallpaperMask(std::uint64_t ownerId, const std::string& outputName, std::optional<OutputWallpaperMask> mask);
+  void clearWallpaperMasks(std::uint64_t ownerId);
 
   void enterEdit();
   void exitEdit();
   void toggleEdit();
   void setOnEnterEditCallback(std::function<void()> callback);
+  void setOnExitEditCallback(std::function<void()> callback);
 
   /// Hides on-screen desktop widgets while another overlay editor (e.g. lockscreen layout) is active.
   void suppressDisplay();
@@ -60,13 +67,14 @@ public:
   enum class RuntimeVisibility : std::uint8_t { FollowConfig, ForceShown, ForceHidden };
   void setRuntimeVisibility(RuntimeVisibility visibility);
   void toggleRuntimeVisibility();
-  [[nodiscard]] bool isEffectivelyVisible() const noexcept;
+  bool isEffectivelyVisible() const noexcept;
 
-  [[nodiscard]] bool isEditing() const noexcept;
-  [[nodiscard]] std::optional<LayerPopupParentContext> popupParentContextForSurface(wl_surface* surface) const;
-  [[nodiscard]] std::optional<LayerPopupParentContext> fallbackPopupParentContext() const;
+  bool isEditing() const noexcept;
+  std::optional<LayerPopupParentContext> popupParentContextForSurface(wl_surface* surface) const;
+  std::optional<LayerPopupParentContext> fallbackPopupParentContext() const;
   bool onPointerEvent(const PointerEvent& event);
-  void onKeyboardEvent(const KeyboardEvent& event);
+  void onKeyboardModifiers(std::uint32_t modifiers);
+  bool onKeyboardEvent(const KeyboardEvent& event);
 
 private:
   void loadSnapshotFromConfig();
@@ -74,7 +82,9 @@ private:
   void applyVisibility();
   void handleConfigReload();
   void normalizeSnapshot();
-  [[nodiscard]] bool runtimeWantsVisible() const noexcept;
+  void syncWallpaperMasks();
+  void pruneWallpaperMasks();
+  bool runtimeWantsVisible() const noexcept;
 
   WaylandConnection* m_wayland = nullptr;
   ConfigService* m_config = nullptr;
@@ -82,12 +92,15 @@ private:
   RenderContext* m_renderContext = nullptr;
 
   DesktopWidgetsSnapshot m_snapshot;
+  desktop_widgets::PlacementMapper m_placementMapper;
+  OutputWallpaperMaskMap m_wallpaperMasks;
   bool m_initialized = false;
   bool m_displaySuppressed = false;
   RuntimeVisibility m_runtimeVisibility = RuntimeVisibility::FollowConfig;
   // Last-seen saved desktop_widgets.enabled; an explicit transition clears the runtime override.
   bool m_lastEnabled = false;
   std::function<void()> m_onEnterEdit;
+  std::function<void()> m_onExitEdit;
   std::unique_ptr<DesktopWidgetsHost> m_host;
   std::unique_ptr<DesktopWidgetsEditor> m_editor;
 };

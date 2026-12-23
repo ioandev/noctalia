@@ -1,12 +1,13 @@
 #pragma once
 
 #include "compositors/workspace_backend.h"
-#include "wayland/wayland_toplevels.h"
+#include "shell/wayland/wayland_toplevels.h"
 
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -34,15 +35,21 @@ namespace compositors::kde {
     void stop();
     void setChangeCallback(ChangeCallback callback);
 
-    [[nodiscard]] std::optional<ActiveToplevel> current() const;
-    [[nodiscard]] std::vector<std::string> runningAppIds() const;
-    [[nodiscard]] std::vector<ToplevelInfo>
-    windowsForApp(const std::string& idLower, const std::string& wmClassLower) const;
-    [[nodiscard]] std::vector<WorkspaceWindow> trackedWorkspaceWindows() const;
-    [[nodiscard]] std::optional<std::string> focusedOutputName() const;
-    void activateWindow(const std::string& title, const std::string& appId, const std::string& uuid = {});
+    std::optional<ActiveToplevel> current() const;
+    // `outputName` (KWin connector name, e.g. "DP-1"), when non-empty, keeps only windows on that output.
+    // Windows whose output is unknown are kept so a running app never disappears from every bar.
+    std::vector<std::string> runningAppIds(std::string_view outputName = {}) const;
+    std::vector<ToplevelInfo>
+    windowsForApp(const std::string& idLower, const std::string& wmClassLower, std::string_view outputName = {}) const;
+    std::vector<WorkspaceWindow> trackedWorkspaceWindows() const;
+    std::optional<std::string> focusedOutputName() const;
+    void activateWindow(
+        const std::string& title, const std::string& appId, const std::string& uuid = {}, bool warpPointer = false
+    );
     void closeWindow(const std::string& title, const std::string& appId, const std::string& uuid = {});
-    [[nodiscard]] bool isAvailable() const noexcept { return m_scriptInstalled; }
+    std::optional<WindowMinimizeState> windowMinimizeState(std::string_view uuid) const;
+    bool minimizeWindow(const std::string& uuid);
+    bool isAvailable() const noexcept { return m_scriptInstalled; }
 
   private:
     struct TrackedWindow {
@@ -51,9 +58,10 @@ namespace compositors::kde {
       std::string title;
       std::string outputName;
       std::vector<std::string> desktopIds;
+      std::optional<WindowMinimizeState> minimizeState;
     };
 
-    [[nodiscard]] bool ensureScriptFile(std::string& scriptPath) const;
+    bool ensureScriptFile(std::string& scriptPath) const;
     [[nodiscard]] bool installScript(const std::string& scriptPath);
     void uninstallScript();
     [[nodiscard]] bool runTransientScript(const std::string& source, std::string_view label);

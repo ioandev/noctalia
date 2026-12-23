@@ -13,7 +13,7 @@
 
 namespace {
 
-  [[nodiscard]] std::optional<std::uint64_t> jsonUnsigned(const nlohmann::json& json) {
+  std::optional<std::uint64_t> jsonUnsigned(const nlohmann::json& json) {
     if (json.is_number_unsigned()) {
       return json.get<std::uint64_t>();
     }
@@ -26,7 +26,7 @@ namespace {
     return std::nullopt;
   }
 
-  [[nodiscard]] std::optional<std::int32_t> jsonInt32(const nlohmann::json& json) {
+  std::optional<std::int32_t> jsonInt32(const nlohmann::json& json) {
     if (json.is_number_integer()) {
       const auto value = json.get<std::int64_t>();
       if (value < std::numeric_limits<std::int32_t>::min() || value > std::numeric_limits<std::int32_t>::max()) {
@@ -44,7 +44,7 @@ namespace {
     return std::nullopt;
   }
 
-  [[nodiscard]] std::optional<std::uint64_t> jsonOptionalUnsigned(const nlohmann::json& json, const char* key) {
+  std::optional<std::uint64_t> jsonOptionalUnsigned(const nlohmann::json& json, const char* key) {
     const auto it = json.find(key);
     if (it == json.end() || it->is_null()) {
       return std::nullopt;
@@ -52,7 +52,7 @@ namespace {
     return jsonUnsigned(*it);
   }
 
-  [[nodiscard]] std::string jsonOptionalString(const nlohmann::json& json, const char* key) {
+  std::string jsonOptionalString(const nlohmann::json& json, const char* key) {
     const auto it = json.find(key);
     if (it == json.end() || !it->is_string()) {
       return {};
@@ -60,7 +60,7 @@ namespace {
     return it->get<std::string>();
   }
 
-  [[nodiscard]] const nlohmann::json* arrayPayload(const nlohmann::json& payload, const char* key) {
+  const nlohmann::json* arrayPayload(const nlohmann::json& payload, const char* key) {
     if (payload.is_array()) {
       return &payload;
     }
@@ -71,7 +71,7 @@ namespace {
     return nullptr;
   }
 
-  [[nodiscard]] const nlohmann::json* objectPayload(const nlohmann::json& payload, const char* key) {
+  const nlohmann::json* objectPayload(const nlohmann::json& payload, const char* key) {
     if (payload.is_object()) {
       const auto it = payload.find(key);
       if (it != payload.end() && it->is_object()) {
@@ -84,7 +84,7 @@ namespace {
     return nullptr;
   }
 
-  [[nodiscard]] std::optional<bool> jsonOptionalBool(const nlohmann::json& payload, const char* key) {
+  std::optional<bool> jsonOptionalBool(const nlohmann::json& payload, const char* key) {
     if (!payload.is_object()) {
       return std::nullopt;
     }
@@ -196,7 +196,7 @@ void NiriWorkspaceBackend::apply(std::vector<Workspace>& workspaces, const std::
       }
       workspaces[i].occupied = m_occupancy.contains(matches[i]->id) && m_occupancy.at(matches[i]->id) > 0;
     } else {
-      workspaces[i].index = 0;
+      workspaces[i].index = std::nullopt;
       workspaces[i].occupied = false;
     }
   }
@@ -277,7 +277,7 @@ std::vector<WorkspaceWindow> NiriWorkspaceBackend::workspaceWindows(const std::s
   result.reserve(m_windows.size());
   for (const auto& [windowId, window] : m_windows) {
     (void)windowId;
-    if (!window.workspaceId.has_value() || window.appId.empty()) {
+    if (!window.workspaceId.has_value()) {
       continue;
     }
     const auto workspaceIt = workspacesById.find(*window.workspaceId);
@@ -299,7 +299,7 @@ std::vector<WorkspaceWindow> NiriWorkspaceBackend::workspaceWindows(const std::s
   return result;
 }
 
-bool NiriWorkspaceBackend::focusWindowById(const std::string& windowId) {
+bool NiriWorkspaceBackend::focusWindowById(const std::string& windowId, bool /*warpPointer*/) {
   const auto id = parseUnsigned(windowId);
   if (!id.has_value()) {
     return false;
@@ -311,12 +311,32 @@ bool NiriWorkspaceBackend::focusWindowById(const std::string& windowId) {
   );
 }
 
+std::optional<std::string> NiriWorkspaceBackend::focusedWindowId() const {
+  if (!m_focusedWindowId.has_value()) {
+    return std::nullopt;
+  }
+  return std::to_string(*m_focusedWindowId);
+}
+
+bool NiriWorkspaceBackend::closeWindowById(const std::string& windowId) {
+  const auto id = parseUnsigned(windowId);
+  if (!id.has_value()) {
+    return false;
+  }
+  return m_runtime.requestAction(
+      nlohmann::json{
+          {"CloseWindow", nlohmann::json{{"id", *id}}},
+      }
+  );
+}
+
 void NiriWorkspaceBackend::cleanup() { m_runtime.cleanup(); }
 
 void NiriWorkspaceBackend::handleStreamReset() {
   const bool overviewWasOpen = m_overviewKnown && m_overviewOpen;
   m_windows.clear();
   m_workspaces.clear();
+  m_focusedWindowId.reset();
   m_overviewKnown = false;
   m_overviewOpen = false;
   if (overviewWasOpen) {
@@ -351,6 +371,8 @@ void NiriWorkspaceBackend::handleEvent(std::string_view key, const nlohmann::jso
     changed = handleWindowLayoutsChanged(value);
   } else if (key == "WindowClosed") {
     changed = handleWindowClosed(value);
+  } else if (key == "WindowFocusChanged") {
+    changed = handleWindowFocusChanged(value);
   }
 
   if (changed) {
@@ -392,8 +414,9 @@ bool NiriWorkspaceBackend::handleWindowsChanged(const nlohmann::json& payload) {
     }
   }
 
+  const bool focusUpdated = updateFocusedWindowIdFromWindowsJson(*windows);
   if (next == m_windows) {
-    return false;
+    return focusUpdated;
   }
 
   const bool membershipChanged = !sameWindowMembership(next, m_windows);
@@ -401,7 +424,7 @@ bool NiriWorkspaceBackend::handleWindowsChanged(const nlohmann::json& payload) {
   if (membershipChanged) {
     recomputeOccupancy();
   }
-  return membershipChanged;
+  return membershipChanged || focusUpdated;
 }
 
 bool NiriWorkspaceBackend::handleOverviewChanged(const nlohmann::json& payload) {
@@ -446,22 +469,37 @@ bool NiriWorkspaceBackend::handleWindowOpenedOrChanged(const nlohmann::json& pay
     return false;
   }
 
+  bool focusUpdated = false;
+  if (const auto focused = jsonOptionalBool(*window, "is_focused"); focused.has_value()) {
+    if (*focused) {
+      if (m_focusedWindowId != *id) {
+        m_focusedWindowId = id;
+        focusUpdated = true;
+      }
+    } else if (m_focusedWindowId == *id) {
+      m_focusedWindowId.reset();
+      focusUpdated = true;
+    }
+  }
+
   const auto existing = m_windows.find(*id);
   WindowState state = existing != m_windows.end() ? existing->second : WindowState{};
   if (!applyWindowFields(*window, state)) {
-    return false;
+    return focusUpdated;
   }
   if (existing != m_windows.end() && existing->second == state) {
-    return false;
+    return focusUpdated;
   }
 
   const bool membershipChanged = existing == m_windows.end() ? (state.workspaceId.has_value() || !state.appId.empty())
                                                              : !sameWindowMembership(existing->second, state);
+  const bool layoutChanged = existing != m_windows.end() && !sameWindowLayout(existing->second, state);
   m_windows[*id] = state;
   if (membershipChanged) {
     recomputeOccupancy();
   }
-  return membershipChanged;
+
+  return membershipChanged || layoutChanged || focusUpdated;
 }
 
 bool NiriWorkspaceBackend::handleWindowLayoutsChanged(const nlohmann::json& payload) {
@@ -527,7 +565,47 @@ bool NiriWorkspaceBackend::handleWindowClosed(const nlohmann::json& payload) {
   if (m_windows.erase(*windowId) == 0) {
     return false;
   }
+  if (m_focusedWindowId == *windowId) {
+    m_focusedWindowId.reset();
+  }
   recomputeOccupancy();
+  return true;
+}
+
+bool NiriWorkspaceBackend::handleWindowFocusChanged(const nlohmann::json& payload) {
+  std::optional<std::uint64_t> id;
+  if (payload.is_object()) {
+    if (payload.contains("id") && !payload["id"].is_null()) {
+      id = jsonOptionalUnsigned(payload, "id");
+    }
+  } else if (!payload.is_null()) {
+    id = jsonUnsigned(payload);
+  }
+
+  if (id == m_focusedWindowId) {
+    return false;
+  }
+  m_focusedWindowId = id;
+  return true;
+}
+
+bool NiriWorkspaceBackend::updateFocusedWindowIdFromWindowsJson(const nlohmann::json& windows) {
+  std::optional<std::uint64_t> focused;
+  for (const auto& item : windows) {
+    if (!item.is_object()) {
+      continue;
+    }
+    if (!jsonOptionalBool(item, "is_focused").value_or(false)) {
+      continue;
+    }
+    focused = jsonOptionalUnsigned(item, "id");
+    break;
+  }
+
+  if (focused == m_focusedWindowId) {
+    return false;
+  }
+  m_focusedWindowId = focused;
   return true;
 }
 
@@ -562,7 +640,7 @@ NiriWorkspaceBackend::parseWindow(const nlohmann::json& json) {
   }
 
   WindowState state;
-  (void)applyWindowFields(json, state);
+  applyWindowFields(json, state);
   return std::pair<std::uint64_t, WindowState>{*id, state};
 }
 
@@ -620,13 +698,15 @@ bool NiriWorkspaceBackend::sameWindowMembership(
   if (lhs.size() != rhs.size()) {
     return false;
   }
-  for (const auto& [id, lhsWindow] : lhs) {
+  return std::ranges::all_of(lhs, [&](const auto& entry) {
+    const auto& [id, lhsWindow] = entry;
     const auto rhsIt = rhs.find(id);
-    if (rhsIt == rhs.end() || !sameWindowMembership(lhsWindow, rhsIt->second)) {
-      return false;
-    }
-  }
-  return true;
+    return rhsIt != rhs.end() && sameWindowMembership(lhsWindow, rhsIt->second);
+  });
+}
+
+bool NiriWorkspaceBackend::sameWindowLayout(const WindowState& lhs, const WindowState& rhs) noexcept {
+  return lhs.x == rhs.x && lhs.y == rhs.y;
 }
 
 std::optional<std::uint64_t> NiriWorkspaceBackend::parseUnsigned(const std::string& value) {
@@ -657,6 +737,9 @@ std::optional<std::size_t> NiriWorkspaceBackend::parseLeadingNumber(const std::s
 }
 
 std::string NiriWorkspaceBackend::workspaceKey(const WorkspaceState& workspace) {
+  if (!workspace.name.empty()) {
+    return workspace.name;
+  }
   if (workspace.idx > 0) {
     return std::to_string(workspace.idx);
   }

@@ -12,25 +12,36 @@
 #include <unordered_map>
 #include <vector>
 
+// mTLS client certificate and key, both PEM file paths (CURLOPT_SSLCERT / CURLOPT_SSLKEY).
+struct HttpTlsClientCert {
+  std::string clientCertPath;
+  std::string clientKeyPath;
+};
+
 struct HttpRequest {
-  std::string method = "GET"; // GET/POST/PUT/PROPFIND/REPORT/… -> CURLOPT_CUSTOMREQUEST
+  std::string method = "GET";
   std::string url;
   std::vector<std::string> headers; // e.g. "Authorization: Bearer …", "Depth: 1"
-  std::string body;                 // sent as the request body when non-empty
+  std::string body;                 // POST always sends a body, which may be empty
   bool followRedirects = false;
   bool allowRedirectAuth = false; // continue auth across redirect hosts; use only for trusted provider redirects
+  bool allowInsecureTls = false;  // disable origin certificate and hostname verification; use only for trusted hosts
   bool freshConnection = false;   // bypass curl's connection cache; needed when the route may have changed
                                   // (e.g. probing the external IP after a VPN toggle), otherwise a reused
                                   // keep-alive connection answers via the old path
   std::string basicUsername;
   std::string basicPassword;
+  std::shared_ptr<const HttpTlsClientCert> tlsClientCert; // non-null enables client-certificate TLS
 };
 
 struct HttpResponse {
   bool transportOk = false; // true when the request completed without a transport error
+  bool timedOut = false;    // the transport error was the timeout
   long status = 0;          // HTTP status code (0 when transportOk is false)
   std::string effectiveUrl; // final URL after redirects (empty when unavailable)
   std::string body;
+  // Response header names are lowercase; values exclude surrounding whitespace.
+  std::unordered_map<std::string, std::string> headers;
 };
 
 struct HttpStreamResult {
@@ -46,7 +57,7 @@ public:
   using StreamDataCallback = std::function<void(std::string_view chunk)>;
   using StreamCloseCallback = std::function<void(HttpStreamResult)>;
 
-  HttpClient();
+  explicit HttpClient(std::filesystem::path caBundlePath = {});
   ~HttpClient();
 
   HttpClient(const HttpClient&) = delete;
@@ -91,7 +102,7 @@ public:
 
   // PollSource integration — called by HttpClientPollSource.
   void addPollFds(std::vector<pollfd>& fds);
-  [[nodiscard]] int timeoutMs() const;
+  int timeoutMs() const;
   void dispatch(const std::vector<pollfd>& fds, std::size_t startIdx);
 
 private:
@@ -122,6 +133,7 @@ private:
     std::string basicUsername;
     std::string basicPassword;
     std::string response;
+    std::unordered_map<std::string, std::string> responseHeaders;
     std::array<char, CURL_ERROR_SIZE> errorBuffer{};
   };
 
@@ -144,15 +156,21 @@ private:
     std::size_t index = 0;
   };
 
-  void downloadSequential(std::shared_ptr<SequentialDownload> state);
+  void downloadSequential(const std::shared_ptr<SequentialDownload>& state);
   void finishTransfer(CURL* easy, CURLcode result);
   void finishPostTransfer(CURL* easy, CURLcode result);
   void finishRequestTransfer(CURL* easy, CURLcode result);
   void finishStreamTransfer(CURL* easy, CURLcode result);
   void performMulti(const char* reason);
-  [[nodiscard]] bool hasActiveTransfers() const;
+  // Applies the options every transfer shares, including the non-blocking abandonment of a
+  // stuck DNS lookup. Call before the request-specific options.
+  void applyCommonOptions(CURL* easy) const;
+  // Applies the client certificate and key of cert; no-op when cert is null.
+  static void applyTlsClientCert(CURL* easy, const std::shared_ptr<const HttpTlsClientCert>& cert);
+  bool hasActiveTransfers() const;
 
   CURLM* m_multi = nullptr;
+  std::filesystem::path m_caBundlePath;
   int m_running = 0;
   std::chrono::steady_clock::time_point m_lastServiceAt;
   bool m_offlineMode = false;

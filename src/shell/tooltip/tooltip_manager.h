@@ -2,15 +2,19 @@
 
 #include "core/timer_manager.h"
 #include "render/animation/animation_manager.h"
-#include "shell/tooltip/tooltip_content.h"
+#include "render/scene/tooltip_content.h"
 #include "ui/signal.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_set>
 
 class InputArea;
 class Node;
 class PopupSurface;
 class RenderContext;
+class Renderer;
 class ConfigService;
 class WaylandConnection;
 struct wl_output;
@@ -24,12 +28,18 @@ public:
   void initialize(WaylandConnection& wayland, ConfigService* config, RenderContext* renderContext);
   void shutdown();
   // Destroy any live tooltip immediately. Required before destroying a parent
-  // layer surface — xdg_popup must die before its parent (Jay enforces this).
+  // layer surface: xdg_popup must die before its parent (Jay enforces this).
   void forceDestroy();
+  // Destroy the live or pending tooltip only when it belongs to this parent layer surface.
+  void forceDestroyForParent(zwlr_layer_surface_v1* parentLayerSurface);
 
   void onHoverChange(InputArea* area, zwlr_layer_surface_v1* parentLayerSurface, wl_output* output);
   void onHoverChange(InputArea* area, xdg_surface* parentXdgSurface, wl_output* output);
+  void onBarHoverChange(InputArea* area, zwlr_layer_surface_v1* parentLayerSurface, wl_output* output);
   void syncAnchor(InputArea* area);
+
+  void suppressBarTooltipsForPanel(std::string_view panelId);
+  void restoreBarTooltipsForPanel(std::string_view panelId);
 
 private:
   TooltipManager() = default;
@@ -48,12 +58,14 @@ private:
   void dismissPopup();
   void scheduleDestroyPopup();
   void destroyPopup();
-  [[nodiscard]] bool canRetargetPopup() const;
+  bool canRetargetPopup() const;
   void refreshFromArea(InputArea* area);
   void refreshPopupContent();
   void scheduleProviderRefresh();
-  Size measureContent(const TooltipContent& content);
-  void buildScene(const TooltipContent& content, float w, float h, float opacity = 0.0f);
+  Size measureContent(Renderer& renderer, const TooltipContent& content);
+  // Configured render scale of m_pendingOutput, for pre-surface measurement.
+  float pendingOutputScale() const;
+  void buildScene(const TooltipContent& content, float w, float h, float opacity = 0.0F);
   void prepareFrame(bool needsUpdate, bool needsLayout);
 
   WaylandConnection* m_wayland = nullptr;
@@ -67,6 +79,8 @@ private:
   bool m_showAfterDestroy = false;
   Timer m_showTimer;
   Timer m_refreshTimer;
+
+  std::unordered_set<std::string> m_suppressedBarTooltipPanels;
 
   TooltipContent m_pendingContent;
   zwlr_layer_surface_v1* m_pendingLayerParent = nullptr;
