@@ -98,24 +98,34 @@ void Frame::onConfigReload() {
     return;
   }
 
-  // Same layer-shell stacking hazard as the screen corners: the bar and dock share the Top
-  // layer and are stacked by creation order, so recreate whenever either may have been
-  // rebuilt. The bar also feeds our insets, so a bar change is a geometry change for us
-  // regardless.
-  const auto& changed = m_config->lastChange();
-  const bool stackingMayHaveChanged = changed.bars || changed.widgets || changed.dock;
-  const auto insets = holeInsets();
+  // The frame belongs *under* the bar, and the bar belongs *between* the frame's side
+  // reservations. wlr-layer-shell decides both by creation order within a layer: a younger
+  // surface is stacked above an older one and arranged after it. The screen corners want to
+  // be on top, so they recreate themselves whenever the bar may have been rebuilt. The frame
+  // wants the opposite: recreating it on a reload makes it younger than the bar, its rails
+  // then paint over the bar's ends and the bar is no longer laid out between them, until
+  // the bar next rebuilds or the shell restarts. So once the frame is on screen it is only
+  // ever updated in place.
+  const bool switchedOn = !m_lastEnabled;
+  const bool outputsChanged = m_instances.size() != eligibleOutputCount(*m_wayland);
+  m_lastEnabled = cfg.enabled;
+  m_lastConfig = cfg;
+  m_lastInsets = holeInsets();
 
-  if (cfg != m_lastConfig
-      || insets != m_lastInsets
-      || m_instances.size() != eligibleOutputCount(*m_wayland)
-      || stackingMayHaveChanged) {
+  if (switchedOn || outputsChanged) {
+    // Nothing to update in place. The new surfaces are younger than the bar's, so ask for
+    // the bar to be rebuilt after them.
     destroySurfaces();
-    m_lastEnabled = cfg.enabled;
-    m_lastConfig = cfg;
-    m_lastInsets = insets;
     ensureSurfaces();
+    m_barRebuildRequested = !m_instances.empty();
+    return;
   }
+
+  // Done on every reload rather than only when [shell.frame] changed: the strips are left
+  // alone unless their depth changed, the scene is a handful of nodes, and this also picks up
+  // what the frame merely borrows, such as the bar's thickness and its opacity under
+  // match_bar.
+  updateSurfacesInPlace();
 }
 
 void Frame::onOutputChange() {
@@ -164,6 +174,74 @@ void Frame::requestRedraw() {
   }
 }
 
+std::array<std::uint32_t, 4> Frame::reservationDepths() const {
+  const Insets insets = holeInsets();
+  const BarConfig* bar = styleBar(m_config->config());
+  const int barEdge = bar != nullptr ? edgeForPosition(bar->position) : -1;
+  const std::array<float, 4> edgeInsets{insets.top, insets.bottom, insets.left, insets.right};
+  std::array<std::uint32_t, 4> depths{};
+  for (int edge = 0; edge < 4; ++edge) {
+    const auto index = static_cast<std::size_t>(edge);
+    // The bar already reserves its own edge.
+    depths[index] = edge == barEdge ? 0 : static_cast<std::uint32_t>(std::max(0.0f, edgeInsets[index]));
+  }
+  return depths;
+}
+
+std::unique_ptr<LayerSurface> Frame::makeReservation(int edge, std::uint32_t depth, wl_output* output) {
+  const bool vertical = edge == EdgeLeft || edge == EdgeRight;
+  auto reservationConfig = LayerSurfaceConfig{
+      .nameSpace = "noctalia-frame-reserve",
+      .layer = LayerShellLayer::Top,
+      .anchor = kEdgeAnchors[edge],
+      .width = vertical ? depth : 0,
+      .height = vertical ? 0 : depth,
+      .exclusiveZone = static_cast<std::int32_t>(depth),
+      .keyboard = LayerShellKeyboard::None,
+      .defaultWidth = vertical ? depth : 0,
+      .defaultHeight = vertical ? 0 : depth,
+  };
+
+  auto reservation = std::make_unique<LayerSurface>(*m_wayland, std::move(reservationConfig));
+  reservation->setRenderContext(m_renderContext);
+  if (!reservation->initialize(output)) {
+    return nullptr;
+  }
+  reservation->setInputRegion({});
+  return reservation;
+}
+
+void Frame::updateSurfacesInPlace() {
+  const auto depths = reservationDepths();
+  for (auto& inst : m_instances) {
+    for (int edge = 0; edge < 4; ++edge) {
+      const std::uint32_t depth = depths[static_cast<std::size_t>(edge)];
+      auto& reservation = inst->reservations[edge];
+      if (depth == 0) {
+        reservation.reset(); // a bar has moved onto this edge and reserves it itself
+        continue;
+      }
+      if (reservation == nullptr) {
+        // An edge a bar has just left. The new strip is younger than the bar, which would
+        // then not be laid out inside it: ask for the bar to be rebuilt after us.
+        reservation = makeReservation(edge, depth, inst->output);
+        m_barRebuildRequested = m_barRebuildRequested || reservation != nullptr;
+        continue;
+      }
+      const bool vertical = edge == EdgeLeft || edge == EdgeRight;
+      reservation->setAnchorAndSize(kEdgeAnchors[edge], vertical ? depth : 0, vertical ? 0 : depth);
+      reservation->setExclusiveZone(static_cast<std::int32_t>(depth));
+    }
+
+    if (inst->visual == nullptr || inst->builtWidth == 0 || inst->builtHeight == 0) {
+      continue; // not configured yet: its first frame builds the scene from the current config
+    }
+    UiPhaseScope layoutPhase(UiPhase::Layout);
+    buildFrameScene(*inst, inst->builtWidth, inst->builtHeight);
+    inst->visual->requestRedraw();
+  }
+}
+
 void Frame::ensureSurfaces() {
   if (m_wayland == nullptr || m_renderContext == nullptr || m_config == nullptr) {
     return;
@@ -174,10 +252,7 @@ void Frame::ensureSurfaces() {
     return;
   }
 
-  const Insets insets = holeInsets();
-  const BarConfig* bar = styleBar(m_config->config());
-  const int barEdge = bar != nullptr ? edgeForPosition(bar->position) : -1;
-  const std::array<float, 4> edgeInsets{insets.top, insets.bottom, insets.left, insets.right};
+  const auto depths = reservationDepths();
 
   for (const auto& output : m_wayland->outputs()) {
     if (!outputEligible(output)) {
@@ -193,35 +268,12 @@ void Frame::ensureSurfaces() {
     // them. They paint nothing; they exist only to carry an exclusive zone.
     bool ok = true;
     for (int edge = 0; edge < 4 && ok; ++edge) {
-      if (edge == barEdge) {
-        continue; // the bar already reserves this edge
-      }
-      const auto depth = static_cast<std::uint32_t>(std::max(0.0f, edgeInsets[static_cast<std::size_t>(edge)]));
+      const std::uint32_t depth = depths[static_cast<std::size_t>(edge)];
       if (depth == 0) {
-        continue;
+        continue; // the bar already reserves this edge, or the frame has no depth here
       }
-
-      const bool vertical = edge == EdgeLeft || edge == EdgeRight;
-      auto reservationConfig = LayerSurfaceConfig{
-          .nameSpace = "noctalia-frame-reserve",
-          .layer = LayerShellLayer::Top,
-          .anchor = kEdgeAnchors[edge],
-          .width = vertical ? depth : 0,
-          .height = vertical ? 0 : depth,
-          .exclusiveZone = static_cast<std::int32_t>(depth),
-          .keyboard = LayerShellKeyboard::None,
-          .defaultWidth = vertical ? depth : 0,
-          .defaultHeight = vertical ? 0 : depth,
-      };
-
-      auto& reservation = inst->reservations[edge];
-      reservation = std::make_unique<LayerSurface>(*m_wayland, std::move(reservationConfig));
-      reservation->setRenderContext(m_renderContext);
-      if (!reservation->initialize(output.output)) {
-        ok = false;
-        break;
-      }
-      reservation->setInputRegion({});
+      inst->reservations[edge] = makeReservation(edge, depth, output.output);
+      ok = inst->reservations[edge] != nullptr;
     }
 
     if (!ok) {

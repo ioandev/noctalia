@@ -4,9 +4,11 @@
 #include "shell/frame/frame_geometry.h"
 #include "shell/wayland/layer_surface.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 class ConfigService;
@@ -43,6 +45,12 @@ public:
   // separate: the frame cedes the bar's edge while the bar is on screen, and what it paints
   // once the bar leaves depends on whether the band stayed reserved.
   void setBarStateProviders(std::function<bool()> visible, std::function<bool()> reserves);
+  // True once after a reload in which the frame had to create a surface while the shell was
+  // already running: switched on in the settings, or a bar left an edge that now needs a
+  // reservation of its own. Such a surface is younger than the bar's, so it is stacked above
+  // the bar and arranged after it. The caller rebuilds the bar, which makes the bar the
+  // younger one again.
+  [[nodiscard]] bool takeBarRebuildRequest() noexcept { return std::exchange(m_barRebuildRequested, false); }
 
 private:
   // Reserved insets of the hole from each output edge, in logical px.
@@ -69,8 +77,16 @@ private:
   [[nodiscard]] bool barReserves() const;
   [[nodiscard]] float fillOpacity() const;
 
+  // Depth to reserve on each edge, in Edge order. 0 on the edge a bar already reserves.
+  [[nodiscard]] std::array<std::uint32_t, 4> reservationDepths() const;
+  // The zero-visual strip that reserves `depth` px on one edge. Null if it could not be created.
+  [[nodiscard]] std::unique_ptr<LayerSurface> makeReservation(int edge, std::uint32_t depth, wl_output* output);
+
   void ensureSurfaces();
   void destroySurfaces();
+  // Applies the current config to the surfaces that are already on screen, without
+  // recreating the visual surface or any strip that only changes depth.
+  void updateSurfacesInPlace();
   void buildFrameScene(OutputInstance& instance, std::uint32_t width, std::uint32_t height);
 
   std::function<bool()> m_barVisibleProvider;
@@ -79,6 +95,7 @@ private:
   ConfigService* m_config = nullptr;
   RenderContext* m_renderContext = nullptr;
   bool m_lastEnabled = false;
+  bool m_barRebuildRequested = false;
   ShellConfig::FrameConfig m_lastConfig;
   Insets m_lastInsets;
   std::vector<std::unique_ptr<OutputInstance>> m_instances;

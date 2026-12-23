@@ -1016,6 +1016,15 @@ void Application::initBarDockAndLayout() {
       reloadDmenuProviders();
     }
   });
+  // The frame updates itself in place on a reload, so it normally stays older than the bar.
+  // When it did have to create a surface (see Frame::takeBarRebuildRequest), rebuild the bar
+  // once here: after the bar's own reload, and before the corners below climb back on top.
+  m_configService.addReloadCallback([this] {
+    if (m_frame.takeBarRebuildRequest()) {
+      m_bar.closeAllInstances();
+      m_bar.onOutputChange();
+    }
+  });
   // Order matters: these run in registration order, and each rebuild puts that module's
   // surfaces back on top of its Top-layer siblings. The frame must rebuild after the bar
   // (registered in Bar::initialize) but before the screen corners — the corner masks are
