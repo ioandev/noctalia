@@ -156,6 +156,22 @@ namespace settings::registry {
           tr("settings.schema.bar.corner-bottom-right.description"), path("radius_bottom_right"),
           barCornerSlider(bar.radiusBottomRight), "rounded corner", true
       ));
+      entries.push_back(makeEntry(
+          section, "shape", tr("settings.schema.bar.cards.label"), tr("settings.schema.bar.cards.description"),
+          path("cards"), asSegmented(enumSelect(kBarCards, bar.cards)), "cards islands floating sections gathered"
+      ));
+      {
+        auto e = makeEntry(
+            section, "shape", tr("settings.schema.bar.card-gap.label"), tr("settings.schema.bar.card-gap.description"),
+            path("card_gap"), sliderFor(bar.cardGap, noctalia::config::schema::kBarCardGapRange, true),
+            "cards spacing gap"
+        );
+        e.visibleWhen = [barName = bar.name](const Config& c) {
+          const BarConfig* b = findBar(c, barName);
+          return b != nullptr && b->cards != BarCards::Off;
+        };
+        entries.push_back(std::move(e));
+      }
       {
         auto e = makeEntry(
             section, "shape", tr("settings.schema.bar.concave-edge-corners.label"),

@@ -45,6 +45,12 @@ enum class WorkspaceGroupContent {
   Dots,
 };
 
+// How a workspace group is set off from the others.
+enum class WorkspaceGroupStyle {
+  Outline, // every group in an outlined capsule
+  Tile,    // only the active one stands on a filled tile, which slides when you switch
+};
+
 struct TaskbarWidgetOptions {
   bool groupByWorkspace = false;
   bool showAllOutputs = false;
@@ -62,6 +68,8 @@ struct TaskbarWidgetOptions {
   bool hideEmptyWorkspaces = false;
   std::vector<std::string> hiddenWorkspaces;
   bool workspaceGroupCapsule = true;
+  WorkspaceGroupStyle workspaceGroupStyle = WorkspaceGroupStyle::Outline;
+  float inactiveGroupOpacity = 1.0F;
   bool focusedOutputOnly = false;
   bool minimal = false;
   bool groupSingleIconPerApp = false;
@@ -327,6 +335,28 @@ private:
 
   Flex* m_root = nullptr;
   Flex* m_taskStrip = nullptr;
+  // Tile style: the tile lives behind the strip and outlives its rebuilds, so it can slide from
+  // the group you leave to the one you enter. m_activeGroup is owned by the strip.
+  struct TileRect {
+    float x = 0.0F;
+    float y = 0.0F;
+    float width = 0.0F;
+    float height = 0.0F;
+    bool operator==(const TileRect&) const = default;
+  };
+  Box* m_activeTile = nullptr;
+  Flex* m_activeGroup = nullptr;
+  std::string m_tileWorkspace; // the workspace the tile stands on
+  std::string m_activeGroupWorkspace;
+  TileRect m_tileCurrent;
+  TileRect m_tileTarget;
+  [[nodiscard]] bool tileStyle() const noexcept {
+    return m_groupByWorkspace
+        && m_workspaceGroupCapsule
+        && m_configOptions.workspaceGroupStyle == WorkspaceGroupStyle::Tile;
+  }
+  void placeActiveTile();
+  void showTileAt(const TileRect& rect);
 
   std::vector<TaskModel> m_tasks;
   // Retained controls resolve task indices only while this model generation matches.

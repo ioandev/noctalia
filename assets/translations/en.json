@@ -1603,6 +1603,11 @@
           "off": "Off",
           "on": "On",
           "smart": "Smart"
+        },
+        "cards": {
+          "gathered": "Gathered",
+          "off": "Off",
+          "spread": "Spread"
         }
       },
       "clipboard": {
@@ -2160,6 +2165,14 @@
         "capsule-thickness": {
           "description": "Capsule size across the bar as a fraction of the bar thickness (1.0 fills the bar)",
           "label": "Capsule Thickness"
+        },
+        "card-gap": {
+          "description": "Space between two cards in pixels",
+          "label": "Card Spacing"
+        },
+        "cards": {
+          "description": "Draw the start, center and end widgets as three separate cards. Gathered puts them side by side in the middle of the screen",
+          "label": "Cards"
         },
         "center-widgets": {
           "description": "Widgets in the center of the bar",
@@ -4652,6 +4665,7 @@
         "net-tx": "Network TX",
         "none": "None",
         "on-hover": "On Hover",
+        "outline": "Outline",
         "output": "Output",
         "percent": "Percent",
         "ram-percent": "RAM %",
@@ -4667,6 +4681,7 @@
         "symbolic": "Symbolic",
         "text": "Text",
         "text-only": "Text Only",
+        "tile": "Tile",
         "time": "Time",
         "while-playing": "While Playing",
         "workspace-label-centered": "Centered",
@@ -4830,6 +4845,10 @@
         "effects-profile-glyphs": {
           "description": "Map EasyEffects profile names to icon glyphs",
           "label": "Effects Profile Glyphs"
+        },
+        "emphasis": {
+          "description": "With a two-line format, show the first line large and bold and the rest small and muted",
+          "label": "Emphasize First Line"
         },
         "empty-color": {
           "description": "Color role used for empty workspaces; fixed hex colors are also supported",
@@ -5013,6 +5032,10 @@
         "inactive-group-content": {
           "description": "What the groups of the workspaces you are not on show, while the active one shows its app icons: the same icons, a window count, or dots",
           "label": "Inactive Group Content"
+        },
+        "inactive-group-opacity": {
+          "description": "Opacity of the workspaces you are not on",
+          "label": "Inactive Workspace Opacity"
         },
         "inactive-opacity": {
           "description": "Opacity of icons for inactive (unfocused) windows",
@@ -5281,6 +5304,10 @@
           "description": "Show the small workspace tag on grouped taskbar capsules; turn off for icon-only groups",
           "label": "Workspace Capsule Label"
         },
+        "stacked": {
+          "description": "Show the artist under the title, with artwork as tall as both",
+          "label": "Two Lines"
+        },
         "stat": {
           "description": "System statistic to display",
           "label": "Stat"
@@ -5361,6 +5388,10 @@
         "workspace-group-inactive-border-color": {
           "description": "Border color for inactive workspaces",
           "label": "Inactive Border Color"
+        },
+        "workspace-group-style": {
+          "description": "Outline draws a capsule around every workspace; Tile fills only the active one, in the active border color",
+          "label": "Group Style"
         },
         "workspace-label-opacity": {
           "description": "Opacity of the workspace capsule tag, from faint to fully opaque",

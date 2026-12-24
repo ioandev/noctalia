@@ -15,6 +15,8 @@ public:
     std::string verticalFormat;
     std::string tooltipFormat;
     std::string timezone;
+    // With a two-line format: the first line at full size and bold, the rest small and muted.
+    bool emphasis = false;
   };
 
   ClockWidget(wl_output* output, Options options);
@@ -31,6 +33,7 @@ private:
   std::string m_verticalFormat;
   std::string m_tooltipFormat;
   std::string m_timezone;
+  bool m_emphasis = false;
   // Classified once at construction: wantsSecondTicks() runs on every poll
   // preparation, and the formats never change after the widget is built.
   bool m_labelShowsSeconds = false;

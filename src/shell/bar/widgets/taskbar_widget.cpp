@@ -809,6 +809,17 @@ void TaskbarWidget::create() {
       })
   );
 
+  container->addChild(
+      ui::box({
+          .out = &m_activeTile,
+          .configure = [](Box& box) {
+            box.setZIndex(-2); // under the icons and their hover highlight
+            box.setHitTestVisible(false);
+            box.setParticipatesInLayout(false);
+            box.setVisible(false);
+          },
+      })
+  );
   container->addChild(std::move(root));
   setRoot(std::move(container));
 
@@ -856,6 +867,64 @@ void TaskbarWidget::doLayout(Renderer& renderer, float containerWidth, float con
   if (Node* container = root(); container != nullptr && container != m_root) {
     container->setFrameSize(m_root->width(), m_root->height());
   }
+  placeActiveTile();
+}
+
+void TaskbarWidget::showTileAt(const TileRect& rect) {
+  m_tileCurrent = rect;
+  m_activeTile->setPosition(rect.x, rect.y);
+  m_activeTile->setSize(rect.width, rect.height);
+}
+
+void TaskbarWidget::placeActiveTile() {
+  if (m_activeTile == nullptr) {
+    return;
+  }
+  if (!tileStyle() || m_activeGroup == nullptr || root() == nullptr) {
+    m_activeTile->setVisible(false);
+    m_tileWorkspace.clear();
+    return;
+  }
+  float rootX = 0.0F;
+  float rootY = 0.0F;
+  float x = 0.0F;
+  float y = 0.0F;
+  Node::absolutePosition(root(), rootX, rootY);
+  Node::absolutePosition(m_activeGroup, x, y);
+  const TileRect target{x - rootX, y - rootY, m_activeGroup->width(), m_activeGroup->height()};
+  m_activeTile->setFill(m_workspaceGroupActiveBorder);
+  const float cross = m_vertical ? target.width : target.height;
+  m_activeTile->setRadius(resolvedBarCapsuleRadius(cross, cross));
+
+  const bool sameWorkspace = m_tileWorkspace == m_activeGroupWorkspace;
+  const bool slide = m_activeTile->visible() && !sameWorkspace && m_animations != nullptr;
+  m_activeTile->setVisible(true);
+  if (target == m_tileTarget && sameWorkspace) {
+    return; // at rest, or already on its way there
+  }
+  m_tileTarget = target;
+  m_tileWorkspace = m_activeGroupWorkspace;
+  if (m_animations != nullptr) {
+    m_animations->cancelForOwner(m_activeTile);
+  }
+  if (!slide) {
+    showTileAt(target);
+    return;
+  }
+  m_animations->animate(
+      0.0F, 1.0F, Style::animNormal, Easing::EaseOutCubic,
+      [this, from = m_tileCurrent, target](float t) {
+        showTileAt({
+            .x = std::lerp(from.x, target.x, t),
+            .y = std::lerp(from.y, target.y, t),
+            .width = std::lerp(from.width, target.width, t),
+            .height = std::lerp(from.height, target.height, t),
+        });
+        requestRedraw();
+      },
+      {}, m_activeTile
+  );
+  requestFrameTick();
 }
 
 void TaskbarWidget::doUpdate(Renderer& /*renderer*/) {
@@ -885,6 +954,7 @@ void TaskbarWidget::rebuild(Renderer& renderer) {
   m_dragFloatTile = nullptr;
   m_dragSpacer = nullptr;
   m_dragParked = false;
+  m_activeGroup = nullptr;
   clearChildren(m_taskStrip);
   buildTaskButtons(renderer);
 }
@@ -1385,6 +1455,14 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         indicatorPtr = indicator.get();
         indicator->setVisible(task.active);
         indicator->setPosition(std::round((tileSize - d) * 0.5F), std::round(tileSize - d - bottomInset));
+        if (tileStyle() && !m_vertical) {
+          // On a tile there is room under the icon: a short line there instead of a dot on top of it.
+          const float line = std::max(2.0F, std::round(2.0F * m_contentScale));
+          const float length = std::round(iconSize * 0.5F);
+          indicator->setSize(length, line);
+          indicator->setRadius(line * 0.5F);
+          indicator->setPosition(std::round((tileSize - length) * 0.5F), std::round(tileSize - (line * 0.5F)));
+        }
         area->addChild(std::move(indicator));
       }
     }
@@ -1755,6 +1833,11 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
       float groupPadRight = groupPad;
       float groupPadBottom = groupPad;
       float groupPadLeft = groupPad;
+      if (tileStyle()) {
+        const float mainPad = std::round(Style::spaceSm * m_contentScale);
+        (m_vertical ? groupPadTop : groupPadLeft) = mainPad;
+        (m_vertical ? groupPadBottom : groupPadRight) = mainPad;
+      }
       std::optional<WorkspaceDiscSize> externalBadgeDisc;
       if (externalBadge) {
         if (workspaceLabelSize > 0.0F && !m_vertical) {
@@ -1801,13 +1884,19 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
               .align = FlexAlign::Center,
               .justify = FlexJustify::Center,
               .gap = groupGap,
-              .fill = m_workspaceGroupCapsule ? surfaceFill : clearColorSpec(),
+              .fill = m_workspaceGroupCapsule && !tileStyle() ? surfaceFill : clearColorSpec(),
               .radius = m_workspaceGroupCapsule ? resolvedBarCapsuleRadius(crossSize, crossSize) : 0.0F,
-              .border = m_workspaceGroupCapsule ? borderColor : clearColorSpec(),
-              .borderWidth = m_workspaceGroupCapsule ? Style::borderWidth * m_contentScale : 0.0F,
+              .border = m_workspaceGroupCapsule && !tileStyle() ? borderColor : clearColorSpec(),
+              .borderWidth = m_workspaceGroupCapsule && !tileStyle() ? Style::borderWidth * m_contentScale : 0.0F,
           }
       );
       group->setPadding(groupPadTop, groupPadRight, groupPadBottom, groupPadLeft);
+      if (focusedWorkspace && m_activeGroup == nullptr) {
+        m_activeGroup = group.get();
+        m_activeGroupWorkspace = ws.label + "/" + ws.workspace.id;
+      } else if (!focusedWorkspace && !ws.workspace.urgent) {
+        group->setOpacity(m_configOptions.inactiveGroupOpacity);
+      }
 
       if (inlineBadge && m_showWorkspaceLabel) {
         const float inlineBadgeFontSize = workspaceLabelSize > 0.0F

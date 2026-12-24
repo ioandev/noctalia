@@ -12,6 +12,8 @@
 #include <cmath>
 
 namespace {
+  constexpr float kEmphasisPrimaryScale = 1.12F;
+  constexpr float kEmphasisSecondaryScale = 0.78F;
   constexpr float kStackedPrimaryScale = 0.72F;
   constexpr float kStackedSecondaryScale = 0.62F;
   constexpr float kStackedPrimaryScaleNoCapsule = 0.80F;
@@ -29,6 +31,7 @@ namespace {
 ClockWidget::ClockWidget(wl_output* /*output*/, Options options)
     : m_format(std::move(options.format)), m_verticalFormat(std::move(options.verticalFormat)),
       m_tooltipFormat(std::move(options.tooltipFormat)), m_timezone(std::move(options.timezone)),
+      m_emphasis(options.emphasis),
       m_labelShowsSeconds(formatShowsSeconds(m_format) || formatShowsSeconds(m_verticalFormat)),
       m_tooltipShowsSeconds(formatShowsSeconds(m_tooltipFormat)) {}
 
@@ -131,12 +134,14 @@ void ClockWidget::doLayout(Renderer& renderer, float containerWidth, float conta
   update(renderer);
   const ColorSpec foreground = widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface));
   m_label->setColor(foreground);
-  m_secondaryLabel->setColor(foreground);
+  m_secondaryLabel->setColor(m_emphasis ? colorSpecFromRole(ColorRole::OnSurfaceVariant) : foreground);
 
   const bool showSecondary = !m_isVertical && !m_lastSecondaryText.empty();
   const bool noCapsule = !barCapsuleSpec().enabled;
-  const float stackedPrimaryScale = noCapsule ? kStackedPrimaryScaleNoCapsule : kStackedPrimaryScale;
-  const float stackedSecondaryScale = noCapsule ? kStackedSecondaryScaleNoCapsule : kStackedSecondaryScale;
+  const float stackedPrimaryScale =
+      m_emphasis ? kEmphasisPrimaryScale : (noCapsule ? kStackedPrimaryScaleNoCapsule : kStackedPrimaryScale);
+  const float stackedSecondaryScale =
+      m_emphasis ? kEmphasisSecondaryScale : (noCapsule ? kStackedSecondaryScaleNoCapsule : kStackedSecondaryScale);
   float primaryFontSize = Style::fontSizeBody * fontScale() * (showSecondary ? stackedPrimaryScale : 1.0F);
   float secondaryFontSize = Style::fontSizeBody * fontScale() * stackedSecondaryScale;
   const FontWeight fontWeight = labelFontWeight();
@@ -144,7 +149,7 @@ void ClockWidget::doLayout(Renderer& renderer, float containerWidth, float conta
   // Horizontal clocks use single-line metrics unless the configured format
   // explicitly contains line breaks.
   m_label->setFontSize(primaryFontSize);
-  m_label->setFontWeight(fontWeight);
+  m_label->setFontWeight(m_emphasis && showSecondary ? FontWeight::Bold : fontWeight);
   m_secondaryLabel->setFontWeight(fontWeight);
   m_secondaryLabel->setFontSize(secondaryFontSize);
   m_label->setMaxLines(m_isVertical ? 0 : 1);

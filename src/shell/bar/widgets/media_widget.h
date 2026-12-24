@@ -43,6 +43,8 @@ public:
     bool hideArtist = false;
     bool artistFirst = false;
     bool showProgress = false;
+    // Title and artist on two lines, with the artwork as tall as both.
+    bool stacked = false;
     GlyphPosition glyphPosition = GlyphPosition::Before;
     bool peek = false;
     int peekDelayMs = kBarRevealDelayMs;
@@ -83,6 +85,7 @@ private:
   bool m_hideArtist = false;
   bool m_artistFirst = false;
   bool m_showProgress = false;
+  bool m_stacked = false;
   GlyphPosition m_glyphPosition = GlyphPosition::Before;
   // Cached from the last doLayout(); the update phase has no container extents of its own.
   bool m_isVertical = false;
@@ -92,6 +95,7 @@ private:
   Image* m_art = nullptr;
   Glyph* m_emptyGlyph = nullptr;
   Label* m_label = nullptr;
+  Label* m_artistLabel = nullptr; // second line when stacked
   ProgressBar* m_progressBar = nullptr;
 
   std::string m_lastText;

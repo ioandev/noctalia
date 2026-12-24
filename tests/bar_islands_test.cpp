@@ -299,6 +299,40 @@ namespace {
     expect(frame_geometry::oppositeEdge(Edge::Left) == Edge::Right, "also for a bar on the side");
   }
 
+  // Cards: free-standing boxes, the outer two right next to the centre one when gathered.
+  void checkCards() {
+    using bar_islands::Span;
+    BarConfig bar = barAt("bottom", 52);
+    bar.radius = 18;
+    bar.cards = BarCards::Gathered;
+    bar.cardGap = 10;
+    const auto m = bar_islands::cardMetrics(bar);
+    expect(m.floating && m.gathered && m.rail == 0.0F && m.foot == 0.0F, "cards: no rail and no feet");
+    expect(m.rise == 52.0F && m.radius == 18.0F, "cards: as deep as the bar, with its radius");
+    bar.radius = 400;
+    expect(bar_islands::cardMetrics(bar).radius == 26.0F, "cards: at most a full round end");
+
+    const Span centre{900.0F, 1100.0F};
+    const float pad = 14.0F;
+    const auto lanes = bar_islands::gather(centre, 150.0F, 250.0F, pad, 10.0F, 14.0F, 1986.0F);
+    expect(lanes.start == Span{712.0F, 862.0F}, "gathered: the start lane ends next to the centre card");
+    expect(lanes.end == Span{1138.0F, 1388.0F}, "gathered: the end lane starts next to it");
+    const auto cards = bar_islands::tabs({lanes.start.grown(pad), centre.grown(pad), lanes.end.grown(pad)}, m, 2000.0F);
+    expect(cards.size() == 3, "gathered: neighbours stay three cards");
+    if (cards.size() == 3) {
+      expect(
+          cards[1].start - cards[0].end == 10.0F && cards[2].start - cards[1].end == 10.0F,
+          "gathered: exactly the gap between them"
+      );
+    }
+    const auto longer = bar_islands::gather(centre, 350.0F, 250.0F, pad, 10.0F, 14.0F, 1986.0F);
+    expect(longer.start.end == lanes.start.end && longer.end == lanes.end, "a longer lane grows outwards only");
+    const auto tooLong = bar_islands::gather(centre, 5000.0F, 5000.0F, pad, 10.0F, 14.0F, 1986.0F);
+    expect(tooLong.start.start == 14.0F && tooLong.end.end == 1986.0F, "a lane never leaves the bar");
+    const auto pair = bar_islands::gather(Span{1000.0F, 1000.0F}, 100.0F, 100.0F, pad, 10.0F, 14.0F, 1986.0F);
+    expect(pair.end.start - pair.start.end == (2.0F * pad) + 10.0F, "no centre lane: two cards, one gap");
+  }
+
 } // namespace
 
 int main() {
@@ -311,6 +345,7 @@ int main() {
   checkWorkspaceMarks();
   checkPerimeterStretch();
   checkProgressLine();
+  checkCards();
 
   if (g_failures == 0) {
     std::println("bar_islands: all checks passed");

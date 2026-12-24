@@ -175,6 +175,13 @@ struct BarDeadZoneConfig {
   bool operator==(const BarDeadZoneConfig&) const = default;
 };
 
+// Draw each lane of the bar as a card of its own instead of one band behind all three.
+enum class BarCards : std::uint8_t {
+  Off,
+  Spread,   // the lanes stay at the ends and the middle of the bar
+  Gathered, // the outer lanes sit right next to the centre one, in the middle of the screen
+};
+
 struct BarConfig {
   // Gesture -> action bindings applied to every widget on this bar, overriding widget-type
   // defaults and overridden in turn by `[widget.<name>.actions]`. See widget_action.h.
@@ -203,6 +210,8 @@ struct BarConfig {
   std::int32_t radiusBottomLeft = static_cast<std::int32_t>(Style::radiusXl);
   std::int32_t radiusBottomRight = static_cast<std::int32_t>(Style::radiusXl);
   bool concaveEdgeCorners = true;
+  BarCards cards = BarCards::Off;
+  std::int32_t cardGap = 10; // space between two cards
   // Inset from each end of the bar along its main axis. ConfigService::resolveForOutput turns a percentage
   // into pixels of the output's main axis, so per-output configs always hold pixels.
   LengthSpec marginEnds = LengthSpec::fromPixels(100);
@@ -668,6 +677,12 @@ template <typename T, std::size_t N> constexpr std::string_view enumToKey(const 
   }
   return {};
 }
+
+constexpr EnumOption<BarCards> kBarCards[] = {
+    {BarCards::Off, "off", "settings.options.bar.cards.off"},
+    {BarCards::Spread, "spread", "settings.options.bar.cards.spread"},
+    {BarCards::Gathered, "gathered", "settings.options.bar.cards.gathered"},
+};
 
 constexpr EnumOption<BarAccordionDirection> kBarAccordionDirections[] = {
     {BarAccordionDirection::End, "end", "settings.options.accordion-direction.end"},

@@ -249,6 +249,39 @@ const noctalia::bar::WidgetDefinition<TaskbarWidgetOptions>& taskbarWidgetDefini
                               "settings.widgets.settings.workspace-group-capsule.description"
                           ),
                       }),
+                      field<&Options::workspaceGroupStyle>(
+                          {
+                              .key = "workspace_group_style",
+                              .choices =
+                                  {
+                                      {
+                                          .value = WorkspaceGroupStyle::Outline,
+                                          .configValue = "outline",
+                                          .labelKey = "settings.widgets.options.outline",
+                                      },
+                                      {
+                                          .value = WorkspaceGroupStyle::Tile,
+                                          .configValue = "tile",
+                                          .labelKey = "settings.widgets.options.tile",
+                                      },
+                                  },
+                              .presentation = presentation(
+                                  "taskbar.grouping",
+                                  all({
+                                      {"group_by_workspace", {"true"}},
+                                      {"workspace_group_capsule", {"true"}},
+                                  }),
+                                  true
+                              ),
+                          }
+                      ),
+                      field<&Options::inactiveGroupOpacity>({
+                          .key = "inactive_group_opacity",
+                          .minValue = 0.2,
+                          .maxValue = 1.0,
+                          .step = 0.05,
+                          .presentation = presentation("taskbar.grouping", groupedOnly(), true),
+                      }),
                       field<&Options::showWorkspaceLabel>({
                           .key = "show_workspace_label",
                           .presentation = presentation("taskbar.workspace-labels", groupedOnly(), true),

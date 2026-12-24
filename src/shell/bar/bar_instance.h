@@ -117,6 +117,9 @@ struct BarInstance {
   // The tabs' shapes in surface coordinates: what the compositor is asked to blur.
   std::vector<InputRect> islandBlur;
   std::vector<InputRect> islandBlurSent;
+  // Cards cast a shadow each; the bar's own shadow has the shape of the band and stays hidden.
+  std::array<Box*, 4> islandShadows{};
+  std::optional<ShadowStyle> islandShadowStyle;
   // Spectrum between islands ([shell.frame] island_spectrum): one visualizer per gap between
   // two tabs, rising from the rail while something is playing.
   bool gapSpectrumWanted = false;

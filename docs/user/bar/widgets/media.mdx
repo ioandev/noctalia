@@ -21,6 +21,7 @@ Left-click opens the Media tab in the control center; right-click toggles play/p
 | `hide_album_art`     | bool   | `false`    | Hide the album artwork (horizontal bars). Also hides the fallback icon                                                         |
 | `hide_artist`        | bool   | `false`    | Hide the artist and show only the track title (horizontal bars; ignored when `album_art_only` is enabled)                      |
 | `artist_first`       | bool   | `false`    | Show `Artist - Title` instead of `Title - Artist` (horizontal bars; ignored when `hide_artist` or `album_art_only` is enabled) |
+| `stacked`            | bool   | `false`    | Show the artist on a second line under the title. Artwork may then be as tall as the bar allows.                               |
 | `glyph_position`     | string | `"before"` | Place artwork or the media glyph `"before"` or `"after"` the track text; requires artwork and text mode                        |
 | `peek`               | bool   | `false`    | Reveal track text on hover. Requires artwork and text mode; see [Peek](/noctalia/bar/widgets/#peek)                            |
 | `peek_delay_ms`      | int    | `100`      | Hover time before track text reveals, from `0` to `2000` ms                                                                    |

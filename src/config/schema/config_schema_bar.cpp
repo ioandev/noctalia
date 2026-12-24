@@ -180,6 +180,8 @@ namespace noctalia::config::schema {
         field(&BarConfig::radiusBottomLeft, "radius_bottom_left", kBarRadiusRange),
         field(&BarConfig::radiusBottomRight, "radius_bottom_right", kBarRadiusRange),
         field(&BarConfig::concaveEdgeCorners, "concave_edge_corners"),
+        enumField(&BarConfig::cards, "cards", kBarCards),
+        field(&BarConfig::cardGap, "card_gap", kBarCardGapRange),
         field(&BarConfig::marginEnds, "margin_ends", kBarMarginEndsPercentRange),
         field(&BarConfig::marginEdge, "margin_edge"),
         field(&BarConfig::marginOppositeEdge, "margin_opposite_edge"),

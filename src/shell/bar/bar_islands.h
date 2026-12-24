@@ -21,11 +21,14 @@ namespace bar_islands {
   inline constexpr float kMinGap = 6.0F;
 
   struct Metrics {
-    float rail = 0.0F;   // depth of the frame's rail under the tabs
-    float rise = 0.0F;   // how far a tab stands above the rail
-    float radius = 0.0F; // convex radius of a tab's two free corners
-    float foot = 0.0F;   // concave radius where a tab meets the rail
-    float lead = 0.0F;   // distance a tab keeps from each end of the bar
+    float rail = 0.0F;     // depth of the frame's rail under the tabs
+    float rise = 0.0F;     // how far a tab stands above the rail
+    float radius = 0.0F;   // convex radius of a tab's two free corners
+    float foot = 0.0F;     // concave radius where a tab meets the rail
+    float lead = 0.0F;     // distance a tab keeps from each end of the bar
+    bool floating = false; // cards ([bar.*] cards): free-standing, nothing to grow out of
+    bool gathered = false; // cards sit side by side in the middle of the bar
+    float gap = kMinGap;   // closest two tabs may come before they are drawn as one
 
     bool operator==(const Metrics&) const = default;
   };
@@ -59,6 +62,17 @@ namespace bar_islands {
     return m;
   }
 
+  // Cards: each lane is a rounded box of its own, as deep as the bar.
+  [[nodiscard]] inline Metrics cardMetrics(const BarConfig& bar) noexcept {
+    Metrics m;
+    m.rise = static_cast<float>(std::max(0, bar.thickness));
+    m.radius = std::min(static_cast<float>(std::max(0, bar.radius)), m.rise * 0.5F);
+    m.floating = true;
+    m.gathered = bar.cards == BarCards::Gathered;
+    m.gap = static_cast<float>(std::max(0, bar.cardGap));
+    return m;
+  }
+
   // An extent along the bar.
   struct Span {
     float start = 0.0F;
@@ -85,13 +99,35 @@ namespace bar_islands {
       if (tab.empty()) {
         continue;
       }
-      if (!out.empty() && tab.start - out.back().end < (2.0F * m.foot) + kMinGap) {
+      if (!out.empty() && tab.start - out.back().end < (2.0F * m.foot) + (m.floating ? 0.0F : m.gap)) {
         out.back().end = std::max(out.back().end, tab.end);
         continue;
       }
       out.push_back(tab);
     }
     return out;
+  }
+
+  // Where the content of the two outer lanes goes when the cards are gathered: right next to the
+  // centre lane, leaving room for the padding of both cards and the gap between them. The centre
+  // lane is where the bar put it, so a longer song title or one more tray icon only ever pushes
+  // its own card outwards. A lane that does not fit is cut off at the end of the bar.
+  struct GatheredLanes {
+    Span start;
+    Span end;
+  };
+
+  [[nodiscard]] inline GatheredLanes gather(
+      const Span& centre, float startLength, float endLength, float pad, float gap, float barStart, float barEnd
+  ) noexcept {
+    // With nothing in the centre the two outer cards meet around the middle.
+    const float reach = centre.empty() ? gap * 0.5F + pad : (2.0F * pad) + gap;
+    const float startEdge = std::max(barStart, centre.start - reach);
+    const float endEdge = std::min(barEnd, centre.end + reach);
+    return {
+        .start = {std::max(barStart, startEdge - startLength), startEdge},
+        .end = {endEdge, std::min(barEnd, endEdge + endLength)},
+    };
   }
 
 } // namespace bar_islands

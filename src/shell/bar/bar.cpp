@@ -711,6 +711,7 @@ namespace {
         && a.radiusBottomLeft == b.radiusBottomLeft
         && a.radiusBottomRight == b.radiusBottomRight
         && a.concaveEdgeCorners == b.concaveEdgeCorners
+        && a.cards == b.cards
         && a.marginEnds == b.marginEnds
         && a.marginEdge == b.marginEdge
         && a.shadow == b.shadow
@@ -893,6 +894,10 @@ namespace {
     if (instance.shadow == nullptr) {
       return;
     }
+    if (instance.islandMetrics.has_value() && instance.islandMetrics->floating) {
+      instance.shadow->setVisible(false); // each card has its own, see layoutBarIslands
+      return;
+    }
 
     const auto concave = barConcaveShape(instance.barConfig);
     const float innerSurfaceExtension =
@@ -967,6 +972,8 @@ namespace {
       resolved.contactShadow = false;
       resolved.borderWidth = 0.0F;
       resolved.concaveEdgeCorners = false;
+    } else if (resolved.cards != BarCards::Off) {
+      resolved.concaveEdgeCorners = false; // cards touch nothing they could flare into
     }
     return resolved;
   }
@@ -1007,10 +1014,21 @@ namespace {
   }
 
   std::optional<bar_islands::Metrics> islandMetricsFor(const Config& config, const BarConfig& bar) {
-    if (!bar_islands::active(config, bar)) {
+    if (bar_islands::active(config, bar)) {
+      return bar_islands::metrics(config.shell.frame, bar);
+    }
+    if (bar.cards != BarCards::Off) {
+      return bar_islands::cardMetrics(bar);
+    }
+    return std::nullopt;
+  }
+
+  // The shadow each card casts, or nothing when shadows are off.
+  std::optional<ShadowStyle> islandShadowFor(const Config& config, const BarConfig& bar) {
+    if (bar.cards == BarCards::Off || !surface_shadow::enabled(bar.shadow, config.shell.shadow)) {
       return std::nullopt;
     }
-    return bar_islands::metrics(config.shell.frame, bar);
+    return config.shell.shadow;
   }
 
   // True while the spectrum between the islands has something to animate.
@@ -1078,6 +1096,11 @@ namespace {
           island->setVisible(false);
         }
       }
+      for (Box* shadow : instance.islandShadows) {
+        if (shadow != nullptr) {
+          shadow->setVisible(false);
+        }
+      }
       for (AudioVisualizer* spectrum : instance.gapSpectrum) {
         if (spectrum != nullptr) {
           spectrum->setVisible(false);
@@ -1134,26 +1157,31 @@ namespace {
     const auto tabs = bar_islands::tabs(std::move(wanted), m, isVertical ? areaH : areaW);
 
     const std::string_view position = instance.barConfig.position;
-    const auto corners = attached_panel::cornerShapes(position);
+    const auto corners = m.floating ? CornerShapes{} : attached_panel::cornerShapes(position);
     const auto inset = attached_panel::logicalInset(position, m.foot);
     const auto pick = [&m](CornerShape shape) { return shape == CornerShape::Concave ? m.foot : m.radius; };
     const RoundedRectStyle style{
         .fill = colorForRole(ColorRole::Surface, std::clamp(instance.barConfig.backgroundOpacity, 0.0F, 1.0F)),
+        .border = m.floating ? resolveColorSpec(instance.barConfig.border) : clearColor(),
         .fillMode = FillMode::Solid,
         .corners = corners,
         .logicalInset = inset,
         .radius = Radii{pick(corners.tl), pick(corners.tr), pick(corners.br), pick(corners.bl)},
         .softness = 0.0F,
-        .borderWidth = 0.0F,
+        .borderWidth = m.floating ? instance.barConfig.borderWidth : 0.0F,
     };
 
     for (std::size_t i = 0; i < instance.islands.size(); ++i) {
       Box* island = instance.islands[i];
+      Box* shadow = instance.islandShadows[i];
       if (island == nullptr) {
         continue;
       }
       if (i >= tabs.size()) {
         island->setVisible(false);
+        if (shadow != nullptr) {
+          shadow->setVisible(false);
+        }
         continue;
       }
       // The body is the tab without its feet; it stops where the rail begins.
@@ -1173,6 +1201,21 @@ namespace {
       island->setPosition(bodyX - inset.left, bodyY - inset.top);
       island->setSize(bodyW + inset.left + inset.right, bodyH + inset.top + inset.bottom);
       island->setVisible(true);
+      if (shadow != nullptr) {
+        const bool cast = m.floating && instance.islandShadowStyle.has_value();
+        shadow->setVisible(cast);
+        if (cast) {
+          const ShadowStyle& shadowConfig = *instance.islandShadowStyle;
+          const auto offset = shadowDirectionOffset(shadowConfig.direction);
+          shadow->setStyle(
+              surface_shadow::style(
+                  shadowConfig, style.fill.a, surface_shadow::Shape{.corners = corners, .radius = style.radius}
+              )
+          );
+          shadow->setPosition(bodyX + static_cast<float>(offset.x), bodyY + static_cast<float>(offset.y));
+          shadow->setSize(bodyW, bodyH);
+        }
+      }
 
       const auto strips = Surface::tessellateShape(
           static_cast<int>(std::lround(rootX + bodyX)), static_cast<int>(std::lround(rootY + bodyY)),
@@ -1502,7 +1545,20 @@ namespace {
     const float centerSlotEnd = ceilToBufferPixel(centerSlotStart + centerSlotMain, pixelScale);
     float startSlotMain;
     float endSlotMain;
-    if (!instance.centerWidgets.empty()) {
+    if (islands && instance.islandMetrics->gathered) {
+      const auto natural = [&](const Flex* section) {
+        return ceilToBufferPixel(isVertical ? section->height() : section->width(), pixelScale);
+      };
+      const auto lanes = bar_islands::gather(
+          bar_islands::Span{centerSlotStart, centerSlotEnd}, natural(instance.startSection),
+          natural(instance.endSection), padding, instance.islandMetrics->gap, contentMainStart, contentMainEnd
+      );
+      startSlotMain = std::max(0.0F, lanes.start.end - lanes.start.start);
+      endSlotMain = std::max(0.0F, lanes.end.end - lanes.end.start);
+      configureSlot(instance.startSlot, lanes.start.start, startSlotMain);
+      configureSlot(instance.centerSlot, centerSlotStart, centerSlotMain);
+      configureSlot(instance.endSlot, lanes.end.start, endSlotMain);
+    } else if (!instance.centerWidgets.empty()) {
       startSlotMain = std::max(0.0F, centerSlotStart - contentMainStart);
       endSlotMain = std::max(0.0F, contentMainEnd - centerSlotEnd);
       configureSlot(instance.startSlot, contentMainStart, startSlotMain);
@@ -2820,6 +2876,7 @@ void Bar::createInstance(const WaylandOutput& output, std::size_t barIndex, cons
   instance->outputLogicalHeight = output.effectiveLogicalHeight();
   instance->barConfig = barConfig;
   instance->islandMetrics = islandMetricsFor(m_config->config(), barConfig);
+  instance->islandShadowStyle = islandShadowFor(m_config->config(), barConfig);
   syncGapSpectrum(*instance, m_config->config(), m_audioSpectrum);
   instance->barIndex = barIndex;
 
@@ -3534,6 +3591,7 @@ void Bar::rebuildInstanceContents(BarInstance& instance, const BarConfig& newCon
 
   instance.barConfig = newConfig;
   instance.islandMetrics = islandMetricsFor(m_config->config(), newConfig);
+  instance.islandShadowStyle = islandShadowFor(m_config->config(), newConfig);
   syncGapSpectrum(instance, m_config->config(), m_audioSpectrum);
 
   // Detach old widget root nodes from their sections and destroy the widgets.
@@ -3632,11 +3690,12 @@ void Bar::applyBackgroundPalette(BarInstance& instance) {
   const bool islands = instance.islandMetrics.has_value();
   style.fill = colorForRole(ColorRole::Surface, islands ? 0.0F : instance.barConfig.backgroundOpacity);
   style.border = resolveColorSpec(instance.barConfig.border);
-  style.borderWidth = instance.barConfig.borderWidth;
+  style.borderWidth = islands ? 0.0F : instance.barConfig.borderWidth;
   instance.bg->setStyle(style);
   for (Box* island : instance.islands) {
     if (island != nullptr) {
       auto tabStyle = island->style();
+      tabStyle.border = resolveColorSpec(instance.barConfig.border);
       tabStyle.fill = colorForRole(ColorRole::Surface, std::clamp(instance.barConfig.backgroundOpacity, 0.0F, 1.0F));
       island->setStyle(tabStyle);
     }
@@ -3878,6 +3937,19 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
 
     // Bar background
     instance.bg = static_cast<Box*>(instance.slideRoot->addChild(ui::box()));
+    // Shadows of the cards; the shader draws only outside the shape, so they never tint a card.
+    for (Box*& shadow : instance.islandShadows) {
+      shadow = static_cast<Box*>(instance.slideRoot->addChild(
+          ui::box({
+              .configure = [](Box& box) {
+                box.setHitTestVisible(false);
+                box.setParticipatesInLayout(false);
+                box.setZIndex(-1);
+                box.setVisible(false);
+              },
+          })
+      ));
+    }
     // Tabs for bar islands, above the background and below everything else; hidden until laid out.
     for (Box*& island : instance.islands) {
       island = static_cast<Box*>(instance.slideRoot->addChild(
@@ -4018,7 +4090,7 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
         .logicalInset = concave.logicalInset,
         .radius = concave.radii,
         .softness = 0.0F,
-        .borderWidth = instance.barConfig.borderWidth,
+        .borderWidth = instance.islandMetrics.has_value() ? 0.0F : instance.barConfig.borderWidth,
     };
     instance.bg->setStyle(bgStyle);
     // (barAreaX/Y/W/H) is the body; the shader expands outward by logicalInset into

@@ -33,7 +33,7 @@ MediaWidget::MediaWidget(MprisService* mpris, HttpClient* httpClient, wl_output*
       m_hideWhenIdle(options.hideWhenIdle), m_rotateAlbumArt(options.rotateAlbumArt),
       m_circularAlbumArt(options.circularAlbumArt), m_albumArtOnly(options.albumArtOnly),
       m_hideAlbumArt(options.hideAlbumArt), m_hideArtist(options.hideArtist), m_artistFirst(options.artistFirst),
-      m_showProgress(options.showProgress), m_glyphPosition(options.glyphPosition) {
+      m_showProgress(options.showProgress), m_stacked(options.stacked), m_glyphPosition(options.glyphPosition) {
   setPeek(options.peek && !options.albumArtOnly && !options.hideAlbumArt, options.peekDelayMs);
 }
 
@@ -97,6 +97,19 @@ void MediaWidget::create() {
   );
 
   area->addChild(
+      ui::label({
+          .out = &m_artistLabel,
+          .fontSize = std::round(Style::fontSizeBody * 0.82F * fontScale()),
+          .fontWeight = FontWeight::Normal,
+          .fontFamily = labelFontFamily(),
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .maxWidth = m_maxWidth * m_contentScale,
+          .maxLines = 1,
+          .visible = false,
+      })
+  );
+
+  area->addChild(
       ui::glyph({
           .out = &m_emptyGlyph,
           .glyph = "music-off",
@@ -146,7 +159,8 @@ void MediaWidget::doLayout(Renderer& renderer, float containerWidth, float conta
   float artSize = 0.0F;
   if (showArtSlot) {
     const float requestedArtSize = m_artSize * m_contentScale;
-    artSize = artOnly ? requestedArtSize : std::min(requestedArtSize, m_label->height());
+    const float artLimit = m_stacked ? containerHeight : m_label->height();
+    artSize = artOnly ? requestedArtSize : std::min(requestedArtSize, artLimit);
     m_art->setVisible(true);
     m_art->setSize(artSize, artSize);
     m_art->setRadius(albumArtRadius(artSize));
@@ -163,12 +177,21 @@ void MediaWidget::doLayout(Renderer& renderer, float containerWidth, float conta
   applyTitleScrollMode(showLabel);
 
   const float leadingWidth = showArtSlot ? artSize : (showEmptyGlyph ? m_emptyGlyph->width() : 0.0F);
-  const float spacing = showLabel && leadingWidth > 0.0F ? Style::spaceXs : 0.0F;
+  const float spacing =
+      showLabel && leadingWidth > 0.0F ? (m_stacked ? Style::spaceSm * m_contentScale : Style::spaceXs) : 0.0F;
   const float labelMaxWidth = showLabel ? std::max(0.0F, maxLength - leadingWidth - spacing) : 0.0F;
   m_label->setMaxWidth(labelMaxWidth);
   m_label->measure(renderer);
+  const bool showArtist = m_stacked && showLabel && !m_artistLabel->text().empty();
+  m_artistLabel->setVisible(showArtist);
+  if (showArtist) {
+    m_artistLabel->setMaxWidth(labelMaxWidth);
+    m_artistLabel->measure(renderer);
+  }
 
-  float contentHeight = showLabel ? m_label->height() : 0.0F;
+  const float textHeight = m_label->height() + (showArtist ? m_artistLabel->height() : 0.0F);
+  const float textWidth = std::max(m_label->width(), showArtist ? m_artistLabel->width() : 0.0F);
+  float contentHeight = showLabel ? textHeight : 0.0F;
   if (showArtSlot) {
     contentHeight = std::max(contentHeight, artSize);
   }
@@ -189,13 +212,16 @@ void MediaWidget::doLayout(Renderer& renderer, float containerWidth, float conta
       rootNode->setSize(0.0F, 0.0F);
     }
   } else {
-    const float contentWidth = leadingWidth + spacing + (showLabel ? m_label->width() : 0.0F);
+    const float contentWidth = leadingWidth + spacing + (showLabel ? textWidth : 0.0F);
     rootNode->setSize(std::clamp(contentWidth, minLength, maxLength), contentHeight);
     const bool glyphAfter = m_glyphPosition == GlyphPosition::After;
     const float glyphX = glyphAfter ? rootNode->width() - leadingWidth : 0.0F;
     m_art->setPosition(glyphX, std::round((contentHeight - artSize) * 0.5F));
     m_emptyGlyph->setPosition(glyphX, std::round((contentHeight - m_emptyGlyph->height()) * 0.5F));
-    m_label->setPosition(glyphAfter ? 0.0F : leadingWidth + spacing, (contentHeight - m_label->height()) * 0.5F);
+    const float textX = glyphAfter ? 0.0F : leadingWidth + spacing;
+    const float textY = (contentHeight - textHeight) * 0.5F;
+    m_label->setPosition(textX, textY);
+    m_artistLabel->setPosition(textX, textY + m_label->height());
   }
   const float peekOffset =
       applyPeek(rootNode->width(), artOnly ? rootNode->width() : leadingWidth, m_glyphPosition, false);
@@ -203,6 +229,7 @@ void MediaWidget::doLayout(Renderer& renderer, float containerWidth, float conta
     m_art->setPosition(m_art->x() + peekOffset, m_art->y());
     m_emptyGlyph->setPosition(m_emptyGlyph->x() + peekOffset, m_emptyGlyph->y());
     m_label->setPosition(m_label->x() + peekOffset, m_label->y());
+    m_artistLabel->setPosition(m_artistLabel->x() + peekOffset, m_artistLabel->y());
   }
   m_progressBar->setVisible(showProgressFill);
   if (showProgressFill) {
@@ -371,7 +398,11 @@ void MediaWidget::syncState(Renderer& renderer, const std::optional<MprisPlayerI
   m_lastPlaybackStatus = playbackStatus;
 
   if (textChanged) {
-    m_label->setText(m_lastText);
+    // Stacked, the two parts get a line each; a track without both keeps the one-line text.
+    const std::string artists = active.has_value() && !m_hideArtist ? joinArtists(active->artists) : std::string();
+    const bool twoLines = m_stacked && active.has_value() && !active->title.empty() && !artists.empty();
+    m_label->setText(twoLines ? active->title : m_lastText);
+    m_artistLabel->setText(twoLines ? artists : std::string());
   }
   m_label->setColor(
       m_lastPlaybackStatus == "Playing" ? widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface))
