@@ -146,6 +146,18 @@ const noctalia::bar::WidgetDefinition<TaskbarWidgetOptions>& taskbarWidgetDefini
                               ),
                           }
                       ),
+                      field<&Options::onlyWindows>({
+                          .key = "only_windows",
+                          .presentation = presentation("taskbar.windows", std::nullopt, true),
+                      }),
+                      field<&Options::excludeWindows>({
+                          .key = "exclude_windows",
+                          .presentation = presentation("taskbar.windows", std::nullopt, true),
+                      }),
+                      field<&Options::titlePattern>({
+                          .key = "title_pattern",
+                          .presentation = presentation("taskbar.windows", matches("show_window_title", {"true"}), true),
+                      }),
                       field<&Options::showRunning>({
                           .key = "show_running",
                           .presentation = presentation("taskbar.windows", matches("group_by_workspace", {"false"})),

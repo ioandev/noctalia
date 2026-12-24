@@ -113,12 +113,12 @@ struct BarInstance {
   // Bar islands ([shell.frame] bar_islands): set while this bar is drawn as tabs on the frame's
   // rail. `bg` then paints nothing and the tabs stand in for it.
   std::optional<bar_islands::Metrics> islandMetrics;
-  std::array<Box*, 4> islands{}; // three sections and an attached panel
+  std::array<Box*, 8> islands{}; // three sections, their card breaks and an attached panel
   // The tabs' shapes in surface coordinates: what the compositor is asked to blur.
   std::vector<InputRect> islandBlur;
   std::vector<InputRect> islandBlurSent;
   // Cards cast a shadow each; the bar's own shadow has the shape of the band and stays hidden.
-  std::array<Box*, 4> islandShadows{};
+  std::array<Box*, 8> islandShadows{};
   std::optional<ShadowStyle> islandShadowStyle;
   // Spectrum between islands ([shell.frame] island_spectrum): one visualizer per gap between
   // two tabs, rising from the rail while something is playing.

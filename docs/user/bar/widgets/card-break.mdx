@@ -1,0 +1,14 @@
+---
+title: card_break
+description: Starts a new card in a lane of a bar drawn as cards.
+sidebar:
+  order: 6
+---
+
+With [`cards`](/noctalia/bar/#look) on, everything after a `card_break` in the same lane stands on a card of its own. The break closes when there is nothing to show on one side of it. Without cards it does nothing.
+
+```toml
+[bar.default]
+cards = "gathered"
+start = ["launcher", "card_break", "media"]
+```

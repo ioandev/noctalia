@@ -31,6 +31,8 @@
 #include "scripting/plugin_registry.h"
 #include "shell/bar/widgets/bar_size_widget.h"
 #include "shell/bar/widgets/bar_size_widget_definition.h"
+#include "shell/bar/widgets/card_break_widget.h"
+#include "shell/bar/widgets/card_break_widget_definition.h"
 #include "shell/bar/widgets/idle_inhibitor_widget.h"
 #include "shell/bar/widgets/keyboard_layout_widget.h"
 #include "shell/bar/widgets/keyboard_layout_widget_definition.h"
@@ -166,6 +168,9 @@ std::unique_ptr<Widget> WidgetFactory::create(
                 context.contentScale, f.m_configService, context.barName,
                 barSizeWidgetDefinition().resolve(context.config, context.settingContext)
             );
+          }},
+      {"card_break", [](const WidgetFactory&, const BuiltinWidgetContext& context) {
+            return createWidget<CardBreakWidget>(context.contentScale);
           }},
       {"battery", [](const WidgetFactory& f, const BuiltinWidgetContext& context) {
             return createWidget<BatteryWidget>(

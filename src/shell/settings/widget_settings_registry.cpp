@@ -13,6 +13,7 @@
 #include "shell/bar/widgets/bluetooth_widget_definition.h"
 #include "shell/bar/widgets/brightness_widget_definition.h"
 #include "shell/bar/widgets/caffeine_widget_definition.h"
+#include "shell/bar/widgets/card_break_widget_definition.h"
 #include "shell/bar/widgets/clipboard_widget_definition.h"
 #include "shell/bar/widgets/clock_widget_definition.h"
 #include "shell/bar/widgets/color_picker_widget_definition.h"
@@ -142,6 +143,7 @@ namespace settings {
         projectWidgetDefinition<activeWindowWidgetDefinition>(),
         projectWidgetDefinition<audioVisualizerWidgetDefinition>(),
         projectWidgetDefinition<barSizeWidgetDefinition>(),
+        projectWidgetDefinition<cardBreakWidgetDefinition>(),
         projectWidgetDefinition<batteryWidgetDefinition>(),
         projectWidgetDefinition<bluetoothWidgetDefinition>(),
         projectWidgetDefinition<brightnessWidgetDefinition>(),
@@ -234,6 +236,7 @@ namespace settings {
         {.type = "active_window", .labelKey = "settings.widgets.types.active-window", .glyph = "app-window"},
         {.type = "audio_visualizer", .labelKey = "settings.widgets.types.audio-visualizer", .glyph = "wave-sine"},
         {.type = "bar_size", .labelKey = "settings.widgets.types.bar-size", .glyph = "arrows-horizontal"},
+        {.type = "card_break", .labelKey = "settings.widgets.types.card-break", .glyph = "arrows-horizontal"},
         {.type = "battery", .labelKey = "settings.widgets.types.battery", .glyph = "battery-4"},
         {.type = "bluetooth", .labelKey = "settings.widgets.types.bluetooth", .glyph = "bluetooth"},
         {.type = "brightness", .labelKey = "settings.widgets.types.brightness", .glyph = "brightness-high"},

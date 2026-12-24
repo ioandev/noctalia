@@ -4866,6 +4866,10 @@
           "description": "Allow mouse wheel and trackpad scroll actions on this widget",
           "label": "Enable Scroll"
         },
+        "exclude-windows": {
+          "description": "Never show these apps here. Same form as Only These Windows",
+          "label": "Leave Out Windows"
+        },
         "expand": {
           "description": "Grow into an equal share of the start or end lane's free space; elsewhere the spacer keeps its length",
           "label": "Expand"
@@ -5149,6 +5153,10 @@
           "description": "Hide windows on inactive workspaces",
           "label": "Only Active Workspace"
         },
+        "only-windows": {
+          "description": "Show only these apps. Use an app ID, or app-id~text for windows whose title contains the text; the taskbar hides while none is open",
+          "label": "Only These Windows"
+        },
         "path": {
           "description": "Path used by disk statistics",
           "label": "Path"
@@ -5333,6 +5341,10 @@
           "description": "Timezone identifier (e.g. Europe/Berlin) to use for this clock; leave empty to use system local time",
           "label": "Timezone"
         },
+        "title-pattern": {
+          "description": "Regular expression whose first group is shown as the title, for example ^(.*) - Editor$",
+          "label": "Title Pattern"
+        },
         "title-scroll": {
           "description": "When the widget title should scroll",
           "label": "Title Scroll"
@@ -5423,6 +5435,7 @@
         "bluetooth": "Bluetooth",
         "brightness": "Brightness",
         "caffeine": "Caffeine",
+        "card-break": "Card Break",
         "clipboard": "Clipboard",
         "clock": "Clock",
         "color-picker": "Color Picker",

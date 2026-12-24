@@ -246,6 +246,13 @@ TaskbarWidget::TaskbarWidget(
       m_taskbarMaxWidth(static_cast<float>(m_configOptions.taskbarMaxWidth)),
       m_barPosition(std::move(context.barPosition)), m_barName(std::move(context.barName)),
       m_widgetName(std::move(context.widgetName)) {
+  if (!m_configOptions.titlePattern.empty()) {
+    try {
+      m_titlePattern.emplace(m_configOptions.titlePattern, std::regex::ECMAScript | std::regex::optimize);
+    } catch (const std::regex_error&) {
+      m_titlePattern.reset(); // not a valid expression: titles are shown as they are
+    }
+  }
   syncWorkspaceGroupingCapability();
   buildDesktopIconIndex();
 }
@@ -867,6 +874,11 @@ void TaskbarWidget::doLayout(Renderer& renderer, float containerWidth, float con
   if (Node* container = root(); container != nullptr && container != m_root) {
     container->setFrameSize(m_root->width(), m_root->height());
   }
+  if (!m_configOptions.onlyWindows.empty() && root() != nullptr) {
+    // A taskbar for certain windows is not there at all while none of them is open.
+    root()->setVisible(!m_tasks.empty());
+    root()->setParticipatesInLayout(!m_tasks.empty());
+  }
   placeActiveTile();
 }
 
@@ -1110,7 +1122,14 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
     }
     const std::size_t windowCount = cycleCandidates.empty() ? task.instanceCount : cycleCandidates.size();
     auto area = ui::inputArea({});
-    area->setFrameSize(tileWidthWithTitle, tileSize);
+    // With a title pattern the titles are short names: give each tile only the width of its own.
+    float tileWidth = tileWidthWithTitle;
+    if (showWindowTitle && m_titlePattern.has_value()) {
+      const auto text = renderer.measureText(tileTitle(task), Style::fontSizeCaption * fontScale(), labelFont);
+      const float textWidth = std::ceil(text.right - text.left) + (2.0F * m_contentScale);
+      tileWidth = tileSize + windowTitleGap + std::min(windowTitleWidth, textWidth);
+    }
+    area->setFrameSize(tileWidth, tileSize);
     float tileOpacity = task.active ? m_activeOpacity : m_inactiveOpacity;
     // Pinned-but-not-running tiles are launchers, dim them so they don't read as open apps.
     if (task.pinned && !task.running) {
@@ -1287,7 +1306,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
             .align = FlexAlign::Center,
             .justify = showWindowTitle ? FlexJustify::Start : FlexJustify::Center,
             .gap = showWindowTitle ? windowTitleGap : tilePadding,
-            .width = tileWidthWithTitle,
+            .width = tileWidth,
             .height = tileSize,
         }
     );
@@ -1390,7 +1409,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
     Label* titleLabelPtr = nullptr;
     if (showWindowTitle) {
       auto label = ui::label({
-          .text = displayTitle(task),
+          .text = tileTitle(task),
           .fontSize = Style::fontSizeCaption * fontScale(),
           .fontWeight = fontWeight,
           .fontFamily = fontFamily,
@@ -1438,7 +1457,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         auto indicator = ui::box({
             .fill = m_activeIndicatorColor,
             .radius = lineThickness * 0.5F,
-            .width = tileWidthWithTitle - tilePadding * 2,
+            .width = tileWidth - tilePadding * 2,
             .height = lineThickness,
         });
         indicatorPtr = indicator.get();
@@ -1494,7 +1513,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         .activeIndicator = indicatorPtr,
         .minimizeIndicator = minimizeIndicatorPtr,
     });
-    attachHover(*area, tileWidthWithTitle, tileSize);
+    attachHover(*area, tileWidth, tileSize);
     return area;
   };
 
@@ -3105,6 +3124,7 @@ void TaskbarWidget::updateModels() {
     applyPinnedMerge(nextTasks);
     dropUnpinnedTasks(nextTasks, m_configOptions.showRunning);
   }
+  std::erase_if(nextTasks, [this](const TaskModel& task) { return !showsWindow(task); });
 
   const ModelComparison comparison =
       compareModels(m_groupByWorkspace, m_tasks, m_workspaces, nextTasks, nextWorkspaces);
@@ -3112,6 +3132,10 @@ void TaskbarWidget::updateModels() {
     m_tasks = std::move(nextTasks);
     m_workspaces = std::move(nextWorkspaces);
     if (comparison.titlesChanged || comparison.activesChanged || comparison.minimizeStatesChanged) {
+      if (comparison.titlesChanged && m_titlePattern.has_value() && root() != nullptr) {
+        m_rebuildPending = true; // tiles are as wide as their titles
+        root()->markLayoutDirty();
+      }
       bool textChanged = false;
       for (const TaskTile& tile : m_taskTiles) {
         if (tile.taskIndex >= m_tasks.size()) {
@@ -3119,7 +3143,7 @@ void TaskbarWidget::updateModels() {
         }
         const TaskModel& task = m_tasks[tile.taskIndex];
         if (comparison.titlesChanged) {
-          if (tile.titleLabel != nullptr && tile.titleLabel->setText(displayTitle(task))) {
+          if (tile.titleLabel != nullptr && tile.titleLabel->setText(tileTitle(task))) {
             textChanged = true;
           }
         }
@@ -3510,6 +3534,30 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
           .placement = placement,
       }
   );
+}
+
+std::string TaskbarWidget::tileTitle(const TaskModel& task) const {
+  const std::string& title = displayTitle(task);
+  std::smatch match;
+  if (m_titlePattern.has_value()
+      && std::regex_search(title, match, *m_titlePattern)
+      && match.size() > 1
+      && match[1].length() > 0) {
+    return match[1].str();
+  }
+  return title;
+}
+
+bool TaskbarWidget::showsWindow(const TaskModel& task) const {
+  const auto listed = [&task](const std::vector<std::string>& entries) {
+    return std::ranges::any_of(entries, [&task](const std::string& entry) {
+      const std::size_t split = entry.find('~');
+      return StringUtils::toLower(entry.substr(0, split)) == StringUtils::toLower(task.appId)
+          && (split == std::string::npos || task.title.contains(entry.substr(split + 1)));
+    });
+  };
+  return (m_configOptions.onlyWindows.empty() || listed(m_configOptions.onlyWindows))
+      && !listed(m_configOptions.excludeWindows);
 }
 
 const std::string& TaskbarWidget::displayTitle(const TaskModel& task) noexcept {

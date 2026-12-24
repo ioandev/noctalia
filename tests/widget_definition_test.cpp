@@ -9,6 +9,7 @@
 #include "shell/bar/widgets/bluetooth_widget_definition.h"
 #include "shell/bar/widgets/brightness_widget_definition.h"
 #include "shell/bar/widgets/caffeine_widget_definition.h"
+#include "shell/bar/widgets/card_break_widget_definition.h"
 #include "shell/bar/widgets/clipboard_widget_definition.h"
 #include "shell/bar/widgets/clock_widget_definition.h"
 #include "shell/bar/widgets/color_picker_widget_definition.h"
@@ -153,6 +154,7 @@ int main() {
   checkDefinition("session", sessionWidgetDefinition);
   checkDefinition("settings", settingsWidgetDefinition);
   checkDefinition("spacer", spacerWidgetDefinition);
+  checkDefinition<true>("card_break", cardBreakWidgetDefinition); // it has no settings
   checkDefinition("bar_size", barSizeWidgetDefinition);
   checkDefinition("sysmon", sysmonWidgetDefinition, SysmonWidgetDefinitionContext{});
 

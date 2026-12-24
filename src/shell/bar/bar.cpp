@@ -20,6 +20,7 @@
 #include "shell/bar/bar_reserved_zone.h"
 #include "shell/bar/widget.h"
 #include "shell/bar/widget_gesture_defaults.h"
+#include "shell/bar/widgets/card_break_widget.h"
 #include "shell/bar/widgets/plugin_widget.h"
 #include "shell/bar/widgets/taskbar_widget.h"
 #include "shell/bar/widgets/tray_widget.h"
@@ -1085,6 +1086,39 @@ namespace {
     }
   }
 
+  // Opens each card break that has something to show on both sides: room for the padding of the
+  // two cards and the gap between them. Any other break takes no room at all.
+  void syncCardBreaks(BarInstance& instance, float padding, bool isVertical) {
+    const bool cards = instance.islandMetrics.has_value() && instance.islandMetrics->floating;
+    const float length = cards ? (2.0F * padding) + std::max(1.0F, instance.islandMetrics->gap) : 0.0F;
+    const auto shows = [isVertical](const std::unique_ptr<Widget>& widget) {
+      const Node* node = widget != nullptr ? widget->root() : nullptr;
+      return node != nullptr
+          && node->visible()
+          && node->participatesInLayout()
+          && (isVertical ? node->height() : node->width()) > 0.0F;
+    };
+    for (auto* widgets : {&instance.startWidgets, &instance.centerWidgets, &instance.endWidgets}) {
+      CardBreakWidget* pending = nullptr; // a break with content before it, waiting for some after it
+      bool content = false;
+      for (const auto& widget : *widgets) {
+        if (auto* cut = dynamic_cast<CardBreakWidget*>(widget.get()); cut != nullptr) {
+          cut->setBreak(0.0F, isVertical);
+          if (content) {
+            pending = cut;
+            content = false;
+          }
+        } else if (shows(widget)) {
+          if (pending != nullptr) {
+            pending->setBreak(length, isVertical);
+            pending = nullptr;
+          }
+          content = true;
+        }
+      }
+    }
+  }
+
   // Bar islands: one tab per section, under the content and standing on the frame's rail.
   // The shape is the one an attached panel has, a body with two round shoulders and two
   // concave feet, so the renderer and the blur tessellation already know it.
@@ -1138,11 +1172,27 @@ namespace {
       const float start = isVertical ? y - clipY : x - clipX;
       return bar_islands::Span{start, start + (isVertical ? section->height() : section->width())};
     };
-    std::vector<bar_islands::Span> wanted{
-        sectionSpan(instance.startSection).grown(padding),
-        sectionSpan(instance.centerSection).grown(padding),
-        sectionSpan(instance.endSection).grown(padding),
+    std::vector<bar_islands::Span> wanted;
+    const auto addLane = [&](const Flex* section, const std::vector<std::unique_ptr<Widget>>& widgets) {
+      bar_islands::Span rest = sectionSpan(section);
+      for (const auto& widget : widgets) {
+        const auto* cut = dynamic_cast<const CardBreakWidget*>(widget.get());
+        if (cut == nullptr || !cut->breaks() || cut->outerNode() == nullptr) {
+          continue;
+        }
+        float x = 0.0F;
+        float y = 0.0F;
+        Node::absolutePosition(cut->outerNode(), x, y);
+        const float start = isVertical ? y - clipY : x - clipX;
+        const float length = isVertical ? cut->outerNode()->height() : cut->outerNode()->width();
+        wanted.push_back(bar_islands::Span{rest.start, start}.grown(padding));
+        rest.start = start + length;
+      }
+      wanted.push_back(rest.grown(padding));
     };
+    addLane(instance.startSection, instance.startWidgets);
+    addLane(instance.centerSection, instance.centerWidgets);
+    addLane(instance.endSection, instance.endWidgets);
     // An attached panel stands on the bar and flares into it with two concave feet. Give it a
     // tab as wide as itself and its feet, or the part of it that overhangs a section's tab
     // would end in mid-air over the desktop.
@@ -1272,6 +1322,7 @@ namespace {
     layoutWidgets(instance.startWidgets);
     layoutWidgets(instance.centerWidgets);
     layoutWidgets(instance.endWidgets);
+    syncCardBreaks(instance, padding, isVertical);
 
     auto finalizeCapsules = [isVertical, capsuleCross, widgetHoverPadding = instance.barConfig.widgetCapsulePadding,
                              &renderer](std::vector<BarCapsuleRun>& runs) {

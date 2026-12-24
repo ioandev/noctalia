@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -91,6 +92,12 @@ struct TaskbarWidgetOptions {
   bool showWindowTitle = false;
   int windowTitleMaxWidth = 100;
   int taskbarMaxWidth = 8192;
+  // Which windows this taskbar shows. An entry is an app id, or `app id~text` for only those of
+  // its windows whose title contains the text.
+  std::vector<std::string> onlyWindows;
+  std::vector<std::string> excludeWindows;
+  // Regular expression; the shown title is its first group. Titles then take only the room they need.
+  std::string titlePattern;
 };
 
 struct TaskbarWidgetContext {
@@ -216,6 +223,9 @@ private:
   void updateModels();
   void syncWorkspaceGroupingCapability();
   static const std::string& displayTitle(const TaskModel& task) noexcept;
+  // The title as drawn on a tile: displayTitle() after `title_pattern`.
+  [[nodiscard]] std::string tileTitle(const TaskModel& task) const;
+  [[nodiscard]] bool showsWindow(const TaskModel& task) const;
   static std::string workspaceLabel(const Workspace& workspace, std::size_t index);
   static std::string workspaceGroupLabel(
       const Workspace& workspace, std::size_t index, std::string_view displayKey, TaskbarLabelSource source
@@ -309,6 +319,7 @@ private:
   ColorSpec m_emptyColor = colorSpecFromRole(ColorRole::Secondary);
   ColorSpec m_urgentColor = colorSpecFromRole(ColorRole::Error);
   bool m_showWindowTitle = false;
+  std::optional<std::regex> m_titlePattern;
   float m_windowTitleMaxWidth = 100.0;
   float m_taskbarMaxWidth = 8192.0;
   std::string m_barPosition;
