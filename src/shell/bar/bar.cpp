@@ -10,6 +10,7 @@
 #include "idle/idle_inhibitor.h"
 #include "ipc/ipc_arg_parse.h"
 #include "ipc/ipc_service.h"
+#include "pipewire/pipewire_spectrum.h"
 #include "render/core/render_math.h"
 #include "render/render_context.h"
 #include "render/scene/input_area.h"
@@ -26,6 +27,7 @@
 #include "shell/smart_auto_hide.h"
 #include "shell/tooltip/tooltip_manager.h"
 #include "shell/tooltip/tooltip_placement.h"
+#include "shell/visuals/audio_visualizer.h"
 #include "shell/wayland/layer_shell.h"
 #include "ui/builders.h"
 #include "ui/palette.h"
@@ -969,11 +971,100 @@ namespace {
     return resolved;
   }
 
+  // Spectrum between islands: bands per gap, and how far a gap's spectrum keeps from the feet
+  // of the tabs on either side of it.
+  constexpr int kGapSpectrumBands = 48;
+  constexpr float kGapSpectrumMargin = 10.0F;
+  constexpr float kGapSpectrumMinWidth = 64.0F;
+
+  // Subscribes the instance to the audio spectrum while it draws one between its islands, and
+  // lets go of it otherwise. Only a bottom bar: the bands rise from the rail.
+  void syncGapSpectrum(BarInstance& instance, const Config& config, PipeWireSpectrum* spectrum) {
+    SpectrumTap& tap = instance.spectrumTap;
+    instance.gapSpectrumWanted = instance.islandMetrics.has_value()
+        && config.shell.frame.islandSpectrum
+        && spectrum != nullptr
+        && instance.barConfig.position == "bottom";
+    if (!instance.gapSpectrumWanted) {
+      if (tap.spectrum != nullptr && tap.listener != 0) {
+        tap.spectrum->removeChangeListener(tap.listener);
+      }
+      tap.spectrum = nullptr;
+      tap.listener = 0;
+      return;
+    }
+    if (tap.listener != 0) {
+      return;
+    }
+    tap.spectrum = spectrum;
+    BarInstance* const inst = &instance; // instances live on the heap and outlive their tap
+    tap.listener = spectrum->addChangeListener(kGapSpectrumBands, [inst] {
+      inst->gapSpectrumPending = true;
+      if (inst->surface != nullptr) {
+        inst->surface->requestFrameTick();
+      }
+    });
+  }
+
   std::optional<bar_islands::Metrics> islandMetricsFor(const Config& config, const BarConfig& bar) {
     if (!bar_islands::active(config, bar)) {
       return std::nullopt;
     }
     return bar_islands::metrics(config.shell.frame, bar);
+  }
+
+  // True while the spectrum between the islands has something to animate.
+  bool gapSpectrumNeedsTick(const BarInstance& instance) {
+    const PipeWireSpectrum* spectrum = instance.spectrumTap.spectrum;
+    if (!instance.gapSpectrumWanted || spectrum == nullptr) {
+      return false;
+    }
+    if (instance.gapSpectrumPending || !spectrum->idle()) {
+      return true;
+    }
+    return std::ranges::any_of(instance.gapSpectrum, [](const AudioVisualizer* node) {
+      return node != nullptr && node->visible() && !node->converged();
+    });
+  }
+
+  void tickGapSpectrum(BarInstance& instance, float deltaMs) {
+    const SpectrumTap& tap = instance.spectrumTap;
+    if (!instance.gapSpectrumWanted || tap.spectrum == nullptr || tap.listener == 0) {
+      return;
+    }
+    const bool audioActive = !tap.spectrum->idle();
+    const bool pull = instance.gapSpectrumPending || audioActive;
+    bool redraw = false;
+    bool settling = false;
+    for (AudioVisualizer* node : instance.gapSpectrum) {
+      if (node == nullptr || !node->visible()) {
+        continue;
+      }
+      if (pull) {
+        node->setValues(tap.spectrum->values(tap.listener));
+      }
+      if (node->advance(deltaMs, audioActive) && (!node->converged() || audioActive)) {
+        redraw = true;
+      }
+      settling = settling || !node->converged();
+    }
+    instance.gapSpectrumPending = false;
+    // At rest the visualizer still draws its baseline, a dotted line across the gap. Nothing
+    // playing should look like nothing: the spectrum is only drawn while there is sound, and
+    // for the moment the bands take to fall back.
+    const bool show = audioActive || settling;
+    if (show != instance.gapSpectrumShown) {
+      instance.gapSpectrumShown = show;
+      for (AudioVisualizer* node : instance.gapSpectrum) {
+        if (node != nullptr) {
+          node->setOpacity(show ? 1.0F : 0.0F);
+        }
+      }
+      redraw = true;
+    }
+    if (redraw && instance.surface != nullptr) {
+      instance.surface->requestRedraw();
+    }
   }
 
   // Bar islands: one tab per section, under the content and standing on the frame's rail.
@@ -985,6 +1076,11 @@ namespace {
       for (Box* island : instance.islands) {
         if (island != nullptr) {
           island->setVisible(false);
+        }
+      }
+      for (AudioVisualizer* spectrum : instance.gapSpectrum) {
+        if (spectrum != nullptr) {
+          spectrum->setVisible(false);
         }
       }
     };
@@ -1083,6 +1179,31 @@ namespace {
           static_cast<int>(std::lround(bodyW)), static_cast<int>(std::lround(bodyH)), corners, inset, style.radius
       );
       instance.islandBlur.insert(instance.islandBlur.end(), strips.begin(), strips.end());
+    }
+
+    // Spectrum between islands: the gap from one tab's foot to the next tab's foot, as high as
+    // the tabs. On the left of the middle tab the bands are reversed, so the low notes sit next
+    // to the middle on both sides and the picture is symmetric.
+    std::size_t gap = 0;
+    if (instance.gapSpectrumWanted && !isVertical) {
+      for (std::size_t i = 0; i + 1 < tabs.size() && gap < instance.gapSpectrum.size(); ++i) {
+        AudioVisualizer* spectrum = instance.gapSpectrum[gap];
+        const float start = tabs[i].end + m.foot + kGapSpectrumMargin;
+        const float end = tabs[i + 1].start - m.foot - kGapSpectrumMargin;
+        if (spectrum == nullptr || end - start < kGapSpectrumMinWidth) {
+          continue;
+        }
+        spectrum->setReversed(i == 0 && tabs.size() >= 3);
+        spectrum->setPosition(areaX + start, areaY);
+        spectrum->setSize(end - start, areaH - m.rail);
+        spectrum->setVisible(true);
+        ++gap;
+      }
+    }
+    for (; gap < instance.gapSpectrum.size(); ++gap) {
+      if (instance.gapSpectrum[gap] != nullptr) {
+        instance.gapSpectrum[gap]->setVisible(false);
+      }
     }
   }
 
@@ -2487,6 +2608,10 @@ void Bar::setAttachedPanelGeometry(
     if (instance->islandBlur != instance->islandBlurSent) {
       applyBarCompositorBlur(*instance);
     }
+    // The spectrum's gaps have changed with the tab; its bands are only placed in a layout pass.
+    if (instance->gapSpectrumWanted && instance->surface != nullptr) {
+      instance->surface->requestLayout();
+    }
   }
   if (instance->surface != nullptr && instance->surface->width() > 0 && instance->surface->height() > 0) {
     applyBarShadowStyle(
@@ -2695,6 +2820,7 @@ void Bar::createInstance(const WaylandOutput& output, std::size_t barIndex, cons
   instance->outputLogicalHeight = output.effectiveLogicalHeight();
   instance->barConfig = barConfig;
   instance->islandMetrics = islandMetricsFor(m_config->config(), barConfig);
+  syncGapSpectrum(*instance, m_config->config(), m_audioSpectrum);
   instance->barIndex = barIndex;
 
   const auto anchor = positionToAnchor(barConfig.position);
@@ -2732,6 +2858,7 @@ void Bar::createInstance(const WaylandOutput& output, std::size_t barIndex, cons
     prepareFrame(*inst, needsUpdate, needsLayout);
   });
   instance->surface->setFrameTickCallback([this, inst](float deltaMs) {
+    tickGapSpectrum(*inst, deltaMs);
     tickWidgets(inst->startWidgets, deltaMs);
     tickWidgets(inst->centerWidgets, deltaMs);
     tickWidgets(inst->endWidgets, deltaMs);
@@ -3407,6 +3534,7 @@ void Bar::rebuildInstanceContents(BarInstance& instance, const BarConfig& newCon
 
   instance.barConfig = newConfig;
   instance.islandMetrics = islandMetricsFor(m_config->config(), newConfig);
+  syncGapSpectrum(instance, m_config->config(), m_audioSpectrum);
 
   // Detach old widget root nodes from their sections and destroy the widgets.
   // Widgets release their root into the section on creation, so the section
@@ -3474,7 +3602,8 @@ bool Bar::widgetsNeedFrameTick(const std::vector<std::unique_ptr<Widget>>& widge
 }
 
 bool Bar::instanceNeedsFrameTick(const BarInstance& instance) {
-  return widgetsNeedFrameTick(instance.startWidgets)
+  return gapSpectrumNeedsTick(instance)
+      || widgetsNeedFrameTick(instance.startWidgets)
       || widgetsNeedFrameTick(instance.centerWidgets)
       || widgetsNeedFrameTick(instance.endWidgets);
 }
@@ -3760,6 +3889,17 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
               },
           })
       ));
+    }
+    // Spectrum between islands: above the tabs' layer, below the content; hidden until laid out.
+    for (AudioVisualizer*& spectrum : instance.gapSpectrum) {
+      auto node = std::make_unique<AudioVisualizer>();
+      node->setOrientation(AudioSpectrumOrientation::Horizontal);
+      node->setGradient(colorSpecFromRole(ColorRole::Primary), colorSpecFromRole(ColorRole::Tertiary));
+      node->setParticipatesInLayout(false);
+      node->setHitTestVisible(false);
+      node->setVisible(false);
+      node->setOpacity(0.0F); // until something plays, see tickGapSpectrum
+      spectrum = static_cast<AudioVisualizer*>(instance.slideRoot->addChild(std::move(node)));
     }
 
     // Shadow: bar shape copy rendered with large SDF softness to simulate a blurred drop shadow.
@@ -4653,6 +4793,12 @@ TaskbarWidget* Bar::findTaskbarWidget(const IpcInvocationContext& context) const
     }
   }
   return nullptr;
+}
+
+SpectrumTap::~SpectrumTap() {
+  if (spectrum != nullptr && listener != 0) {
+    spectrum->removeChangeListener(listener);
+  }
 }
 
 void Bar::registerIpc(IpcService& ipc) {

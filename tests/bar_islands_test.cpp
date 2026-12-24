@@ -203,6 +203,102 @@ namespace {
     expect(frame_geometry::workspaceMarks(Edge::Left, w, h, noRail, 5).empty(), "no rail to draw on: no marks");
   }
 
+  // The running light is drawn from stretches of the frame's perimeter, clockwise from the
+  // top-left corner. A stretch has to stay on the rails, turn corners and wrap at the end of
+  // the lap, or the light would jump or cut across the desktop.
+  void checkPerimeterStretch() {
+    using frame_geometry::Edge;
+    using frame_geometry::Rect;
+    const float w = 1000.0F;
+    const float h = 600.0F;
+    const float lap = 2.0F * (w + h);
+    const auto hole = frame_geometry::paintedHole(w, h, frame_geometry::Insets{8.0F, 8.0F, 8.0F, 8.0F}, 0);
+
+    const auto top = frame_geometry::perimeterStretch(w, h, hole, 100.0F, 50.0F);
+    expect(top.size() == 1 && top[0] == Rect{100.0F, 0.0F, 50.0F, 8.0F}, "stretch: on the top rail, left to right");
+
+    const auto corner = frame_geometry::perimeterStretch(w, h, hole, 980.0F, 50.0F);
+    expect(corner.size() == 2, "stretch: turning a corner gives two pieces");
+    if (corner.size() == 2) {
+      expect(corner[0] == Rect{980.0F, 0.0F, 20.0F, 8.0F}, "stretch: the piece before the corner");
+      expect(corner[1] == Rect{992.0F, 0.0F, 8.0F, 30.0F}, "stretch: the piece after it, down the right rail");
+    }
+
+    const auto bottom = frame_geometry::perimeterStretch(w, h, hole, w + h + 100.0F, 50.0F);
+    expect(
+        bottom.size() == 1 && bottom[0] == Rect{850.0F, 592.0F, 50.0F, 8.0F},
+        "stretch: the bottom rail runs right to left"
+    );
+
+    const auto wrapped = frame_geometry::perimeterStretch(w, h, hole, lap - 10.0F, 30.0F);
+    expect(wrapped.size() == 2, "stretch: past the end of the lap it continues at the start");
+    if (wrapped.size() == 2) {
+      expect(wrapped[0] == Rect{0.0F, 0.0F, 8.0F, 10.0F}, "stretch: the end of the left rail");
+      expect(wrapped[1] == Rect{0.0F, 0.0F, 20.0F, 8.0F}, "stretch: the start of the top rail");
+    }
+    expect(
+        frame_geometry::perimeterStretch(w, h, hole, -10.0F, 30.0F) == wrapped,
+        "stretch: a negative start wraps the same"
+    );
+    expect(
+        frame_geometry::perimeterStretch(w, h, hole, (3.0F * lap) + 100.0F, 50.0F) == top,
+        "stretch: laps beyond the first land on the same place"
+    );
+    expect(
+        frame_geometry::perimeterStretch(w, h, hole, w + h + 100.0F, 50.0F, Edge::Bottom).empty(),
+        "stretch: nothing on the edge the bar has to itself"
+    );
+    expect(frame_geometry::perimeterStretch(w, h, hole, 0.0F, 0.0F).empty(), "stretch: no length, no pieces");
+
+    // A whole lap covers every rail and still never reaches into the desktop.
+    float covered = 0.0F;
+    for (const auto& piece : frame_geometry::perimeterStretch(w, h, hole, 123.0F, 5.0F * lap)) {
+      expect(!frame_geometry::overlaps(piece, hole), "stretch: a piece never reaches into the desktop");
+      covered += piece.width > piece.height ? piece.width : piece.height;
+    }
+    expect(covered == lap, "stretch: a length beyond one lap is one lap");
+  }
+
+  // The progress line sits on the inner side of a rail, clear of the rounded corners.
+  void checkProgressLine() {
+    using frame_geometry::Edge;
+    using frame_geometry::Rect;
+    const float w = 1000.0F;
+    const float h = 600.0F;
+    const auto hole = frame_geometry::paintedHole(w, h, frame_geometry::Insets{8.0F, 8.0F, 8.0F, 8.0F}, 0);
+
+    const auto quarter = frame_geometry::progressLine(Edge::Top, w, h, hole, 12.0F, 0.25F);
+    expect(
+        quarter.track == Rect{20.0F, 5.0F, 960.0F, 3.0F}, "progress: the track spans the straight part of the top rail"
+    );
+    expect(quarter.fill == Rect{20.0F, 5.0F, 240.0F, 3.0F}, "progress: a quarter of it is filled, from the start");
+    expect(!frame_geometry::overlaps(quarter.track, hole), "progress: the line is on the rail, not on the desktop");
+
+    expect(
+        frame_geometry::progressLine(Edge::Top, w, h, hole, 12.0F, 7.0F).fill == quarter.track,
+        "progress: more than everything is everything"
+    );
+    expect(
+        frame_geometry::progressLine(Edge::Top, w, h, hole, 12.0F, -1.0F).fill.empty(),
+        "progress: less than nothing is nothing"
+    );
+
+    const auto left = frame_geometry::progressLine(Edge::Left, w, h, hole, 12.0F, 0.5F);
+    expect(left.track == Rect{5.0F, 20.0F, 3.0F, 560.0F}, "progress: on a side rail the line runs top to bottom");
+    expect(left.fill == Rect{5.0F, 20.0F, 3.0F, 280.0F}, "progress: half of the side rail");
+
+    expect(
+        frame_geometry::progressLine(Edge::None, w, h, hole, 12.0F, 0.5F).track.empty(), "progress: no edge, no line"
+    );
+    const auto noRail = frame_geometry::paintedHole(w, h, frame_geometry::Insets{}, 0);
+    expect(
+        frame_geometry::progressLine(Edge::Top, w, h, noRail, 12.0F, 0.5F).track.empty(), "progress: no rail, no line"
+    );
+
+    expect(frame_geometry::oppositeEdge(Edge::Bottom) == Edge::Top, "the line goes on the rail across from the bar");
+    expect(frame_geometry::oppositeEdge(Edge::Left) == Edge::Right, "also for a bar on the side");
+  }
+
 } // namespace
 
 int main() {
@@ -213,6 +309,8 @@ int main() {
   checkCloseTabsMerge();
   checkActive();
   checkWorkspaceMarks();
+  checkPerimeterStretch();
+  checkProgressLine();
 
   if (g_failures == 0) {
     std::println("bar_islands: all checks passed");

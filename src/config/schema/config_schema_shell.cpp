@@ -231,6 +231,8 @@ namespace noctalia::config::schema {
           field(&ShellConfig::FrameConfig::bleed, "bleed", kFrameBleedRange),
           field(&ShellConfig::FrameConfig::barIslands, "bar_islands"),
           enumField(&ShellConfig::FrameConfig::workspaceRail, "workspace_rail", kFrameRails),
+          field(&ShellConfig::FrameConfig::notificationPulse, "notification_pulse"),
+          field(&ShellConfig::FrameConfig::islandSpectrum, "island_spectrum"),
       };
       return s;
     }

@@ -109,6 +109,9 @@ Application::Application()
   notify::setInstance(&m_notificationManager);
 
   m_notificationManager.addEventCallback([this](const Notification& n, NotificationEvent event) {
+    if (event == NotificationEvent::Added) {
+      m_frame.onNotification(n.urgency == Urgency::Critical);
+    }
     const char* kind = "updated";
     if (event == NotificationEvent::Added) {
       kind = "added";

@@ -1,7 +1,9 @@
 #include "shell/frame/frame.h"
 
+#include "cli/schema_msg.h"
 #include "config/config_service.h"
 #include "core/ui_phase.h"
+#include "ipc/ipc_service.h"
 #include "render/core/render_styles.h"
 #include "shell/frame/frame_geometry.h"
 #include "shell/render/shell_render_styles.h"
@@ -13,12 +15,34 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
 
   // Superellipse exponent for the hole's corner wedges; matches ScreenCornerStyle's default.
   constexpr float kCornerExponent = 4.0F;
+
+  // The running light: one lap takes this long, and its tail is this share of the lap, drawn
+  // as this many pieces that fade towards the end.
+  constexpr float kPulseLapMs = 1500.0F;
+  constexpr float kPulseTail = 0.14F;
+  constexpr std::size_t kPulseSegments = 16;
+
+  float easeInOutCubic(float t) {
+    return t < 0.5F ? 4.0F * t * t * t : 1.0F - (std::pow((-2.0F * t) + 2.0F, 3.0F) * 0.5F);
+  }
+
+  std::string_view trimmed(std::string_view text) {
+    constexpr std::string_view kSpace = " \t\r\n";
+    const auto first = text.find_first_not_of(kSpace);
+    if (first == std::string_view::npos) {
+      return {};
+    }
+    return text.substr(first, text.find_last_not_of(kSpace) - first + 1);
+  }
 
   // One letter per workspace: what its mark on the rail looks like.
   std::string railStateOf(const std::vector<Workspace>& workspaces) {
@@ -123,7 +147,8 @@ void Frame::onConfigReload() {
   // The bar draws its islands from these: when they change it has to lay itself out again.
   const bool islandsChanged = cfg.barIslands != m_lastConfig.barIslands
       || (cfg.barIslands
-          && (cfg.thickness != m_lastConfig.thickness
+          && (cfg.islandSpectrum != m_lastConfig.islandSpectrum
+              || cfg.thickness != m_lastConfig.thickness
               || cfg.radius != m_lastConfig.radius
               || cfg.bleed != m_lastConfig.bleed));
   m_lastEnabled = cfg.enabled;
@@ -175,6 +200,157 @@ bool Frame::barReserves() const { return m_barReservesProvider == nullptr || m_b
 void Frame::onBarVisibilityChanged() {
   // Scene-only rebuild: the surfaces themselves are unchanged, and recreating them here would
   // reshuffle the layer-shell stacking on every hide and reveal.
+  rebuildScenes();
+}
+
+void Frame::pulse(const Color& color) {
+  for (auto& inst : m_instances) {
+    if (inst->visual == nullptr || inst->builtWidth == 0 || inst->builtHeight == 0) {
+      continue;
+    }
+    inst->pulseColor = color;
+    inst->pulseElapsedMs = 0.0F; // a pulse already running starts over in the new colour
+    inst->visual->requestFrameTick();
+  }
+}
+
+void Frame::tickPulse(OutputInstance& instance, float deltaMs) {
+  if (instance.pulseElapsedMs < 0.0F || instance.sceneRoot == nullptr || instance.visual == nullptr) {
+    return;
+  }
+  // A frame that took long must not make the light jump a quarter of the screen.
+  instance.pulseElapsedMs += std::clamp(deltaMs, 0.0F, 50.0F);
+  UiPhaseScope layoutPhase(UiPhase::Layout);
+  if (instance.pulseElapsedMs >= kPulseLapMs) {
+    instance.pulseElapsedMs = -1.0F;
+    for (Box* box : instance.pulseBoxes) {
+      box->setVisible(false);
+    }
+    instance.visual->requestRedraw();
+    return;
+  }
+  layoutPulse(instance);
+  instance.visual->requestRedraw();
+  instance.visual->requestFrameTick();
+}
+
+void Frame::layoutPulse(OutputInstance& instance) {
+  const auto w = static_cast<float>(instance.builtWidth);
+  const auto h = static_cast<float>(instance.builtHeight);
+  const auto hole = frame_geometry::paintedHole(w, h, holeInsets(), frameConfig().bleed);
+  const BarConfig* styling = frame_geometry::styleBar(m_config->config());
+  const auto skip = frame_geometry::cededEdge(frameConfig(), styling, barVisible());
+
+  if (instance.pulseBoxes.empty()) {
+    // A piece that turns a corner needs two boxes.
+    instance.pulseBoxes.reserve(kPulseSegments * 2);
+    for (std::size_t i = 0; i < kPulseSegments * 2; ++i) {
+      auto box = std::make_unique<Box>();
+      box->setParticipatesInLayout(false);
+      box->setVisible(false);
+      instance.pulseBoxes.push_back(static_cast<Box*>(instance.sceneRoot->addChild(std::move(box))));
+    }
+  }
+
+  const float lap = 2.0F * (w + h);
+  const float t = instance.pulseElapsedMs / kPulseLapMs;
+  // Leaves from the middle of the bottom edge and comes back to it, slow at both ends.
+  const float head = (w + h + (w * 0.5F)) + (lap * easeInOutCubic(t));
+  const float envelope = std::clamp(std::min(t / 0.12F, (1.0F - t) / 0.25F), 0.0F, 1.0F);
+  const float piece = (lap * kPulseTail) / static_cast<float>(kPulseSegments);
+
+  std::size_t used = 0;
+  for (std::size_t i = 0; i < kPulseSegments; ++i) {
+    const float fade = 1.0F - (static_cast<float>(i) / static_cast<float>(kPulseSegments));
+    Color color = instance.pulseColor;
+    color.a *= envelope * fade * fade;
+    const float from = head - (static_cast<float>(i + 1) * piece);
+    for (const auto& r : frame_geometry::perimeterStretch(w, h, hole, from, piece, skip)) {
+      if (used >= instance.pulseBoxes.size()) {
+        break;
+      }
+      Box* box = instance.pulseBoxes[used++];
+      box->setFill(color);
+      box->setPosition(r.x, r.y);
+      box->setSize(r.width, r.height);
+      box->setVisible(true);
+    }
+  }
+  for (; used < instance.pulseBoxes.size(); ++used) {
+    instance.pulseBoxes[used]->setVisible(false);
+  }
+}
+
+void Frame::setProgress(std::optional<float> fraction) {
+  if (fraction.has_value()) {
+    fraction = std::clamp(*fraction, 0.0F, 1.0F);
+  }
+  if (fraction == m_progress) {
+    return;
+  }
+  m_progress = fraction;
+  rebuildScenes();
+}
+
+void Frame::onNotification(bool critical) {
+  if (m_config == nullptr || !frameConfig().enabled || !frameConfig().notificationPulse) {
+    return;
+  }
+  pulse(colorForRole(critical ? ColorRole::Error : ColorRole::Primary, 1.0F));
+}
+
+void Frame::registerIpc(IpcService& ipc) {
+  ipc.bind(noctalia::cli::msg::framePulse, [this](const std::string& args) -> std::string {
+    if (m_instances.empty()) {
+      return "error: the screen frame is off (set shell.frame.enabled)\n";
+    }
+    const std::string_view name = trimmed(args);
+    Color color = colorForRole(ColorRole::Primary, 1.0F);
+    if (name == "secondary") {
+      color = colorForRole(ColorRole::Secondary, 1.0F);
+    } else if (name == "tertiary") {
+      color = colorForRole(ColorRole::Tertiary, 1.0F);
+    } else if (name == "error") {
+      color = colorForRole(ColorRole::Error, 1.0F);
+    } else if (name == "ok") {
+      color = rgba(0.30F, 0.85F, 0.45F);
+    } else if (name == "warn") {
+      color = rgba(1.0F, 0.72F, 0.20F);
+    } else if (
+        name.size() == 7
+        && name.front() == '#'
+        && name.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string_view::npos
+    ) {
+      color = hex(name);
+    } else if (!name.empty() && name != "primary") {
+      return "error: unknown color \""
+          + std::string(name)
+          + "\" (primary, secondary, tertiary, ok, warn, error or #rrggbb)\n";
+    }
+    pulse(color);
+    return "ok\n";
+  });
+
+  ipc.bind(noctalia::cli::msg::frameProgress, [this](const std::string& args) -> std::string {
+    if (m_instances.empty()) {
+      return "error: the screen frame is off (set shell.frame.enabled)\n";
+    }
+    const std::string value{trimmed(args)};
+    if (value == "off") {
+      setProgress(std::nullopt);
+      return "ok\n";
+    }
+    char* end = nullptr;
+    const float percent = std::strtof(value.c_str(), &end);
+    if (value.empty() || end == value.c_str() || *end != '\0' || percent < 0.0F || percent > 100.0F) {
+      return "error: expected a percentage from 0 to 100, or \"off\"\n";
+    }
+    setProgress(percent / 100.0F);
+    return "ok\n";
+  });
+}
+
+void Frame::rebuildScenes() {
   for (auto& inst : m_instances) {
     if (inst->visual == nullptr || inst->builtWidth == 0 || inst->builtHeight == 0) {
       continue;
@@ -359,6 +535,7 @@ void Frame::ensureSurfaces() {
 
     auto* instPtr = inst.get();
     inst->visual->setConfigureCallback([instPtr](std::uint32_t, std::uint32_t) { instPtr->visual->requestLayout(); });
+    inst->visual->setFrameTickCallback([this, instPtr](float deltaMs) { tickPulse(*instPtr, deltaMs); });
     inst->visual->setPrepareFrameCallback([this, instPtr](bool, bool) {
       auto& target = instPtr->visual->renderTarget();
       const auto width = target.logicalWidth() == 0 ? instPtr->fallbackWidth : target.logicalWidth();
@@ -481,6 +658,19 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
     addCorner(holeX, holeBottom - radius, ScreenCornerPosition::BottomLeft);
   }
 
+  const auto addPill = [&root](const frame_geometry::Rect& r, const Color& color) {
+    if (r.empty()) {
+      return;
+    }
+    auto pill = std::make_unique<Box>();
+    pill->setFill(color);
+    pill->setRadius(std::min(r.width, r.height) * 0.5F);
+    pill->setSize(r.width, r.height);
+    pill->setParticipatesInLayout(false);
+    pill->setPosition(r.x, r.y);
+    root->addChild(std::move(pill));
+  };
+
   // Workspace rail: one mark per workspace, drawn on top of its rail. Not on the edge the bar
   // sits on: that band is the bar's, with or without islands.
   instance.railState.clear();
@@ -496,15 +686,19 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
       } else if (ws.active) {
         color = colorForRole(ColorRole::Primary, 1.0F);
       }
-      auto mark = std::make_unique<Box>();
-      mark->setFill(color);
-      mark->setRadius(std::min(marks[i].width, marks[i].height) * 0.5F);
-      mark->setSize(marks[i].width, marks[i].height);
-      mark->setParticipatesInLayout(false);
-      mark->setPosition(marks[i].x, marks[i].y);
-      root->addChild(std::move(mark));
+      addPill(marks[i], color);
     }
     instance.railState = railStateOf(workspaces);
+  }
+
+  // Progress line, on the rail across from the bar so it is never under a tab.
+  if (m_progress.has_value()) {
+    const auto barSide =
+        styling != nullptr ? frame_geometry::edgeForPosition(styling->position) : frame_geometry::Edge::Bottom;
+    const auto line =
+        frame_geometry::progressLine(frame_geometry::oppositeEdge(barSide), w, h, hole, radius, *m_progress);
+    addPill(line.track, colorForRole(ColorRole::OnSurface, 0.16F));
+    addPill(line.fill, colorForRole(ColorRole::Primary, 1.0F));
   }
 
   // Only worth asking the compositor for a blur while something is actually translucent.
@@ -517,6 +711,8 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
     instance.visual->setBlurRegion({});
   }
 
+  // The pulse's boxes went with the old scene; a pulse still running makes new ones on its next tick.
+  instance.pulseBoxes.clear();
   instance.sceneRoot = std::move(root);
   instance.builtWidth = width;
   instance.builtHeight = height;

@@ -267,6 +267,145 @@ namespace frame_geometry {
     return marks;
   }
 
+  // A stretch of the frame's perimeter as rectangles on the rails it runs along. The perimeter
+  // is measured in px along the output's outer edge, clockwise from the top-left corner. `from`
+  // may be any value (it wraps) and `length` is at most one lap. Where the stretch turns a
+  // corner it comes back in two pieces. A rail of no depth gives nothing, and neither does
+  // `skip`, the edge a bar has to itself.
+  [[nodiscard]] inline std::vector<Rect>
+  perimeterStretch(float w, float h, const Rect& hole, float from, float length, Edge skip = Edge::None) {
+    std::vector<Rect> out;
+    const float lap = 2.0F * (w + h);
+    if (lap <= 0.0F || length <= 0.0F) {
+      return out;
+    }
+    length = std::min(length, lap);
+    from = std::fmod(from, lap);
+    if (from < 0.0F) {
+      from += lap;
+    }
+    const float holeRight = hole.x + hole.width;
+    const float holeBottom = hole.y + hole.height;
+    struct Side {
+      Edge edge;
+      float start;
+      float end;
+    };
+    const std::array<Side, 4> sides{{
+        {Edge::Top, 0.0F, w},
+        {Edge::Right, w, w + h},
+        {Edge::Bottom, w + h, (2.0F * w) + h},
+        {Edge::Left, (2.0F * w) + h, lap},
+    }};
+    // A stretch that runs past the end of the lap continues at its start: test it one lap back too.
+    for (const float shift : {0.0F, -lap}) {
+      const float stretchStart = from + shift;
+      const float stretchEnd = stretchStart + length;
+      for (const Side& side : sides) {
+        if (side.edge == skip) {
+          continue;
+        }
+        const float a = std::max(stretchStart, side.start);
+        const float b = std::min(stretchEnd, side.end);
+        if (b - a <= 0.0F) {
+          continue;
+        }
+        Rect piece;
+        switch (side.edge) {
+        case Edge::Top:
+          piece = Rect{a, 0.0F, b - a, hole.y};
+          break;
+        case Edge::Right:
+          piece = Rect{holeRight, a - w, w - holeRight, b - a};
+          break;
+        case Edge::Bottom:
+          piece = Rect{w - (b - (w + h)), holeBottom, b - a, h - holeBottom};
+          break;
+        default:
+          piece = Rect{0.0F, h - (b - ((2.0F * w) + h)), hole.x, b - a};
+          break;
+        }
+        if (!piece.empty()) {
+          out.push_back(piece);
+        }
+      }
+    }
+    return out;
+  }
+
+  [[nodiscard]] constexpr Edge oppositeEdge(Edge edge) noexcept {
+    switch (edge) {
+    case Edge::Top:
+      return Edge::Bottom;
+    case Edge::Bottom:
+      return Edge::Top;
+    case Edge::Left:
+      return Edge::Right;
+    case Edge::Right:
+      return Edge::Left;
+    default:
+      return Edge::None;
+    }
+  }
+
+  // The progress line: a thin track on the inner side of one rail, along the straight part of
+  // the hole's edge, and the part of it that is filled. Empty rects when the rail cannot hold one.
+  struct ProgressLine {
+    Rect track;
+    Rect fill;
+  };
+
+  [[nodiscard]] inline ProgressLine
+  progressLine(Edge edge, float w, float h, const Rect& hole, float radius, float fraction) noexcept {
+    ProgressLine line;
+    if (edge == Edge::None || hole.empty()) {
+      return line;
+    }
+    const bool vertical = edge == Edge::Left || edge == Edge::Right;
+    const float holeRight = hole.x + hole.width;
+    const float holeBottom = hole.y + hole.height;
+    float railDepth = 0.0F;
+    float across = 0.0F; // set below, once the line's depth is known
+    switch (edge) {
+    case Edge::Left:
+      railDepth = hole.x;
+      break;
+    case Edge::Right:
+      railDepth = w - holeRight;
+      break;
+    case Edge::Top:
+      railDepth = hole.y;
+      break;
+    default:
+      railDepth = h - holeBottom;
+      break;
+    }
+    const float along = (vertical ? hole.height : hole.width) - (2.0F * std::max(0.0F, radius));
+    if (railDepth < 2.0F || along < 8.0F) {
+      return line;
+    }
+    const float depth = std::clamp(std::round(railDepth * 0.4F), 2.0F, 4.0F);
+    switch (edge) {
+    case Edge::Left:
+      across = hole.x - depth;
+      break;
+    case Edge::Right:
+      across = holeRight;
+      break;
+    case Edge::Top:
+      across = hole.y - depth;
+      break;
+    default:
+      across = holeBottom;
+      break;
+    }
+    const float start = (vertical ? hole.y : hole.x) + std::max(0.0F, radius);
+    const float filled = std::round(along * std::clamp(fraction, 0.0F, 1.0F));
+    line.track = vertical ? Rect{across, start, depth, along} : Rect{start, across, along, depth};
+    line.fill = vertical ? Rect{across, start, depth, filled} : Rect{start, across, filled, depth};
+    return line;
+  }
+
   [[nodiscard]] inline bool overlaps(const Rect& a, const Rect& b) noexcept {
     if (a.empty() || b.empty()) {
       return false;

@@ -4,16 +4,20 @@
 #include "config/config_types.h"
 #include "shell/frame/frame_geometry.h"
 #include "shell/wayland/layer_surface.h"
+#include "ui/palette.h"
 
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+class Box;
 class ConfigService;
+class IpcService;
 class RenderContext;
 class WaylandConnection;
 
@@ -59,6 +63,16 @@ public:
   // Redraws the workspace rail of every output whose workspaces look different now.
   void onWorkspaceChanged();
 
+  // Signals. A light runs once round the frame of every output, starting and ending in the
+  // middle of the bottom edge.
+  void pulse(const Color& color);
+  // A line on the rail opposite the bar, filled to `fraction` (0..1); nullopt takes it away.
+  void setProgress(std::optional<float> fraction);
+  // A notification has arrived: pulses when [shell.frame] notification_pulse is on.
+  void onNotification(bool critical);
+  // frame-pulse and frame-progress.
+  void registerIpc(IpcService& ipc);
+
 private:
   // Reserved insets of the hole from each output edge, in logical px.
   using Insets = frame_geometry::Insets;
@@ -77,6 +91,11 @@ private:
     std::uint32_t builtHeight = 0;
     // What the workspace rail drew last, one letter per workspace; empty without a rail.
     std::string railState;
+    // The running light. Its boxes belong to sceneRoot and are reused every tick; the list is
+    // empty until a pulse needs them and after every scene rebuild.
+    std::vector<Box*> pulseBoxes;
+    Color pulseColor;
+    float pulseElapsedMs = -1.0F; // < 0: no pulse running
   };
 
   [[nodiscard]] const ShellConfig::FrameConfig& frameConfig() const;
@@ -97,6 +116,10 @@ private:
   // recreating the visual surface or any strip that only changes depth.
   void updateSurfacesInPlace();
   void buildFrameScene(OutputInstance& instance, std::uint32_t width, std::uint32_t height);
+  // Builds every configured output's scene again; the surfaces themselves are left alone.
+  void rebuildScenes();
+  void tickPulse(OutputInstance& instance, float deltaMs);
+  void layoutPulse(OutputInstance& instance);
   // The workspaces the rail shows on this output, and the edge it shows them on (None: no rail).
   [[nodiscard]] frame_geometry::Edge railEdge() const;
   [[nodiscard]] std::vector<Workspace> railWorkspaces(const OutputInstance& instance) const;
@@ -104,6 +127,7 @@ private:
   std::function<bool()> m_barVisibleProvider;
   std::function<bool()> m_barReservesProvider;
   std::function<std::vector<Workspace>(wl_output*)> m_workspaceProvider;
+  std::optional<float> m_progress;
   WaylandConnection* m_wayland = nullptr;
   ConfigService* m_config = nullptr;
   RenderContext* m_renderContext = nullptr;

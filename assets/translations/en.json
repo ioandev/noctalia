@@ -2301,9 +2301,17 @@
           "description": "Draw a solid border around the screen with a rounded hole for the desktop; the edge holding a bar uses the bar's own thickness",
           "label": "Screen Frame"
         },
+        "frame-island-spectrum": {
+          "description": "With bar islands: show a live audio spectrum in the gaps between the tabs while something is playing",
+          "label": "Spectrum Between Islands"
+        },
         "frame-match-bar": {
           "description": "Use the bar's background opacity for the frame so the two read as one surface; turn off to set the frame's opacity separately",
           "label": "Match Bar"
+        },
+        "frame-notification-pulse": {
+          "description": "A light runs once round the frame when a notification arrives, in the error color for a critical one",
+          "label": "Notification Pulse"
         },
         "frame-opacity": {
           "description": "Opacity of the frame border",

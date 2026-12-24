@@ -102,20 +102,35 @@ opacity   = 1.0
 bleed     = 0
 bar_islands    = false
 workspace_rail = "off"  # off | left | right | top | bottom
+notification_pulse = false
+island_spectrum    = false
 ```
 
-| Key              | Default | Description                                                                                                                                                                                                                                                         |
-| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`        | `false` | Draw the frame.                                                                                                                                                                                                                                                     |
-| `thickness`      | `8`     | Border depth in logical pixels on the edges without a bar (`1` to `64`).                                                                                                                                                                                            |
-| `radius`         | `12`    | Corner radius of the inner opening in logical pixels (`0` to `64`).                                                                                                                                                                                                 |
-| `match_bar`      | `true`  | Take the bar's `background_opacity`, so frame and bar read as one surface. `opacity` is ignored while this is on.                                                                                                                                                   |
-| `opacity`        | `1.0`   | Frame opacity (`0.0` to `1.0`) when `match_bar` is off.                                                                                                                                                                                                             |
-| `bleed`          | `0`     | Extra logical pixels painted inward (`0` to `64`), to cover the gap the compositor leaves around windows. Set it to niri's `layout.gaps` or Hyprland's `general:gaps_out`.                                                                                          |
-| `bar_islands`    | `false` | Draw the bar as islands: its edge keeps the frame's `thickness`, and each bar section (start, center, end) becomes a tab that grows out of that rail. The bar's own shadow, border and concave edge corners are not drawn.                                          |
-| `workspace_rail` | `"off"` | Show the output's workspaces as a row of marks on one rail: `off`, `left`, `right`, `top` or `bottom`. The active workspace is in the primary color, an urgent one in the error color, occupied ones brighter than empty ones. Not drawn on the edge the bar is on. |
+| Key                  | Default | Description                                                                                                                                                                                                                                                         |
+| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`            | `false` | Draw the frame.                                                                                                                                                                                                                                                     |
+| `thickness`          | `8`     | Border depth in logical pixels on the edges without a bar (`1` to `64`).                                                                                                                                                                                            |
+| `radius`             | `12`    | Corner radius of the inner opening in logical pixels (`0` to `64`).                                                                                                                                                                                                 |
+| `match_bar`          | `true`  | Take the bar's `background_opacity`, so frame and bar read as one surface. `opacity` is ignored while this is on.                                                                                                                                                   |
+| `opacity`            | `1.0`   | Frame opacity (`0.0` to `1.0`) when `match_bar` is off.                                                                                                                                                                                                             |
+| `bleed`              | `0`     | Extra logical pixels painted inward (`0` to `64`), to cover the gap the compositor leaves around windows. Set it to niri's `layout.gaps` or Hyprland's `general:gaps_out`.                                                                                          |
+| `bar_islands`        | `false` | Draw the bar as islands: its edge keeps the frame's `thickness`, and each bar section (start, center, end) becomes a tab that grows out of that rail. The bar's own shadow, border and concave edge corners are not drawn.                                          |
+| `workspace_rail`     | `"off"` | Show the output's workspaces as a row of marks on one rail: `off`, `left`, `right`, `top` or `bottom`. The active workspace is in the primary color, an urgent one in the error color, occupied ones brighter than empty ones. Not drawn on the edge the bar is on. |
+| `notification_pulse` | `false` | Run a light once round the frame when a notification arrives, in the error color for a critical one.                                                                                                                                                                |
+| `island_spectrum`    | `false` | With `bar_islands` and a bar at the bottom: show a live audio spectrum in the gaps between the tabs while something is playing.                                                                                                                                     |
 
 ## App icon source
+
+The frame can also be driven from a script:
+
+```sh
+noctalia msg frame-pulse            # a light runs once round the frame, in the primary color
+noctalia msg frame-pulse ok         # or: secondary, tertiary, ok, warn, error, "#rrggbb"
+noctalia msg frame-progress 40      # a progress line on the rail across from the bar, 0 to 100
+noctalia msg frame-progress off
+```
+
+For example, to see from across the room whether a long command worked: `make test && noctalia msg frame-pulse ok || noctalia msg frame-pulse error`.
 
 Choose which artwork the dock, taskbar, and window switcher prefer when a running application supplies its own window icon.
 

@@ -19,9 +19,11 @@
 #include <unordered_map>
 #include <vector>
 
+class AudioVisualizer;
 class Box;
 class Flex;
 class Node;
+class PipeWireSpectrum;
 
 struct BarCapsuleRun {
   Node* shell = nullptr;
@@ -50,6 +52,17 @@ struct BarCapsuleRun {
   std::size_t accordionVisibleIndex = 0;
   bool accordionExpanded = false;
   float accordionProgress = 0.0F; // 0 = collapsed, 1 = fully expanded
+};
+
+// Keeps a bar instance subscribed to the audio spectrum for as long as the instance lives.
+struct SpectrumTap {
+  PipeWireSpectrum* spectrum = nullptr;
+  std::uint64_t listener = 0;
+
+  SpectrumTap() = default;
+  SpectrumTap(const SpectrumTap&) = delete;
+  SpectrumTap& operator=(const SpectrumTap&) = delete;
+  ~SpectrumTap();
 };
 
 struct BarInstance {
@@ -104,6 +117,13 @@ struct BarInstance {
   // The tabs' shapes in surface coordinates: what the compositor is asked to blur.
   std::vector<InputRect> islandBlur;
   std::vector<InputRect> islandBlurSent;
+  // Spectrum between islands ([shell.frame] island_spectrum): one visualizer per gap between
+  // two tabs, rising from the rail while something is playing.
+  bool gapSpectrumWanted = false;
+  bool gapSpectrumPending = false; // new band values have arrived since the last tick
+  bool gapSpectrumShown = false;   // drawn only while something plays or the bands are still settling
+  std::array<AudioVisualizer*, 3> gapSpectrum{};
+  SpectrumTap spectrumTap;
   Box* shadow = nullptr;
   Node* shadowLeftClip = nullptr;
   Node* shadowRightClip = nullptr;

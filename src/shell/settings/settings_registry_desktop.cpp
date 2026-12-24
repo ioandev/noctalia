@@ -83,6 +83,20 @@ namespace settings::registry {
         asSegmented(enumSelect(kFrameRails, cfg.shell.frame.workspaceRail)),
         "frame workspace rail marks indicator position"
     ));
+    entries.push_back(makeEntry(
+        SettingsSection::Desktop, "frame", tr("settings.schema.desktop.frame-notification-pulse.label"),
+        tr("settings.schema.desktop.frame-notification-pulse.description"), {"shell", "frame", "notification_pulse"},
+        ToggleSetting{cfg.shell.frame.notificationPulse}, "frame notification pulse light signal flash"
+    ));
+    {
+      auto e = makeEntry(
+          SettingsSection::Desktop, "frame", tr("settings.schema.desktop.frame-island-spectrum.label"),
+          tr("settings.schema.desktop.frame-island-spectrum.description"), {"shell", "frame", "island_spectrum"},
+          ToggleSetting{cfg.shell.frame.islandSpectrum}, "frame islands audio spectrum visualizer music"
+      );
+      e.visibleWhen = [](const Config& c) { return c.shell.frame.barIslands; };
+      entries.push_back(std::move(e));
+    }
 
     entries.push_back(makeEntry(
         SettingsSection::Desktop, "hot-corners", tr("settings.schema.desktop.hot-corners-enabled.label"),

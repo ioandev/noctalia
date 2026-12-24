@@ -1317,6 +1317,11 @@ struct ShellConfig {
     bool barIslands = false;
     // One mark per workspace of the output on this rail: active, occupied, empty, urgent.
     FrameRail workspaceRail = FrameRail::Off;
+    // A light runs once round the frame when a notification arrives (in the error colour for
+    // a critical one). `noctalia msg frame-pulse` does the same on request.
+    bool notificationPulse = false;
+    // With bar islands: a live audio spectrum in the gaps between the tabs, rising from the rail.
+    bool islandSpectrum = false;
 
     bool operator==(const FrameConfig&) const = default;
   };

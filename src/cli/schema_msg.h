@@ -91,6 +91,12 @@ namespace noctalia::cli {
       Positional{"bar-name", {}, {}, false, false, false},
       Positional{"monitor-selector", {}, {}, false, false, false},
   };
+  inline constexpr std::array kMsgFramePulsePositionals{
+      Positional{"color", {}, {}, false, false, false},
+  };
+  inline constexpr std::array kMsgFrameProgressPositionals{
+      Positional{"percent|off", {}, {}, true, false, false},
+  };
   inline constexpr std::array kMsgBarHidePositionals{
       Positional{"bar-name", {}, {}, false, false, false},
       Positional{"monitor-selector", {}, {}, false, false, false},
@@ -520,6 +526,26 @@ namespace noctalia::cli {
                                         false};
     inline constexpr Command dpmsOff{"dpms-off", "Turn monitors off", {}, {}, {}, {}, {}, false};
     inline constexpr Command dpmsOn{"dpms-on", "Turn monitors on", {}, {}, {}, {}, {}, false};
+    inline constexpr Command frameProgress{
+        "frame-progress",
+        "Show a progress line on the screen frame, filled to <percent> (0-100); \"off\" removes it",
+        {},
+        {},
+        {},
+        kMsgFrameProgressPositionals,
+        {},
+        false
+    };
+    inline constexpr Command framePulse{
+        "frame-pulse",
+        "Run a light once round the screen frame: primary (default), secondary, tertiary, ok, warn, error or #rrggbb",
+        {},
+        {},
+        {},
+        kMsgFramePulsePositionals,
+        {},
+        false
+    };
     inline constexpr Command effectsProfileSet{
         "effects-profile-set",
         "Set the EasyEffects output or input profile",
@@ -992,6 +1018,8 @@ namespace noctalia::cli {
       msg::dpmsOff,
       msg::dpmsOn,
       msg::effectsProfileSet,
+      msg::frameProgress,
+      msg::framePulse,
       msg::greeterSync,
       msg::keyboardBacklightDown,
       msg::keyboardBacklightOsd,
