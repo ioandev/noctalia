@@ -343,6 +343,11 @@ namespace {
     expect(longer.start.end == lanes.start.end && longer.end == lanes.end, "a longer lane grows outwards only");
     const auto tooLong = bar_islands::gather(centre, 5000.0F, 5000.0F, pad, 10.0F, 14.0F, 1986.0F);
     expect(tooLong.start.start == 14.0F && tooLong.end.end == 1986.0F, "a lane never leaves the bar");
+    const auto moved = bar_islands::gather(centre, 900.0F, 250.0F, pad, 10.0F, 14.0F, 1986.0F);
+    expect(moved.start == Span{14.0F, 914.0F}, "a long start lane is shown whole when the other side has room");
+    expect(moved.centre == Span{952.0F, 1152.0F}, "everything moves over by what was missing");
+    expect(moved.end.start - moved.centre.end == (2.0F * pad) + 10.0F, "and stays together");
+    expect(lanes.centre == centre, "with room on both sides the centre stays put");
     const auto pair = bar_islands::gather(Span{1000.0F, 1000.0F}, 100.0F, 100.0F, pad, 10.0F, 14.0F, 1986.0F);
     expect(pair.end.start - pair.start.end == (2.0F * pad) + 10.0F, "no centre lane: two cards, one gap");
   }

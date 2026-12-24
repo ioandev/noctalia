@@ -1607,7 +1607,7 @@ namespace {
       startSlotMain = std::max(0.0F, lanes.start.end - lanes.start.start);
       endSlotMain = std::max(0.0F, lanes.end.end - lanes.end.start);
       configureSlot(instance.startSlot, lanes.start.start, startSlotMain);
-      configureSlot(instance.centerSlot, centerSlotStart, centerSlotMain);
+      configureSlot(instance.centerSlot, snapToBufferPixel(lanes.centre.start, pixelScale), centerSlotMain);
       configureSlot(instance.endSlot, lanes.end.start, endSlotMain);
     } else if (!instance.centerWidgets.empty()) {
       startSlotMain = std::max(0.0F, centerSlotStart - contentMainStart);

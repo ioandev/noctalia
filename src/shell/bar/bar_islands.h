@@ -111,21 +111,29 @@ namespace bar_islands {
   // Where the content of the two outer lanes goes when the cards are gathered: right next to the
   // centre lane, leaving room for the padding of both cards and the gap between them. The centre
   // lane is where the bar put it, so a longer song title or one more tray icon only ever pushes
-  // its own card outwards. A lane that does not fit is cut off at the end of the bar.
+  // its own card outwards. Only when one side runs out of bar does everything move over, as far as
+  // the other side has room to give; what does not fit even then is cut off at the end of the bar.
   struct GatheredLanes {
     Span start;
+    Span centre;
     Span end;
   };
 
-  [[nodiscard]] inline GatheredLanes gather(
-      const Span& centre, float startLength, float endLength, float pad, float gap, float barStart, float barEnd
-  ) noexcept {
+  [[nodiscard]] inline GatheredLanes
+  gather(Span centre, float startLength, float endLength, float pad, float gap, float barStart, float barEnd) noexcept {
     // With nothing in the centre the two outer cards meet around the middle.
     const float reach = centre.empty() ? gap * 0.5F + pad : (2.0F * pad) + gap;
+    const float freeBefore = centre.start - reach - startLength - barStart;
+    const float freeAfter = barEnd - (centre.end + reach + endLength);
+    const float shift = freeBefore < 0.0F ? std::min(-freeBefore, std::max(0.0F, freeAfter))
+        : freeAfter < 0.0F                ? -std::min(-freeAfter, freeBefore)
+                                          : 0.0F;
+    centre = Span{centre.start + shift, centre.end + shift};
     const float startEdge = std::max(barStart, centre.start - reach);
     const float endEdge = std::min(barEnd, centre.end + reach);
     return {
         .start = {std::max(barStart, startEdge - startLength), startEdge},
+        .centre = centre,
         .end = {endEdge, std::min(barEnd, endEdge + endLength)},
     };
   }
