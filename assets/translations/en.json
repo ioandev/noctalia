@@ -4987,6 +4987,10 @@
           "description": "Color used for inactive privacy indicators; fixed hex colors are also supported",
           "label": "Inactive Color"
         },
+        "inactive-group-content": {
+          "description": "What the groups of the workspaces you are not on show, while the active one shows its app icons: the same icons, a window count, or dots",
+          "label": "Inactive Group Content"
+        },
         "inactive-opacity": {
           "description": "Opacity of icons for inactive (unfocused) windows",
           "label": "Inactive Icon Opacity"

@@ -259,6 +259,7 @@ void TaskbarWidget::syncWorkspaceGroupingCapability() {
   const bool workspaceGroupCapsule = !supported || m_configOptions.workspaceGroupCapsule;
   const bool groupSingleIconPerApp = supported && m_configOptions.groupSingleIconPerApp;
   const auto workspaceGroupContent = supported ? m_configOptions.workspaceGroupContent : WorkspaceGroupContent::Icons;
+  const auto inactiveGroupContent = supported ? m_configOptions.inactiveGroupContent : WorkspaceGroupContent::Icons;
   const bool showWindowTitle =
       m_configOptions.showWindowTitle && m_barPosition != "left" && m_barPosition != "right" && !groupByWorkspace;
 
@@ -270,6 +271,7 @@ void TaskbarWidget::syncWorkspaceGroupingCapability() {
       || workspaceGroupCapsule != m_workspaceGroupCapsule
       || groupSingleIconPerApp != m_groupSingleIconPerApp
       || workspaceGroupContent != m_workspaceGroupContent
+      || inactiveGroupContent != m_inactiveGroupContent
       || showWindowTitle != m_showWindowTitle;
 
   m_groupByWorkspace = groupByWorkspace;
@@ -280,6 +282,7 @@ void TaskbarWidget::syncWorkspaceGroupingCapability() {
   m_workspaceGroupCapsule = workspaceGroupCapsule;
   m_groupSingleIconPerApp = groupSingleIconPerApp;
   m_workspaceGroupContent = workspaceGroupContent;
+  m_inactiveGroupContent = inactiveGroupContent;
   m_showWindowTitle = showWindowTitle;
 
   if (changed) {
@@ -1538,7 +1541,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         area->setTooltip(ws.label + "\n" + i18n::tr("common.minimized-count", "count", minimizedCount));
       }
 
-      if (m_workspaceGroupContent == WorkspaceGroupContent::Count) {
+      if (groupContentFor(ws.workspace.active) == WorkspaceGroupContent::Count) {
         const std::string countText = std::to_string(tasks.size());
         const float countFontSize = std::round(Style::fontSizeCaption * fontScale());
         auto content = ui::flex(
@@ -1685,7 +1688,8 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
       std::unordered_map<std::uintptr_t, std::vector<TaskRef>> cycleCandidatesByHandle;
       std::unordered_map<std::uintptr_t, std::string> cycleKeyByHandle;
       std::unordered_map<std::uintptr_t, std::size_t> badgeCountByHandle;
-      if (m_workspaceGroupContent == WorkspaceGroupContent::Icons && m_groupSingleIconPerApp && !tasks.empty()) {
+      const WorkspaceGroupContent groupContent = groupContentFor(ws.workspace.active);
+      if (groupContent == WorkspaceGroupContent::Icons && m_groupSingleIconPerApp && !tasks.empty()) {
         struct GroupedTaskItem {
           const TaskModel* representative = nullptr;
           std::string cycleKey;
@@ -1851,7 +1855,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
             group->setMinHeight(groupPadTop + tileSize + groupPadBottom);
           }
         }
-      } else if (m_workspaceGroupContent == WorkspaceGroupContent::Icons) {
+      } else if (groupContent == WorkspaceGroupContent::Icons) {
         for (const auto* task : renderedTasks) {
           const auto cycleIt = cycleCandidatesByHandle.find(task->handleKey);
           const auto cycleKeyIt = cycleKeyByHandle.find(task->handleKey);

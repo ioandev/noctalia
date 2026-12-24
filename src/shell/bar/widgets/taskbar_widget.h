@@ -55,6 +55,8 @@ struct TaskbarWidgetOptions {
   float workspaceLabelOpacity = 1.0F;
   WorkspaceLabelPlacement workspaceLabelPlacement = WorkspaceLabelPlacement::Corner;
   WorkspaceGroupContent workspaceGroupContent = WorkspaceGroupContent::Icons;
+  // What the groups of the workspaces you are not on show while the active one shows icons.
+  WorkspaceGroupContent inactiveGroupContent = WorkspaceGroupContent::Icons;
   ColorSpec workspaceGroupActiveBorderColor = colorSpecFromRole(ColorRole::Primary);
   ColorSpec workspaceGroupInactiveBorderColor = colorSpecFromRole(ColorRole::OutlineVariant);
   bool hideEmptyWorkspaces = false;
@@ -275,6 +277,12 @@ private:
   bool m_showWorkspaceLabel = true;
   WorkspaceLabelPlacement m_workspaceLabelPlacement = WorkspaceLabelPlacement::Corner;
   WorkspaceGroupContent m_workspaceGroupContent = WorkspaceGroupContent::Icons;
+  WorkspaceGroupContent m_inactiveGroupContent = WorkspaceGroupContent::Icons;
+  // Icons can give way to a summary on the workspaces you are not on; a summary mode applies to all.
+  [[nodiscard]] WorkspaceGroupContent groupContentFor(bool workspaceActive) const noexcept {
+    return m_workspaceGroupContent == WorkspaceGroupContent::Icons && !workspaceActive ? m_inactiveGroupContent
+                                                                                       : m_workspaceGroupContent;
+  }
   ColorSpec m_workspaceGroupActiveBorder = colorSpecFromRole(ColorRole::Primary);
   ColorSpec m_workspaceGroupInactiveBorder = colorSpecFromRole(ColorRole::OutlineVariant);
   bool m_hideEmptyWorkspaces = false;

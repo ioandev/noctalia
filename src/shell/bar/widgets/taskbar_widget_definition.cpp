@@ -190,6 +190,37 @@ const noctalia::bar::WidgetDefinition<TaskbarWidgetOptions>& taskbarWidgetDefini
                               .presentation = presentation("taskbar.grouping", groupedOnly(), true),
                           }
                       ),
+                      field<&Options::inactiveGroupContent>(
+                          {
+                              .key = "inactive_group_content",
+                              .choices =
+                                  {
+                                      {
+                                          .value = WorkspaceGroupContent::Icons,
+                                          .configValue = "icons",
+                                          .labelKey = "settings.widgets.options.icons",
+                                      },
+                                      {
+                                          .value = WorkspaceGroupContent::Count,
+                                          .configValue = "count",
+                                          .labelKey = "settings.widgets.options.count",
+                                      },
+                                      {
+                                          .value = WorkspaceGroupContent::Dots,
+                                          .configValue = "dots",
+                                          .labelKey = "settings.widgets.options.dots",
+                                      },
+                                  },
+                              .presentation = presentation(
+                                  "taskbar.grouping",
+                                  all({
+                                      {"group_by_workspace", {"true"}},
+                                      {"workspace_group_content", {"icons"}},
+                                  }),
+                                  true
+                              ),
+                          }
+                      ),
                       field<&Options::workspaceGroupActiveBorderColor>({
                           .key = "workspace_group_active_border_color",
                           .presentation = presentation("taskbar.grouping", groupedOnly(), true),
