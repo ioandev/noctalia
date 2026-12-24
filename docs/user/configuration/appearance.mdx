@@ -88,6 +88,29 @@ size    = 32
 | `enabled` | `false` | Overlay black rounded corners on each screen.   |
 | `size`    | `32`    | Corner radius in logical pixels (`1` to `100`). |
 
+## Screen frame
+
+A solid border around each screen with a rounded opening in the middle that the desktop shows through. The edge that holds a bar takes the bar's own thickness instead of `thickness`, and the opening supplies the rounded inner corners on all four sides, so the frame and the bar read as one shape. The frame reserves its space like a bar does: windows are laid out inside it.
+
+```toml
+[shell.frame]
+enabled   = false
+thickness = 8
+radius    = 12
+match_bar = true
+opacity   = 1.0
+bleed     = 0
+```
+
+| Key         | Default | Description                                                                                                                                                                |
+| ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`   | `false` | Draw the frame.                                                                                                                                                            |
+| `thickness` | `8`     | Border depth in logical pixels on the edges without a bar (`1` to `64`).                                                                                                   |
+| `radius`    | `12`    | Corner radius of the inner opening in logical pixels (`0` to `64`).                                                                                                        |
+| `match_bar` | `true`  | Take the bar's `background_opacity`, so frame and bar read as one surface. `opacity` is ignored while this is on.                                                          |
+| `opacity`   | `1.0`   | Frame opacity (`0.0` to `1.0`) when `match_bar` is off.                                                                                                                    |
+| `bleed`     | `0`     | Extra logical pixels painted inward (`0` to `64`), to cover the gap the compositor leaves around windows. Set it to niri's `layout.gaps` or Hyprland's `general:gaps_out`. |
+
 ## App icon source
 
 Choose which artwork the dock, taskbar, and window switcher prefer when a running application supplies its own window icon.
