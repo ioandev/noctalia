@@ -1,5 +1,6 @@
 #pragma once
 
+#include "compositors/workspace_backend.h"
 #include "config/config_types.h"
 #include "shell/frame/frame_geometry.h"
 #include "shell/wayland/layer_surface.h"
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -52,6 +54,11 @@ public:
   // younger one again.
   [[nodiscard]] bool takeBarRebuildRequest() noexcept { return std::exchange(m_barRebuildRequested, false); }
 
+  // The workspace rail asks for an output's workspaces, in the order they should be drawn.
+  void setWorkspaceProvider(std::function<std::vector<Workspace>(wl_output*)> provider);
+  // Redraws the workspace rail of every output whose workspaces look different now.
+  void onWorkspaceChanged();
+
 private:
   // Reserved insets of the hole from each output edge, in logical px.
   using Insets = frame_geometry::Insets;
@@ -68,6 +75,8 @@ private:
     std::uint32_t fallbackHeight = 0;
     std::uint32_t builtWidth = 0;
     std::uint32_t builtHeight = 0;
+    // What the workspace rail drew last, one letter per workspace; empty without a rail.
+    std::string railState;
   };
 
   [[nodiscard]] const ShellConfig::FrameConfig& frameConfig() const;
@@ -88,9 +97,13 @@ private:
   // recreating the visual surface or any strip that only changes depth.
   void updateSurfacesInPlace();
   void buildFrameScene(OutputInstance& instance, std::uint32_t width, std::uint32_t height);
+  // The workspaces the rail shows on this output, and the edge it shows them on (None: no rail).
+  [[nodiscard]] frame_geometry::Edge railEdge() const;
+  [[nodiscard]] std::vector<Workspace> railWorkspaces(const OutputInstance& instance) const;
 
   std::function<bool()> m_barVisibleProvider;
   std::function<bool()> m_barReservesProvider;
+  std::function<std::vector<Workspace>(wl_output*)> m_workspaceProvider;
   WaylandConnection* m_wayland = nullptr;
   ConfigService* m_config = nullptr;
   RenderContext* m_renderContext = nullptr;

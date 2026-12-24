@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string_view>
+#include <vector>
 
 namespace frame_geometry {
 
@@ -57,6 +59,20 @@ namespace frame_geometry {
     return nullptr;
   }
 
+  // A bar tab has to rise at least this far above its rail to read as a tab.
+  inline constexpr float kMinIslandRise = 6.0F;
+
+  // With bar islands the bar's edge is a rail like the other three and the bar paints only its
+  // tabs on top of it. This is how deep that rail is painted: the frame's thickness, held below
+  // the bar's so the tabs keep some height, and never less than the bleed, which is painted
+  // inward on every edge anyway.
+  [[nodiscard]] inline float islandRailDepth(const ShellConfig::FrameConfig& cfg, const BarConfig& bar) noexcept {
+    const auto thickness = static_cast<float>(std::max(0, cfg.thickness));
+    const auto barThickness = static_cast<float>(std::max(0, bar.thickness));
+    const auto bleed = static_cast<float>(std::max(0, cfg.bleed));
+    return std::max(std::min(thickness, std::max(0.0F, barThickness - kMinIslandRise)), bleed);
+  }
+
   // Reserved insets of the hole from each output edge. The bar's edge takes the bar's own
   // thickness — never thickness + frame thickness — but only while the band is still the
   // bar's. Once the bar has gone AND released the band, windows own it and the frame falls
@@ -68,7 +84,12 @@ namespace frame_geometry {
     if (bar == nullptr || (!barVisible && !barReserves)) {
       return insets;
     }
-    const auto barThickness = static_cast<float>(std::max(0, bar->thickness));
+    // Islands: the bar's edge is a thin rail. Windows stop at the bar, far above that rail, so
+    // there is no compositor gap for the bleed to cover there; taking it off here is what keeps
+    // the painted rail at islandRailDepth().
+    const auto barThickness = cfg.barIslands
+        ? std::max(0.0F, islandRailDepth(cfg, *bar) - static_cast<float>(std::max(0, cfg.bleed)))
+        : static_cast<float>(std::max(0, bar->thickness));
     switch (edgeForPosition(bar->position)) {
     case Edge::Bottom:
       insets.bottom = barThickness;
@@ -98,6 +119,12 @@ namespace frame_geometry {
   // The edge the frame must not paint over, i.e. the one the bar is currently occupying.
   [[nodiscard]] inline Edge cededEdge(const BarConfig* bar, bool barVisible) noexcept {
     return (bar != nullptr && barVisible) ? edgeForPosition(bar->position) : Edge::None;
+  }
+
+  // With bar islands nothing is ceded: the frame paints its rail under the bar's tabs.
+  [[nodiscard]] inline Edge
+  cededEdge(const ShellConfig::FrameConfig& cfg, const BarConfig* bar, bool barVisible) noexcept {
+    return cfg.barIslands ? Edge::None : cededEdge(bar, barVisible);
   }
 
   // The hole actually painted around: the reserved hole pulled inward by the bleed, so the
@@ -185,6 +212,59 @@ namespace frame_geometry {
     default:
       return {Rect{}, Rect{}};
     }
+  }
+
+  // The workspace rail: `count` equal marks in a row, centred on one rail of the frame and
+  // centred across its depth. Half the rail's length at most, so it reads as an indicator and
+  // not as a second border.
+  [[nodiscard]] inline std::vector<Rect>
+  workspaceMarks(Edge edge, float w, float h, const Rect& hole, std::size_t count) {
+    std::vector<Rect> marks;
+    if (count == 0 || edge == Edge::None || hole.empty()) {
+      return marks;
+    }
+    const bool vertical = edge == Edge::Left || edge == Edge::Right;
+    const float holeRight = hole.x + hole.width;
+    const float holeBottom = hole.y + hole.height;
+    float railStart = 0.0F; // where the rail begins across its depth
+    float railDepth = 0.0F;
+    switch (edge) {
+    case Edge::Left:
+      railDepth = hole.x;
+      break;
+    case Edge::Right:
+      railStart = holeRight;
+      railDepth = w - holeRight;
+      break;
+    case Edge::Top:
+      railDepth = hole.y;
+      break;
+    default:
+      railStart = holeBottom;
+      railDepth = h - holeBottom;
+      break;
+    }
+    if (railDepth < 2.0F) {
+      return marks;
+    }
+    constexpr float kGap = 4.0F;
+    constexpr float kLongestMark = 48.0F;
+    const auto n = static_cast<float>(count);
+    const float along = vertical ? hole.height : hole.width;
+    const float gaps = (n - 1.0F) * kGap;
+    const float length = std::floor(std::min(kLongestMark, ((along * 0.5F) - gaps) / n));
+    if (length < 2.0F) {
+      return marks;
+    }
+    const float markDepth = std::clamp(std::round(railDepth * 0.5F), 2.0F, 6.0F);
+    const float across = railStart + std::round((railDepth - markDepth) * 0.5F);
+    float cursor = (vertical ? hole.y : hole.x) + std::round((along - ((n * length) + gaps)) * 0.5F);
+    marks.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      marks.push_back(vertical ? Rect{across, cursor, markDepth, length} : Rect{cursor, across, length, markDepth});
+      cursor += length + kGap;
+    }
+    return marks;
   }
 
   [[nodiscard]] inline bool overlaps(const Rect& a, const Rect& b) noexcept {

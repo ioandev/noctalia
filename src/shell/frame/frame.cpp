@@ -20,6 +20,16 @@ namespace {
   // Superellipse exponent for the hole's corner wedges; matches ScreenCornerStyle's default.
   constexpr float kCornerExponent = 4.0F;
 
+  // One letter per workspace: what its mark on the rail looks like.
+  std::string railStateOf(const std::vector<Workspace>& workspaces) {
+    std::string state;
+    state.reserve(workspaces.size());
+    for (const Workspace& ws : workspaces) {
+      state.push_back(ws.urgent ? 'u' : ws.active ? 'a' : ws.occupied ? 'o' : 'e');
+    }
+    return state;
+  }
+
   // Reservation strips, in the order the anchors below are indexed.
   enum Edge : int { EdgeTop = 0, EdgeBottom = 1, EdgeLeft = 2, EdgeRight = 3 };
 
@@ -94,6 +104,8 @@ void Frame::onConfigReload() {
     if (m_lastEnabled) {
       destroySurfaces();
       m_lastEnabled = false;
+      // A bar that was drawn as islands has to become a band again.
+      m_barRebuildRequested = m_barRebuildRequested || m_lastConfig.barIslands;
     }
     return;
   }
@@ -108,6 +120,12 @@ void Frame::onConfigReload() {
   // ever updated in place.
   const bool switchedOn = !m_lastEnabled;
   const bool outputsChanged = m_instances.size() != eligibleOutputCount(*m_wayland);
+  // The bar draws its islands from these: when they change it has to lay itself out again.
+  const bool islandsChanged = cfg.barIslands != m_lastConfig.barIslands
+      || (cfg.barIslands
+          && (cfg.thickness != m_lastConfig.thickness
+              || cfg.radius != m_lastConfig.radius
+              || cfg.bleed != m_lastConfig.bleed));
   m_lastEnabled = cfg.enabled;
   m_lastConfig = cfg;
   m_lastInsets = holeInsets();
@@ -126,6 +144,7 @@ void Frame::onConfigReload() {
   // what the frame merely borrows, such as the bar's thickness and its opacity under
   // match_bar.
   updateSurfacesInPlace();
+  m_barRebuildRequested = m_barRebuildRequested || islandsChanged;
 }
 
 void Frame::onOutputChange() {
@@ -158,6 +177,51 @@ void Frame::onBarVisibilityChanged() {
   // reshuffle the layer-shell stacking on every hide and reveal.
   for (auto& inst : m_instances) {
     if (inst->visual == nullptr || inst->builtWidth == 0 || inst->builtHeight == 0) {
+      continue;
+    }
+    UiPhaseScope layoutPhase(UiPhase::Layout);
+    buildFrameScene(*inst, inst->builtWidth, inst->builtHeight);
+    inst->visual->requestRedraw();
+  }
+}
+
+void Frame::setWorkspaceProvider(std::function<std::vector<Workspace>(wl_output*)> provider) {
+  m_workspaceProvider = std::move(provider);
+}
+
+frame_geometry::Edge Frame::railEdge() const {
+  if (!m_workspaceProvider) {
+    return frame_geometry::Edge::None;
+  }
+  switch (frameConfig().workspaceRail) {
+  case FrameRail::Left:
+    return frame_geometry::Edge::Left;
+  case FrameRail::Right:
+    return frame_geometry::Edge::Right;
+  case FrameRail::Top:
+    return frame_geometry::Edge::Top;
+  case FrameRail::Bottom:
+    return frame_geometry::Edge::Bottom;
+  default:
+    return frame_geometry::Edge::None;
+  }
+}
+
+std::vector<Workspace> Frame::railWorkspaces(const OutputInstance& instance) const {
+  return m_workspaceProvider ? m_workspaceProvider(instance.output) : std::vector<Workspace>{};
+}
+
+void Frame::onWorkspaceChanged() {
+  if (railEdge() == frame_geometry::Edge::None) {
+    return;
+  }
+  // Workspace events arrive far more often than the rail's picture changes (every window
+  // title, every focus move): only an output whose marks would differ is rebuilt.
+  for (auto& inst : m_instances) {
+    if (inst->visual == nullptr || inst->builtWidth == 0 || inst->builtHeight == 0) {
+      continue;
+    }
+    if (railStateOf(railWorkspaces(*inst)) == inst->railState) {
       continue;
     }
     UiPhaseScope layoutPhase(UiPhase::Layout);
@@ -337,7 +401,7 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
   const BarConfig* styling = frame_geometry::styleBar(m_config->config());
   const Color barFill =
       styling != nullptr ? colorForRole(ColorRole::Surface, std::clamp(styling->backgroundOpacity, 0.0F, 1.0F)) : fill;
-  const auto barEdge = frame_geometry::cededEdge(styling, barVisible());
+  const auto barEdge = frame_geometry::cededEdge(frameConfig(), styling, barVisible());
 
   auto root = std::make_unique<Node>();
   root->setSize(w, h);
@@ -415,6 +479,32 @@ void Frame::buildFrameScene(OutputInstance& instance, std::uint32_t width, std::
     addCorner(holeRight - radius, holeY, ScreenCornerPosition::TopRight);
     addCorner(holeRight - radius, holeBottom - radius, ScreenCornerPosition::BottomRight);
     addCorner(holeX, holeBottom - radius, ScreenCornerPosition::BottomLeft);
+  }
+
+  // Workspace rail: one mark per workspace, drawn on top of its rail. Not on the edge the bar
+  // sits on: that band is the bar's, with or without islands.
+  instance.railState.clear();
+  const auto markEdge = railEdge();
+  if (markEdge != frame_geometry::Edge::None && markEdge != frame_geometry::cededEdge(styling, barVisible())) {
+    const auto workspaces = railWorkspaces(instance);
+    const auto marks = frame_geometry::workspaceMarks(markEdge, w, h, hole, workspaces.size());
+    for (std::size_t i = 0; i < marks.size(); ++i) {
+      const Workspace& ws = workspaces[i];
+      Color color = colorForRole(ColorRole::OnSurface, ws.occupied ? 0.55F : 0.18F);
+      if (ws.urgent) {
+        color = colorForRole(ColorRole::Error, 1.0F);
+      } else if (ws.active) {
+        color = colorForRole(ColorRole::Primary, 1.0F);
+      }
+      auto mark = std::make_unique<Box>();
+      mark->setFill(color);
+      mark->setRadius(std::min(marks[i].width, marks[i].height) * 0.5F);
+      mark->setSize(marks[i].width, marks[i].height);
+      mark->setParticipatesInLayout(false);
+      mark->setPosition(marks[i].x, marks[i].y);
+      root->addChild(std::move(mark));
+    }
+    instance.railState = railStateOf(workspaces);
   }
 
   // Only worth asking the compositor for a blur while something is actually translucent.

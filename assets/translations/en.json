@@ -1725,6 +1725,13 @@
           "desktop": "Desktop Entry",
           "window": "Window"
         },
+        "frame-rail": {
+          "bottom": "Bottom",
+          "left": "Left",
+          "off": "Off",
+          "right": "Right",
+          "top": "Top"
+        },
         "launcher-default-view": {
           "all": "All",
           "categories": "Categories",
@@ -2282,6 +2289,10 @@
         }
       },
       "desktop": {
+        "frame-bar-islands": {
+          "description": "Keep the frame thin on the bar's edge and draw each bar section as a tab that grows out of it, instead of one band across the screen",
+          "label": "Bar Islands"
+        },
         "frame-bleed": {
           "description": "Extra pixels the frame paints inward, to cover the gap your compositor leaves around windows (niri layout.gaps, Hyprland general:gaps_out)",
           "label": "Gap Coverage"
@@ -2305,6 +2316,10 @@
         "frame-thickness": {
           "description": "Width of the frame border in pixels, on the edges that do not hold a bar",
           "label": "Frame Thickness"
+        },
+        "frame-workspace-rail": {
+          "description": "Show each screen's workspaces as a row of marks on one edge of the frame: the active one in the accent colour, occupied ones brighter than empty ones",
+          "label": "Workspace Rail"
         },
         "hot-corners-bottom-left": {
           "description": "Action when the pointer hits the bottom left corner",

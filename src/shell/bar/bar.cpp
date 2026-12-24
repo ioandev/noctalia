@@ -15,6 +15,7 @@
 #include "render/scene/input_area.h"
 #include "render/text/system_font.h"
 #include "shell/bar/bar_corner_shape.h"
+#include "shell/bar/bar_islands.h"
 #include "shell/bar/bar_reserved_zone.h"
 #include "shell/bar/widget.h"
 #include "shell/bar/widget_gesture_defaults.h"
@@ -954,6 +955,137 @@ namespace {
     }
   }
 
+  // The settings a bar instance runs with on one output. Under the frame's bar islands the band
+  // itself is not drawn, so nothing that decorates the band applies: no shadow, no border, no
+  // concave edge corners.
+  BarConfig resolveBarForOutput(const Config& config, const BarConfig& bar, const WaylandOutput& output) {
+    auto resolved = ConfigService::resolveForOutput(bar, output);
+    if (bar_islands::active(config, resolved)) {
+      resolved.shadow = false;
+      resolved.contactShadow = false;
+      resolved.borderWidth = 0.0F;
+      resolved.concaveEdgeCorners = false;
+    }
+    return resolved;
+  }
+
+  std::optional<bar_islands::Metrics> islandMetricsFor(const Config& config, const BarConfig& bar) {
+    if (!bar_islands::active(config, bar)) {
+      return std::nullopt;
+    }
+    return bar_islands::metrics(config.shell.frame, bar);
+  }
+
+  // Bar islands: one tab per section, under the content and standing on the frame's rail.
+  // The shape is the one an attached panel has, a body with two round shoulders and two
+  // concave feet, so the renderer and the blur tessellation already know it.
+  void layoutBarIslands(BarInstance& instance, float padding, bool isVertical) {
+    instance.islandBlur.clear();
+    const auto hideAll = [&instance] {
+      for (Box* island : instance.islands) {
+        if (island != nullptr) {
+          island->setVisible(false);
+        }
+      }
+    };
+    if (!instance.islandMetrics.has_value() || instance.contentClip == nullptr || instance.slideRoot == nullptr) {
+      hideAll();
+      return;
+    }
+    const bar_islands::Metrics& m = *instance.islandMetrics;
+    if (m.rise < 1.0F) {
+      hideAll(); // the rail is as deep as the bar: it is the whole background
+      return;
+    }
+
+    float clipX = 0.0F;
+    float clipY = 0.0F;
+    Node::absolutePosition(instance.contentClip, clipX, clipY);
+    float rootX = 0.0F;
+    float rootY = 0.0F;
+    Node::absolutePosition(instance.slideRoot, rootX, rootY);
+    const float areaX = clipX - rootX;
+    const float areaY = clipY - rootY;
+    const float areaW = instance.contentClip->width();
+    const float areaH = instance.contentClip->height();
+
+    const auto sectionSpan = [&](const Flex* section) {
+      if (section == nullptr || section->children().empty()) {
+        return bar_islands::Span{};
+      }
+      float x = 0.0F;
+      float y = 0.0F;
+      Node::absolutePosition(section, x, y);
+      const float start = isVertical ? y - clipY : x - clipX;
+      return bar_islands::Span{start, start + (isVertical ? section->height() : section->width())};
+    };
+    std::vector<bar_islands::Span> wanted{
+        sectionSpan(instance.startSection).grown(padding),
+        sectionSpan(instance.centerSection).grown(padding),
+        sectionSpan(instance.endSection).grown(padding),
+    };
+    // An attached panel stands on the bar and flares into it with two concave feet. Give it a
+    // tab as wide as itself and its feet, or the part of it that overhangs a section's tab
+    // would end in mid-air over the desktop.
+    if (instance.attachedPanelGeometry.has_value()
+        && instance.attachedPanelGeometry->width > 0.0F
+        && instance.attachedPanelGeometry->height > 0.0F) {
+      const auto& panel = *instance.attachedPanelGeometry;
+      const float start = isVertical ? panel.y - areaY : panel.x - areaX;
+      const float length = isVertical ? panel.height : panel.width;
+      wanted.push_back(bar_islands::Span{start, start + length}.grown(std::max(0.0F, panel.bulgeRadius)));
+    }
+    const auto tabs = bar_islands::tabs(std::move(wanted), m, isVertical ? areaH : areaW);
+
+    const std::string_view position = instance.barConfig.position;
+    const auto corners = attached_panel::cornerShapes(position);
+    const auto inset = attached_panel::logicalInset(position, m.foot);
+    const auto pick = [&m](CornerShape shape) { return shape == CornerShape::Concave ? m.foot : m.radius; };
+    const RoundedRectStyle style{
+        .fill = colorForRole(ColorRole::Surface, std::clamp(instance.barConfig.backgroundOpacity, 0.0F, 1.0F)),
+        .fillMode = FillMode::Solid,
+        .corners = corners,
+        .logicalInset = inset,
+        .radius = Radii{pick(corners.tl), pick(corners.tr), pick(corners.br), pick(corners.bl)},
+        .softness = 0.0F,
+        .borderWidth = 0.0F,
+    };
+
+    for (std::size_t i = 0; i < instance.islands.size(); ++i) {
+      Box* island = instance.islands[i];
+      if (island == nullptr) {
+        continue;
+      }
+      if (i >= tabs.size()) {
+        island->setVisible(false);
+        continue;
+      }
+      // The body is the tab without its feet; it stops where the rail begins.
+      const float length = tabs[i].end - tabs[i].start;
+      float bodyX = areaX + tabs[i].start;
+      float bodyY = areaY + (position == "bottom" ? 0.0F : m.rail);
+      float bodyW = length;
+      float bodyH = areaH - m.rail;
+      if (isVertical) {
+        bodyX = areaX + (position == "left" ? m.rail : 0.0F);
+        bodyY = areaY + tabs[i].start;
+        bodyW = areaW - m.rail;
+        bodyH = length;
+      }
+      island->setStyle(style);
+      // The node is the visual rect: the body grown by the feet.
+      island->setPosition(bodyX - inset.left, bodyY - inset.top);
+      island->setSize(bodyW + inset.left + inset.right, bodyH + inset.top + inset.bottom);
+      island->setVisible(true);
+
+      const auto strips = Surface::tessellateShape(
+          static_cast<int>(std::lround(rootX + bodyX)), static_cast<int>(std::lround(rootY + bodyY)),
+          static_cast<int>(std::lround(bodyW)), static_cast<int>(std::lround(bodyH)), corners, inset, style.radius
+      );
+      instance.islandBlur.insert(instance.islandBlur.end(), strips.begin(), strips.end());
+    }
+  }
+
   void layoutBarSections(
       BarInstance& instance, Renderer& renderer, float barAreaW, float barAreaH, float padding, bool isVertical
   ) {
@@ -1140,11 +1272,15 @@ namespace {
 
     // When bar touches screen edge, put the padding inside the sections, and extend the hit targets of
     // the first/last widgets to cover the area. So clicking on the screen edge still triggers the widget.
-    const bool screenEdgeClick = instance.barConfig.marginEnds.px() == 0 && padding > 0;
+    // Not with bar islands: there the first tab keeps clear of the frame's inner corner, and the
+    // content sits `padding` inside its tab.
+    const bool islands = instance.islandMetrics.has_value();
+    const float endInset = islands ? padding + instance.islandMetrics->lead : padding;
+    const bool screenEdgeClick = !islands && instance.barConfig.marginEnds.px() == 0 && padding > 0;
     const float paddingInsideSection = screenEdgeClick ? padding : 0.0F;
-    const float contentMainStart = screenEdgeClick ? 0.0F : padding;
+    const float contentMainStart = screenEdgeClick ? 0.0F : endInset;
     const float contentMainEnd =
-        std::max(contentMainStart, (isVertical ? barAreaH : barAreaW) - (screenEdgeClick ? 0.0F : padding));
+        std::max(contentMainStart, (isVertical ? barAreaH : barAreaW) - (screenEdgeClick ? 0.0F : endInset));
     const float contentMainSpan = std::max(0.0F, contentMainEnd - contentMainStart);
 
     auto configureSlot = [&](Node* slot, float mainOffset, float mainSize) {
@@ -1308,6 +1444,8 @@ namespace {
     extendCapsuleHitTargets(instance.startCapsuleRuns, isVertical, instance.barConfig.widgetCapsulePadding);
     extendCapsuleHitTargets(instance.centerCapsuleRuns, isVertical, instance.barConfig.widgetCapsulePadding);
     extendCapsuleHitTargets(instance.endCapsuleRuns, isVertical, instance.barConfig.widgetCapsulePadding);
+
+    layoutBarIslands(instance, padding, isVertical);
 
     // Ghost pills for capsule-less widgets: positioned on the bar-level underlay with the
     // metrics an enabled capsule would have (capsuleCross across the bar, capsule padding
@@ -1656,7 +1794,7 @@ void Bar::reload() {
     if (outIt == outputs.end()) {
       return true;
     }
-    auto resolved = ConfigService::resolveForOutput(*it->second.first, *outIt);
+    auto resolved = resolveBarForOutput(m_config->config(), *it->second.first, *outIt);
     if (!resolved.enabled) {
       return true;
     }
@@ -1700,7 +1838,7 @@ void Bar::reload() {
       return destroy();
     }
 
-    auto resolved = ConfigService::resolveForOutput(*it->second.first, *outIt);
+    auto resolved = resolveBarForOutput(m_config->config(), *it->second.first, *outIt);
     if (!resolved.enabled) {
       return destroy();
     }
@@ -2341,6 +2479,15 @@ void Bar::setAttachedPanelGeometry(
   }
 
   instance->attachedPanelGeometry = geometry;
+  if (instance->islandMetrics.has_value()) {
+    // The tab under the panel follows it open and shut.
+    const bool isVertical = instance->barConfig.position == "left" || instance->barConfig.position == "right";
+    UiPhaseScope layoutPhase(UiPhase::Layout);
+    layoutBarIslands(*instance, static_cast<float>(instance->barConfig.padding), isVertical);
+    if (instance->islandBlur != instance->islandBlurSent) {
+      applyBarCompositorBlur(*instance);
+    }
+  }
   if (instance->surface != nullptr && instance->surface->width() > 0 && instance->surface->height() > 0) {
     applyBarShadowStyle(
         *instance, m_config->config().shell.shadow, static_cast<float>(instance->surface->width()),
@@ -2524,7 +2671,7 @@ void Bar::syncInstances() {
         return inst->outputName == output.name && inst->barIndex == barIdx;
       });
       if (!exists) {
-        auto resolved = ConfigService::resolveForOutput(bars[barIdx], output);
+        auto resolved = resolveBarForOutput(m_config->config(), bars[barIdx], output);
         if (!resolved.enabled) {
           continue;
         }
@@ -2547,6 +2694,7 @@ void Bar::createInstance(const WaylandOutput& output, std::size_t barIndex, cons
   instance->outputLogicalWidth = output.effectiveLogicalWidth();
   instance->outputLogicalHeight = output.effectiveLogicalHeight();
   instance->barConfig = barConfig;
+  instance->islandMetrics = islandMetricsFor(m_config->config(), barConfig);
   instance->barIndex = barIndex;
 
   const auto anchor = positionToAnchor(barConfig.position);
@@ -3258,6 +3406,7 @@ void Bar::rebuildInstanceContents(BarInstance& instance, const BarConfig& newCon
   instance.inputDispatcher.pointerLeave();
 
   instance.barConfig = newConfig;
+  instance.islandMetrics = islandMetricsFor(m_config->config(), newConfig);
 
   // Detach old widget root nodes from their sections and destroy the widgets.
   // Widgets release their root into the section on creation, so the section
@@ -3351,10 +3500,18 @@ void Bar::applyBackgroundPalette(BarInstance& instance) {
     return;
   }
   auto style = instance.bg->style();
-  style.fill = colorForRole(ColorRole::Surface, instance.barConfig.backgroundOpacity);
+  const bool islands = instance.islandMetrics.has_value();
+  style.fill = colorForRole(ColorRole::Surface, islands ? 0.0F : instance.barConfig.backgroundOpacity);
   style.border = resolveColorSpec(instance.barConfig.border);
   style.borderWidth = instance.barConfig.borderWidth;
   instance.bg->setStyle(style);
+  for (Box* island : instance.islands) {
+    if (island != nullptr) {
+      auto tabStyle = island->style();
+      tabStyle.fill = colorForRole(ColorRole::Surface, std::clamp(instance.barConfig.backgroundOpacity, 0.0F, 1.0F));
+      island->setStyle(tabStyle);
+    }
+  }
 }
 
 void Bar::syncBarAutoHideInputRegion(BarInstance& instance) const {
@@ -3464,6 +3621,13 @@ void Bar::applyBarCompositorBlur(BarInstance& instance) const {
   }
   if (!barContentVisuallyShown(instance)) {
     instance.surface->setBlurRegion({});
+    return;
+  }
+
+  if (instance.islandMetrics.has_value()) {
+    // Only the tabs: blurring the whole band would smear the desktop between them.
+    instance.surface->setBlurRegion(instance.islandBlur);
+    instance.islandBlurSent = instance.islandBlur;
     return;
   }
 
@@ -3585,6 +3749,18 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
 
     // Bar background
     instance.bg = static_cast<Box*>(instance.slideRoot->addChild(ui::box()));
+    // Tabs for bar islands, above the background and below everything else; hidden until laid out.
+    for (Box*& island : instance.islands) {
+      island = static_cast<Box*>(instance.slideRoot->addChild(
+          ui::box({
+              .configure = [](Box& tab) {
+                tab.setHitTestVisible(false);
+                tab.setParticipatesInLayout(false);
+                tab.setVisible(false);
+              },
+          })
+      ));
+    }
 
     // Shadow: bar shape copy rendered with large SDF softness to simulate a blurred drop shadow.
     if (shadowSize > 0.0F) {
@@ -3693,7 +3869,9 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
   // draws only outside the rect, so any size mismatch is visible at corners.
   if (instance.bg != nullptr) {
     const RoundedRectStyle bgStyle{
-        .fill = colorForRole(ColorRole::Surface, instance.barConfig.backgroundOpacity),
+        .fill = colorForRole(
+            ColorRole::Surface, instance.islandMetrics.has_value() ? 0.0F : instance.barConfig.backgroundOpacity
+        ),
         .border = resolveColorSpec(instance.barConfig.border),
         .fillMode = FillMode::Solid,
         .corners = concave.corners,
@@ -3726,6 +3904,9 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
   applyBarShadowStyle(instance, shadowConfig, w, h);
 
   layoutBarSections(instance, renderer, barAreaW, barAreaH, padding, isVertical);
+  if (instance.islandMetrics.has_value() && instance.islandBlur != instance.islandBlurSent) {
+    applyBarCompositorBlur(instance);
+  }
 
   float contentLeft = barAreaX;
   float contentTop = barAreaY;
@@ -3788,6 +3969,9 @@ void Bar::updateWidgets(BarInstance& instance) {
   updateSection(instance.centerWidgets);
   updateSection(instance.endWidgets);
   layoutBarSections(instance, renderer, barAreaW, barAreaH, padding, isVertical);
+  if (instance.islandMetrics.has_value() && instance.islandBlur != instance.islandBlurSent) {
+    applyBarCompositorBlur(instance);
+  }
   if (instance.pointerInside) {
     instance.inputDispatcher.syncPointerHover();
   }
@@ -3836,6 +4020,9 @@ void Bar::prepareFrame(BarInstance& instance, bool needsUpdate, bool needsLayout
       widget->layout(renderer, barAreaW, barAreaH);
     }
     layoutBarSections(instance, renderer, barAreaW, barAreaH, padding, isVertical);
+    if (instance.islandMetrics.has_value() && instance.islandBlur != instance.islandBlurSent) {
+      applyBarCompositorBlur(instance);
+    }
   }
   // Content that moved or resized under a resting pointer gets its enter/leave now, not on the
   // next pointer motion.

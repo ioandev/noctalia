@@ -72,6 +72,17 @@ namespace settings::registry {
         sliderFor(cfg.shell.frame.bleed, noctalia::config::schema::kFrameBleedRange, true),
         "frame bleed gap compositor gaps overscan"
     ));
+    entries.push_back(makeEntry(
+        SettingsSection::Desktop, "frame", tr("settings.schema.desktop.frame-bar-islands.label"),
+        tr("settings.schema.desktop.frame-bar-islands.description"), {"shell", "frame", "bar_islands"},
+        ToggleSetting{cfg.shell.frame.barIslands}, "frame bar islands tabs sections floating notch"
+    ));
+    entries.push_back(makeEntry(
+        SettingsSection::Desktop, "frame", tr("settings.schema.desktop.frame-workspace-rail.label"),
+        tr("settings.schema.desktop.frame-workspace-rail.description"), {"shell", "frame", "workspace_rail"},
+        asSegmented(enumSelect(kFrameRails, cfg.shell.frame.workspaceRail)),
+        "frame workspace rail marks indicator position"
+    ));
 
     entries.push_back(makeEntry(
         SettingsSection::Desktop, "hot-corners", tr("settings.schema.desktop.hot-corners-enabled.label"),

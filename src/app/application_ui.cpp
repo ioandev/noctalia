@@ -1251,6 +1251,7 @@ void Application::initWidgetControllersAndCallbacks() {
   m_frame.initialize(m_wayland, &m_configService, &m_renderContext);
   m_frame.setBarStateProviders([this] { return m_bar.isVisible(); }, [this] { return m_bar.reservesLayoutSpace(); });
   m_bar.setVisibilityChangedCallback([this] { m_frame.onBarVisibilityChanged(); });
+  m_frame.setWorkspaceProvider([this](wl_output* output) { return m_compositorPlatform.workspaces(output); });
   m_hotCorners.initialize(m_wayland, &m_configService, &m_renderContext);
 }
 

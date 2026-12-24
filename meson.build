@@ -1228,6 +1228,7 @@ if build_tests
     'fcitx_status',
     'format_units',
     'frame_geometry',
+    'bar_islands',
     'freedesktop_key_file',
     'fuzzy_match',
     'firefox_theme_manifest',

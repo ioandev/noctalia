@@ -6,11 +6,13 @@
 #include "render/scene/input_area.h"
 #include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
+#include "shell/bar/bar_islands.h"
 #include "shell/bar/widget.h"
 #include "shell/panel/attached_panel_context.h"
 #include "shell/wayland/layer_surface.h"
 #include "ui/signal.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -95,6 +97,13 @@ struct BarInstance {
 
   // Bar background, shadow, and layout sections (start/center/end along main axis)
   Box* bg = nullptr;
+  // Bar islands ([shell.frame] bar_islands): set while this bar is drawn as tabs on the frame's
+  // rail. `bg` then paints nothing and the tabs stand in for it.
+  std::optional<bar_islands::Metrics> islandMetrics;
+  std::array<Box*, 4> islands{}; // three sections and an attached panel
+  // The tabs' shapes in surface coordinates: what the compositor is asked to blur.
+  std::vector<InputRect> islandBlur;
+  std::vector<InputRect> islandBlurSent;
   Box* shadow = nullptr;
   Node* shadowLeftClip = nullptr;
   Node* shadowRightClip = nullptr;

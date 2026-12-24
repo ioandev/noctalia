@@ -229,6 +229,8 @@ namespace noctalia::config::schema {
           field(&ShellConfig::FrameConfig::matchBar, "match_bar"),
           field(&ShellConfig::FrameConfig::opacity, "opacity", kUnitRange),
           field(&ShellConfig::FrameConfig::bleed, "bleed", kFrameBleedRange),
+          field(&ShellConfig::FrameConfig::barIslands, "bar_islands"),
+          enumField(&ShellConfig::FrameConfig::workspaceRail, "workspace_rail", kFrameRails),
       };
       return s;
     }

@@ -1001,6 +1001,23 @@ constexpr EnumOption<PanelPlacement> kPanelPlacements[] = {
     {PanelPlacement::Floating, "floating", "settings.options.shell.panel-placement.floating"},
 };
 
+// Which rail of the screen frame carries the workspace marks.
+enum class FrameRail : std::uint8_t {
+  Off,
+  Left,
+  Right,
+  Top,
+  Bottom,
+};
+
+constexpr EnumOption<FrameRail> kFrameRails[] = {
+    {FrameRail::Off, "off", "settings.options.shell.frame-rail.off"},
+    {FrameRail::Left, "left", "settings.options.shell.frame-rail.left"},
+    {FrameRail::Right, "right", "settings.options.shell.frame-rail.right"},
+    {FrameRail::Top, "top", "settings.options.shell.frame-rail.top"},
+    {FrameRail::Bottom, "bottom", "settings.options.shell.frame-rail.bottom"},
+};
+
 // Screen-anchor tokens for a floating panel's `<panel>_position`. "auto" keeps the
 // panel bar-relative (the historical floating behavior); "center" reserves the
 // screen center; the rest anchor to a screen edge/corner. Same vocabulary as the
@@ -1295,6 +1312,11 @@ struct ShellConfig {
     // placement belongs to the compositor — but the frame is above the windows, so it can
     // cover the gap. Set this to the compositor's outer gap.
     std::int32_t bleed = 0;
+    // Draw the bar as islands: its edge keeps the frame's own thickness, and each bar section
+    // (start, centre, end) becomes a tab that grows out of that rail, instead of one band.
+    bool barIslands = false;
+    // One mark per workspace of the output on this rail: active, occupied, empty, urgent.
+    FrameRail workspaceRail = FrameRail::Off;
 
     bool operator==(const FrameConfig&) const = default;
   };

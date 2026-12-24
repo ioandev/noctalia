@@ -991,6 +991,7 @@ void Application::initWaylandCallbacks() {
     m_scriptApi.setFocusedOutputName(focusedInfo != nullptr ? focusedInfo->connectorName : std::string{});
     m_bar.onWorkspaceChanged();
     m_dock.onWorkspaceChanged();
+    m_frame.onWorkspaceChanged();
     m_bar.refresh();
     m_windowSwitcher.onToplevelChange();
   });
