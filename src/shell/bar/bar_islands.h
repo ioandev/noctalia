@@ -108,11 +108,9 @@ namespace bar_islands {
     return out;
   }
 
-  // Where the content of the two outer lanes goes when the cards are gathered: right next to the
-  // centre lane, leaving room for the padding of both cards and the gap between them. The centre
-  // lane is where the bar put it, so a longer song title or one more tray icon only ever pushes
-  // its own card outwards. Only when one side runs out of bar does everything move over, as far as
-  // the other side has room to give; what does not fit even then is cut off at the end of the bar.
+  // Where the content of the lanes goes when the cards are gathered: side by side, leaving room for
+  // the padding of both cards and the gap between them, with the group as a whole in the middle of
+  // the bar. A lane with nothing in it takes no part. What does not fit is cut off at the end.
   struct GatheredLanes {
     Span start;
     Span centre;
@@ -123,11 +121,10 @@ namespace bar_islands {
   gather(Span centre, float startLength, float endLength, float pad, float gap, float barStart, float barEnd) noexcept {
     // With nothing in the centre the two outer cards meet around the middle.
     const float reach = centre.empty() ? gap * 0.5F + pad : (2.0F * pad) + gap;
-    const float freeBefore = centre.start - reach - startLength - barStart;
-    const float freeAfter = barEnd - (centre.end + reach + endLength);
-    const float shift = freeBefore < 0.0F ? std::min(-freeBefore, std::max(0.0F, freeAfter))
-        : freeAfter < 0.0F                ? -std::min(-freeAfter, freeBefore)
-                                          : 0.0F;
+    const float groupStart = centre.start - (startLength > 0.0F ? reach + startLength : 0.0F);
+    const float groupEnd = centre.end + (endLength > 0.0F ? reach + endLength : 0.0F);
+    const float spare = (barEnd - barStart) - (groupEnd - groupStart);
+    const float shift = barStart + std::max(0.0F, spare * 0.5F) - groupStart;
     centre = Span{centre.start + shift, centre.end + shift};
     const float startEdge = std::max(barStart, centre.start - reach);
     const float endEdge = std::min(barEnd, centre.end + reach);

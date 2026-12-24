@@ -1606,9 +1606,9 @@ namespace {
       );
       startSlotMain = std::max(0.0F, lanes.start.end - lanes.start.start);
       endSlotMain = std::max(0.0F, lanes.end.end - lanes.end.start);
-      configureSlot(instance.startSlot, lanes.start.start, startSlotMain);
+      configureSlot(instance.startSlot, snapToBufferPixel(lanes.start.start, pixelScale), startSlotMain);
       configureSlot(instance.centerSlot, snapToBufferPixel(lanes.centre.start, pixelScale), centerSlotMain);
-      configureSlot(instance.endSlot, lanes.end.start, endSlotMain);
+      configureSlot(instance.endSlot, snapToBufferPixel(lanes.end.start, pixelScale), endSlotMain);
     } else if (!instance.centerWidgets.empty()) {
       startSlotMain = std::max(0.0F, centerSlotStart - contentMainStart);
       endSlotMain = std::max(0.0F, contentMainEnd - centerSlotEnd);

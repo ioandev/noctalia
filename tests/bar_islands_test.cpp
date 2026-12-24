@@ -329,9 +329,12 @@ namespace {
     const Span centre{900.0F, 1100.0F};
     const float pad = 14.0F;
     const auto lanes = bar_islands::gather(centre, 150.0F, 250.0F, pad, 10.0F, 14.0F, 1986.0F);
-    expect(lanes.start == Span{712.0F, 862.0F}, "gathered: the start lane ends next to the centre card");
-    expect(lanes.end == Span{1138.0F, 1388.0F}, "gathered: the end lane starts next to it");
-    const auto cards = bar_islands::tabs({lanes.start.grown(pad), centre.grown(pad), lanes.end.grown(pad)}, m, 2000.0F);
+    expect(lanes.start == Span{662.0F, 812.0F}, "gathered: start lane");
+    expect(lanes.centre == Span{850.0F, 1050.0F}, "gathered: centre lane right next to it");
+    expect(lanes.end == Span{1088.0F, 1338.0F}, "gathered: end lane right next to that");
+    expect(lanes.start.start + lanes.end.end == 2000.0F, "gathered: the group is in the middle of the bar");
+    const auto cards =
+        bar_islands::tabs({lanes.start.grown(pad), lanes.centre.grown(pad), lanes.end.grown(pad)}, m, 2000.0F);
     expect(cards.size() == 3, "gathered: neighbours stay three cards");
     if (cards.size() == 3) {
       expect(
@@ -339,15 +342,10 @@ namespace {
           "gathered: exactly the gap between them"
       );
     }
-    const auto longer = bar_islands::gather(centre, 350.0F, 250.0F, pad, 10.0F, 14.0F, 1986.0F);
-    expect(longer.start.end == lanes.start.end && longer.end == lanes.end, "a longer lane grows outwards only");
+    const auto alone = bar_islands::gather(centre, 0.0F, 0.0F, pad, 10.0F, 14.0F, 1986.0F);
+    expect(alone.centre == centre, "empty lanes do not push the centre aside");
     const auto tooLong = bar_islands::gather(centre, 5000.0F, 5000.0F, pad, 10.0F, 14.0F, 1986.0F);
     expect(tooLong.start.start == 14.0F && tooLong.end.end == 1986.0F, "a lane never leaves the bar");
-    const auto moved = bar_islands::gather(centre, 900.0F, 250.0F, pad, 10.0F, 14.0F, 1986.0F);
-    expect(moved.start == Span{14.0F, 914.0F}, "a long start lane is shown whole when the other side has room");
-    expect(moved.centre == Span{952.0F, 1152.0F}, "everything moves over by what was missing");
-    expect(moved.end.start - moved.centre.end == (2.0F * pad) + 10.0F, "and stays together");
-    expect(lanes.centre == centre, "with room on both sides the centre stays put");
     const auto pair = bar_islands::gather(Span{1000.0F, 1000.0F}, 100.0F, 100.0F, pad, 10.0F, 14.0F, 1986.0F);
     expect(pair.end.start - pair.start.end == (2.0F * pad) + 10.0F, "no centre lane: two cards, one gap");
   }
