@@ -2276,6 +2276,10 @@
           "description": "Show hover tooltips for widgets on this bar; a widget's own Show Tooltip setting overrides this",
           "label": "Show Tooltips"
         },
+        "size": {
+          "description": "Make the whole bar bigger or smaller: height, icons, text, spacing and corners together",
+          "label": "Bar Size"
+        },
         "start-widgets": {
           "description": "Widgets on the start (left/top) side of the bar",
           "label": "Start Widgets"
@@ -5414,6 +5418,7 @@
       "types": {
         "active-window": "Active Window",
         "audio-visualizer": "Audio Visualizer",
+        "bar-size": "Bar Size",
         "battery": "Battery",
         "bluetooth": "Bluetooth",
         "brightness": "Brightness",

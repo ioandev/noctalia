@@ -212,6 +212,8 @@ struct BarConfig {
   bool concaveEdgeCorners = true;
   BarCards cards = BarCards::Off;
   std::int32_t cardGap = 10; // space between two cards
+  // Overall size: scales thickness, content, spacing, margins and corners together.
+  float size = 1.0F;
   // Inset from each end of the bar along its main axis. ConfigService::resolveForOutput turns a percentage
   // into pixels of the output's main axis, so per-output configs always hold pixels.
   LengthSpec marginEnds = LengthSpec::fromPixels(100);
@@ -265,6 +267,9 @@ struct BarConfig {
   bool showTooltip = true;
   BarDeadZoneConfig deadZone;
   std::vector<BarMonitorOverride> monitorOverrides;
+
+  // Works `size` into every length it covers and resets it, so doing it twice changes nothing.
+  void applySize();
 
   bool operator==(const BarConfig&) const = default;
 };

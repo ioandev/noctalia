@@ -1,0 +1,17 @@
+---
+title: bar_size
+description: A slider that makes the whole bar bigger or smaller.
+sidebar:
+  order: 3
+---
+
+A slider for the bar's [`size`](/noctalia/bar/#look). Drag it or scroll on it; the bar changes when you let go. Horizontal bars only.
+
+| Setting  | Type | Default | Description                                                     |
+| -------- | ---- | ------- | --------------------------------------------------------------- |
+| `length` | int  | `64`    | Slider length in pixels, `40` to `400`, before the bar's scale. |
+
+```toml
+[bar.default]
+start = ["control-center", "launcher", "bar_size"]
+```

@@ -28,6 +28,7 @@ namespace noctalia::config::schema {
   inline constexpr Range<std::int64_t> kFrameRadiusRange{0, 64, 1};
   inline constexpr Range<std::int64_t> kFrameBleedRange{0, 64, 1};
   inline constexpr Range<std::int64_t> kBarCardGapRange{0, 64, 1};
+  inline constexpr Range<float> kBarSizeRange{0.6F, 1.4F, 0.05F};
   inline constexpr Range<std::int64_t> kHotCornersDelayMsRange{0, 2000, 50};
   inline constexpr Range<std::int64_t> kClipboardHistoryMaxEntriesRange{
       noctalia::config::kClipboardHistoryMinEntries,

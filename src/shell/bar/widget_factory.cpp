@@ -29,6 +29,8 @@
 #include "capture/screenshot_service.h"
 #include "scripting/plugin_manifest.h"
 #include "scripting/plugin_registry.h"
+#include "shell/bar/widgets/bar_size_widget.h"
+#include "shell/bar/widgets/bar_size_widget_definition.h"
 #include "shell/bar/widgets/idle_inhibitor_widget.h"
 #include "shell/bar/widgets/keyboard_layout_widget.h"
 #include "shell/bar/widgets/keyboard_layout_widget_definition.h"
@@ -157,6 +159,12 @@ std::unique_ptr<Widget> WidgetFactory::create(
             return createWidget<AudioVisualizerWidget>(
                 context.contentScale, f.m_audioSpectrum,
                 audioVisualizerWidgetDefinition().resolve(context.config, context.settingContext)
+            );
+          }},
+      {"bar_size", [](const WidgetFactory& f, const BuiltinWidgetContext& context) {
+            return createWidget<BarSizeWidget>(
+                context.contentScale, f.m_configService, context.barName,
+                barSizeWidgetDefinition().resolve(context.config, context.settingContext)
             );
           }},
       {"battery", [](const WidgetFactory& f, const BuiltinWidgetContext& context) {

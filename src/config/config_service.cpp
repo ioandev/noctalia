@@ -1225,6 +1225,7 @@ BarConfig ConfigService::resolveForOutput(const BarConfig& base, const WaylandOu
   const bool vertical = resolved.position == "left" || resolved.position == "right";
   const std::int32_t mainAxis = vertical ? output.effectiveLogicalHeight() : output.effectiveLogicalWidth();
   resolved.marginEnds = LengthSpec::fromPixels(resolved.marginEnds.resolve(mainAxis));
+  resolved.applySize();
   return resolved;
 }
 

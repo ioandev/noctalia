@@ -103,6 +103,10 @@ namespace settings::registry {
           "layer shell z-order"
       ));
       entries.push_back(makeEntry(
+          section, "layout", tr("settings.schema.bar.size.label"), tr("settings.schema.bar.size.description"),
+          path("size"), sliderFor(bar.size, noctalia::config::schema::kBarSizeRange, false), "bigger smaller zoom scale"
+      ));
+      entries.push_back(makeEntry(
           section, "layout", tr("settings.schema.bar.thickness.label"), tr("settings.schema.bar.thickness.description"),
           path("thickness"), SliderSetting{bar.thickness, 10.0F, 120.0F, 1.0F, true}, "height width"
       ));

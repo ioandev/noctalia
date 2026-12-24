@@ -8,6 +8,7 @@
 #include "shell/bar/widget_gesture_defaults.h"
 #include "shell/bar/widgets/active_window_widget_definition.h"
 #include "shell/bar/widgets/audio_visualizer_widget_definition.h"
+#include "shell/bar/widgets/bar_size_widget_definition.h"
 #include "shell/bar/widgets/battery_widget_definition.h"
 #include "shell/bar/widgets/bluetooth_widget_definition.h"
 #include "shell/bar/widgets/brightness_widget_definition.h"
@@ -140,6 +141,7 @@ namespace settings {
     constexpr std::array kTypedWidgetDefinitions{
         projectWidgetDefinition<activeWindowWidgetDefinition>(),
         projectWidgetDefinition<audioVisualizerWidgetDefinition>(),
+        projectWidgetDefinition<barSizeWidgetDefinition>(),
         projectWidgetDefinition<batteryWidgetDefinition>(),
         projectWidgetDefinition<bluetoothWidgetDefinition>(),
         projectWidgetDefinition<brightnessWidgetDefinition>(),
@@ -231,6 +233,7 @@ namespace settings {
     const std::vector<WidgetTypeSpec> kWidgetTypeSpecs = {
         {.type = "active_window", .labelKey = "settings.widgets.types.active-window", .glyph = "app-window"},
         {.type = "audio_visualizer", .labelKey = "settings.widgets.types.audio-visualizer", .glyph = "wave-sine"},
+        {.type = "bar_size", .labelKey = "settings.widgets.types.bar-size", .glyph = "arrows-horizontal"},
         {.type = "battery", .labelKey = "settings.widgets.types.battery", .glyph = "battery-4"},
         {.type = "bluetooth", .labelKey = "settings.widgets.types.bluetooth", .glyph = "bluetooth"},
         {.type = "brightness", .labelKey = "settings.widgets.types.brightness", .glyph = "brightness-high"},

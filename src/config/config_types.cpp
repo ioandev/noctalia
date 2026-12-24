@@ -802,3 +802,16 @@ DockConfig resolveDockMonitorOverride(const DockConfig& base, const DockMonitorO
 
   return resolved;
 }
+
+void BarConfig::applySize() {
+  if (size == 1.0F) {
+    return;
+  }
+  for (std::int32_t* length :
+       {&thickness, &radius, &radiusTopLeft, &radiusTopRight, &radiusBottomLeft, &radiusBottomRight, &cardGap,
+        &marginEdge, &padding, &widgetSpacing}) {
+    *length = static_cast<std::int32_t>(std::lround(static_cast<float>(*length) * size));
+  }
+  scale *= size; // icons, text, capsule padding and capsule radius
+  size = 1.0F;
+}

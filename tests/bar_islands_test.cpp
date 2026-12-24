@@ -150,6 +150,20 @@ namespace {
     }
   }
 
+  // `size` scales everything together, once.
+  void checkBarSize() {
+    BarConfig bar = barAt("bottom", 52);
+    bar.radius = 18;
+    bar.marginEdge = 12;
+    bar.scale = 1.2F;
+    bar.size = 0.5F;
+    bar.applySize();
+    expect(bar.thickness == 26 && bar.radius == 9 && bar.marginEdge == 6, "size: lengths shrink together");
+    expect(bar.scale == 0.6F, "size: content follows");
+    bar.applySize();
+    expect(bar.thickness == 26, "size: applying it twice changes nothing");
+  }
+
   // Islands follow the bar the frame defers to, and need the frame.
   void checkActive() {
     Config config;
@@ -346,6 +360,7 @@ int main() {
   checkPerimeterStretch();
   checkProgressLine();
   checkCards();
+  checkBarSize();
 
   if (g_failures == 0) {
     std::println("bar_islands: all checks passed");
