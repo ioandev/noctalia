@@ -2,6 +2,7 @@
 
 #include "capture/screencopy_capture.h"
 #include "config/config_service.h"
+#include "core/timer_manager.h"
 #include "render/animation/animation_manager.h"
 #include "render/core/color.h"
 #include "render/core/shared_texture_cache.h"
@@ -143,6 +144,8 @@ private:
   void releaseCaptureTextures();
   void layoutScene(std::uint32_t width, std::uint32_t height);
   void updateCopy();
+  void updateClock();
+  void layoutClock(Renderer& renderer, float width, float height, float loginTop, float loginBottom);
   void syncRegularExtras(Renderer& renderer);
   void rebuildSessionButtons();
   void ensureLayoutChipInPasswordRow();
@@ -162,6 +165,9 @@ private:
   Node m_root;
   Node* m_backgroundLayer = nullptr;
   Node* m_widgetLayer = nullptr;
+  Label* m_clockLabel = nullptr;
+  Label* m_dateLabel = nullptr;
+  Timer m_clockTimer; // wakes at the next minute (or second) while the clock is shown
   LockscreenTransitionCover* m_transitionCover = nullptr;
   WallpaperNode* m_wallpaper = nullptr;
   Box* m_tintOverlay = nullptr;

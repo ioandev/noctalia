@@ -96,6 +96,17 @@ namespace settings::registry {
       e.visibleWhen = lockscreenOn;
       entries.push_back(std::move(e));
     }
+    entries.push_back(makeEntry(
+        SettingsSection::LockScreen, "general", tr("settings.schema.lockscreen.clock.label"),
+        tr("settings.schema.lockscreen.clock.description"), {"lockscreen", "clock"},
+        ToggleSetting{cfg.lockscreen.clock}, "clock time date big center"
+    ));
+    entries.push_back(makeEntry(
+        SettingsSection::LockScreen, "general", tr("settings.schema.lockscreen.clock-scale.label"),
+        tr("settings.schema.lockscreen.clock-scale.description"), {"lockscreen", "clock_scale"},
+        sliderFor(cfg.lockscreen.clockScale, noctalia::config::schema::kLockscreenClockScaleRange, false),
+        "clock size bigger smaller"
+    ));
     {
       auto e = makeEntry(
           SettingsSection::LockScreen, "general", tr("settings.schema.lockscreen.grace-period.label"),

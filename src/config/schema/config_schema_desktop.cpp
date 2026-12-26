@@ -38,6 +38,10 @@ namespace noctalia::config::schema {
         colorField(&LockscreenConfig::tintColor, "tint_color"),
         pathStringField(&LockscreenConfig::wallpaper, "wallpaper"),
         field(&LockscreenConfig::monitors, "monitors"),
+        field(&LockscreenConfig::clock, "clock"),
+        field(&LockscreenConfig::clockFormat, "clock_format"),
+        field(&LockscreenConfig::clockDateFormat, "clock_date_format"),
+        field(&LockscreenConfig::clockScale, "clock_scale", kLockscreenClockScaleRange),
     };
     return s;
   }

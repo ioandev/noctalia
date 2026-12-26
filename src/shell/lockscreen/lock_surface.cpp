@@ -187,6 +187,24 @@ LockSurface::LockSurface(WaylandConnection& connection, ConfigService* config) :
     m_widgetLayer = m_root.addChild(std::move(widgetLayer));
   }
 
+  for (Label** slot : {&m_clockLabel, &m_dateLabel}) {
+    m_root.addChild(
+        ui::label({
+            .out = slot,
+            .fontWeight = slot == &m_clockLabel ? FontWeight::SemiBold : FontWeight::Medium,
+            .fontFeatures = "tnum",
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
+            .textAlign = TextAlign::Center,
+            .visible = false,
+            .configure = [](Label& label) {
+              label.setZIndex(2);
+              label.setHitTestVisible(false);
+            },
+        })
+    );
+  }
+
   m_root.addChild(
       ui::flex(
           FlexDirection::Vertical,
@@ -1325,6 +1343,8 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
         }
     );
     m_widgetLayer->setVisible(false);
+    m_clockLabel->setVisible(false);
+    m_dateLabel->setVisible(false);
     m_loginPanel->setVisible(false);
     m_passwordField->setVisible(false);
     if (m_passwordRevealButton != nullptr) {
@@ -1665,6 +1685,8 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
   m_loginPanel->arrange(renderer, LayoutRect{panelX, panelY, panelWidth, panelHeight});
 
   // Auth panel: sibling above/below the login box (flips below when near the top edge).
+  float loginTop = loginVisible ? panelY : sh;
+  float loginBottom = loginVisible ? panelY + panelHeight : sh;
   if (m_authPanel != nullptr && m_authLabel != nullptr) {
     bool statusError = false;
     const std::string authText = resolveStatusText(loginStyle, statusError);
@@ -1701,13 +1723,91 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
       const float authYBelow = panelY + panelHeight + authGap;
       const float authY = (authYAbove >= Style::spaceLg) ? authYAbove : authYBelow;
       m_authPanel->arrange(renderer, LayoutRect{authX, authY, authW, authH});
+      loginTop = std::min(loginTop, authY); // the hint usually sits above the login box
+      loginBottom = std::max(loginBottom, authY + authH);
     }
   }
+  layoutClock(renderer, sw, sh, loginTop, loginBottom);
   layoutTransitionCover();
   syncTransitionCover();
 }
 
+void LockSurface::updateClock() {
+  const LockscreenConfig* config = m_config != nullptr ? &m_config->config().lockscreen : nullptr;
+  if (config == nullptr || !config->clock || m_blackout) {
+    m_clockTimer.stop();
+    m_clockLabel->setText("");
+    m_dateLabel->setText("");
+    return;
+  }
+  m_clockLabel->setText(formatLocalTime(config->clockFormat.c_str()));
+  m_dateLabel->setText(config->clockDateFormat.empty() ? "" : formatLocalTime(config->clockDateFormat.c_str()));
+
+  // Again when the shown time changes. Every update arms this anew, so a resume from sleep,
+  // which repaints anyway, also puts the clock right.
+  const bool seconds = formatShowsSeconds(config->clockFormat) || formatShowsSeconds(config->clockDateFormat);
+  const std::int64_t period = seconds ? 1000 : 60000;
+  const auto now =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+          .count();
+  m_clockTimer.start(std::chrono::milliseconds(period - (now % period) + 20), [this] { requestUpdate(); });
+}
+
+void LockSurface::layoutClock(Renderer& renderer, float width, float height, float loginTop, float loginBottom) {
+  const bool show = !m_blackout && !m_clockLabel->text().empty();
+  const bool showDate = show && !m_dateLabel->text().empty();
+  m_clockLabel->setVisible(show);
+  m_dateLabel->setVisible(showDate);
+  if (!show) {
+    return;
+  }
+
+  struct Block {
+    float leading; // the label box has the line's leading in it; digits need none of it
+    float digits;
+    float gap;
+    float total;
+  };
+  const auto measure = [&](float size) {
+    m_clockLabel->setFontSize(size);
+    m_clockLabel->measure(renderer);
+    m_dateLabel->setFontSize(std::max(14.0F, std::round(size * 0.16F)));
+    m_dateLabel->measure(renderer);
+    Block block{};
+    block.leading = std::max(0.0F, m_clockLabel->height() - size) * 0.5F;
+    block.digits = m_clockLabel->height() - (2.0F * block.leading);
+    block.gap = size * 0.06F;
+    block.total = block.digits + (showDate ? block.gap + m_dateLabel->height() : 0.0F);
+    return block;
+  };
+
+  // A fifth of the height, less on a portrait output.
+  const float scale = m_config != nullptr ? m_config->config().lockscreen.clockScale : 1.0F;
+  const float size = std::round(std::min(height, width) * 0.2F * scale);
+  Block block = measure(size);
+
+  // In the middle of the screen. Where the login box is in the way: right above it, else right
+  // below it, else in the larger of the two spaces, as small as that takes.
+  constexpr float kMargin = Style::spaceLg;
+  float top = (height - block.total) * 0.5F;
+  if (top + block.total + kMargin > loginTop && top - kMargin < loginBottom) {
+    const float above = loginTop - (2.0F * kMargin);
+    const float below = height - loginBottom - (2.0F * kMargin);
+    if (block.total > above && block.total > below) {
+      const float room = std::max({above, below, 1.0F});
+      block = measure(std::max(14.0F, std::floor(size * room / block.total)));
+    }
+    top = block.total <= above || above >= below ? loginTop - kMargin - block.total : loginBottom + kMargin;
+  }
+  top = std::max(top, 0.0F);
+  m_clockLabel->setPosition(std::round((width - m_clockLabel->width()) * 0.5F), std::round(top - block.leading));
+  m_dateLabel->setPosition(
+      std::round((width - m_dateLabel->width()) * 0.5F), std::round(top + block.digits + block.gap)
+  );
+}
+
 void LockSurface::updateCopy() {
+  updateClock();
   m_passwordField->setValue(m_password);
   m_passwordField->setEnabled(!m_authenticating);
   if (m_passwordRevealButton != nullptr) {

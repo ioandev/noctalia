@@ -2710,6 +2710,14 @@
           "description": "Use a snapshot of the desktop as the lock screen background",
           "label": "Desktop Capture"
         },
+        "clock": {
+          "description": "Show the time and date large in the middle of every screen",
+          "label": "Large Clock"
+        },
+        "clock-scale": {
+          "description": "Size of the large clock, on top of fitting it to the screen",
+          "label": "Clock Size"
+        },
         "dnd": {
           "description": "Enable Do Not Disturb while the session is locked; the previous state is restored on unlock",
           "label": "Do Not Disturb"

@@ -648,6 +648,12 @@ struct LockscreenConfig {
   ColorSpec tintColor = colorSpecFromRole(ColorRole::Surface);
   std::string wallpaper;
   std::vector<std::string> monitors;
+  // A large clock in the middle of every output. It sizes itself to the output, so one setting
+  // fits all screens; clockScale is on top of that. An empty date format leaves the date out.
+  bool clock = false;
+  std::string clockFormat = "{:%H:%M}";
+  std::string clockDateFormat = "{:%A %-d %B}";
+  float clockScale = 1.0F;
 
   bool operator==(const LockscreenConfig&) const = default;
 };
