@@ -381,6 +381,9 @@ void PluginWidget::doLayout(Renderer& renderer, float containerWidth, float cont
     m_reconciler.setFontScale(fontScaleMultiplier());
     m_reconciler.setTextDefaults(labelFontFamily(), labelFontWeight());
     m_reconciler.setColorDefaults(widgetForegroundOr(fallback), widgetIconColorOr(fallback));
+    // A fixed colour here is the bar's ink (BarConfig::applyInk) or the user's own choice.
+    const ColorSpec foreground = widgetForegroundOr(fallback);
+    m_reconciler.setInk(foreground.role.has_value() ? std::nullopt : std::optional<ColorSpec>(foreground));
     m_reconciler.reconcile(*m_uiHost, *m_tree, renderer);
     m_uiHost->layout(renderer);
     if (m_area) {

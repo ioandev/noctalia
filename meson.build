@@ -771,6 +771,8 @@ _noctalia_sources = files(
   'src/shell/bar/widgets/session_widget_definition.cpp',
   'src/shell/bar/widgets/settings_widget.cpp',
   'src/shell/bar/widgets/settings_widget_definition.cpp',
+  'src/shell/bar/widgets/bar_color_widget.cpp',
+  'src/shell/bar/widgets/bar_color_widget_definition.cpp',
   'src/shell/bar/widgets/bar_size_widget.cpp',
   'src/shell/bar/widgets/bar_size_widget_definition.cpp',
   'src/shell/bar/widgets/card_break_widget.cpp',

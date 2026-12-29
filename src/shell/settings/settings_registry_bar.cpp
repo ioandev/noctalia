@@ -189,6 +189,11 @@ namespace settings::registry {
         entries.push_back(std::move(e));
       }
       entries.push_back(makeEntry(
+          section, "shape", tr("settings.schema.bar.background.label"),
+          tr("settings.schema.bar.background.description"), path("background"), colorSpecPicker(bar.background),
+          "background color fill"
+      ));
+      entries.push_back(makeEntry(
           section, "shape", tr("settings.schema.bar.border.label"), tr("settings.schema.bar.border.description"),
           path("border"), colorSpecPicker(bar.border), "outline color", true
       ));

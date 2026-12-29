@@ -200,6 +200,8 @@ struct BarConfig {
   std::string layer = "top"; // top | overlay | auto; auto promotes while an attached panel is open
   std::int32_t thickness = Style::barThicknessDefault;
   float backgroundOpacity = 1.0F;
+  // Colour of the bar's background; how much shows through is backgroundOpacity.
+  ColorSpec background = colorSpecFromRole(ColorRole::Surface);
   bool compositorBlur = true;
   // Inside outline for the bar background; attached panels inherit the resolved values.
   ColorSpec border = colorSpecFromRole(ColorRole::OutlineVariant);
@@ -270,6 +272,10 @@ struct BarConfig {
 
   // Works `size` into every length it covers and resets it, so doing it twice changes nothing.
   void applySize();
+  // Text and icon colour for a background on which the theme's own cannot be read, else nothing.
+  [[nodiscard]] std::optional<Color> ink() const;
+  // Puts ink() in place of the bar's default widget colours.
+  void applyInk();
 
   bool operator==(const BarConfig&) const = default;
 };

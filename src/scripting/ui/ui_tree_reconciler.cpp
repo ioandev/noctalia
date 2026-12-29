@@ -208,6 +208,9 @@ namespace ui {
     // Role token ("primary", "on_surface", …) with an optional alpha suffix
     // ("primary/0.6" → the role at 60% alpha, resolved live against the palette),
     // or hex ("#rrggbb[aa]"). Alpha is 0.0–1.0; hex carries its own alpha byte.
+    // The ink of the reconciler that is running (UI thread only), see UiTreeReconciler::setInk.
+    const ColorSpec* s_ink = nullptr;
+
     std::optional<ColorSpec> parseColor(const UiTreeNode& node, const char* key) {
       const std::string* token = strProp(node, key);
       if (token == nullptr) {
@@ -229,6 +232,12 @@ namespace ui {
         }
       }
       if (auto role = colorRoleFromPluginToken(base); role.has_value()) {
+        if (s_ink != nullptr
+            && (*role == ColorRole::OnSurface || *role == ColorRole::OnSurfaceVariant || *role == ColorRole::Primary)) {
+          ColorSpec ink = *s_ink;
+          ink.alpha *= alpha * (*role == ColorRole::OnSurfaceVariant ? 0.72F : 1.0F);
+          return ink;
+        }
         return colorSpecFromRole(*role, alpha);
       }
       if (base.size() != token->size()) {
@@ -793,7 +802,10 @@ namespace ui {
   bool UiTreeReconciler::reconcile(Flex& host, const UiTreeNode& tree, Renderer& renderer) {
     std::vector<UiTreeNode> desired;
     desired.push_back(tree); // single root child of the host container
-    return syncChildren(host, m_rootSlots, desired, renderer);
+    s_ink = m_ink.has_value() ? &*m_ink : nullptr;
+    const bool changed = syncChildren(host, m_rootSlots, desired, renderer);
+    s_ink = nullptr;
+    return changed;
   }
 
   void UiTreeReconciler::reset() {

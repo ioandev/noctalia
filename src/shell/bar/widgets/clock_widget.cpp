@@ -134,7 +134,7 @@ void ClockWidget::doLayout(Renderer& renderer, float containerWidth, float conta
   update(renderer);
   const ColorSpec foreground = widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface));
   m_label->setColor(foreground);
-  m_secondaryLabel->setColor(m_emphasis ? colorSpecFromRole(ColorRole::OnSurfaceVariant) : foreground);
+  m_secondaryLabel->setColor(m_emphasis ? widgetMutedForeground() : foreground);
 
   const bool showSecondary = !m_isVertical && !m_lastSecondaryText.empty();
   const bool noCapsule = !barCapsuleSpec().enabled;

@@ -815,3 +815,30 @@ void BarConfig::applySize() {
   scale *= size; // icons, text, capsule padding and capsule radius
   size = 1.0F;
 }
+
+std::optional<Color> BarConfig::ink() const {
+  if (background.role == ColorRole::Surface) {
+    return std::nullopt;
+  }
+  const Color back = resolveColorSpec(background);
+  const auto contrast = [&back](const Color& color) {
+    const float a = relativeLuminance(color) + 0.05F;
+    const float b = relativeLuminance(back) + 0.05F;
+    return std::max(a, b) / std::min(a, b);
+  };
+  if (contrast(resolveColorSpec(colorSpecFromRole(ColorRole::OnSurface))) >= 4.5F) {
+    return std::nullopt;
+  }
+  const Color dark = hex("#16181b");
+  const Color light = hex("#f6f6f7");
+  return contrast(dark) >= contrast(light) ? dark : light;
+}
+
+void BarConfig::applyInk() {
+  const auto color = ink();
+  if (!color.has_value()) {
+    return;
+  }
+  widgetColor = fixedColorSpec(*color);
+  widgetIconColor = fixedColorSpec(*color);
+}

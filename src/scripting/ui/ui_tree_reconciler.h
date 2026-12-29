@@ -97,6 +97,9 @@ namespace ui {
       m_defaultLabelColor = labelColor;
       m_defaultGlyphColor = glyphColor;
     }
+    // Ink of a host whose background is not the theme's (a bar with its own colour). The theme's
+    // text and accent roles are drawn in it, since a plugin cannot know what it stands on.
+    void setInk(std::optional<ColorSpec> ink) { m_ink = ink; }
     // Compact control chrome for space-tight hosts (bar widgets): buttons drop
     // the settings-tier min-height/padding and hug their content instead.
     void setCompactControls(bool compact) { m_compactControls = compact; }
@@ -175,6 +178,7 @@ namespace ui {
     FontWeight m_defaultFontWeight; // initialized in the ctor (opaque enum here)
     ColorSpec m_defaultLabelColor = colorSpecFromRole(ColorRole::OnSurface);
     ColorSpec m_defaultGlyphColor = colorSpecFromRole(ColorRole::OnSurface);
+    std::optional<ColorSpec> m_ink;
     bool m_compactControls = false;
     bool m_dragDropEnabled = false;
     // The node currently reporting hover, with the callback and key it opened

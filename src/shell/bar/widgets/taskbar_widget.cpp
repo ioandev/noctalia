@@ -246,6 +246,32 @@ TaskbarWidget::TaskbarWidget(
       m_taskbarMaxWidth(static_cast<float>(m_configOptions.taskbarMaxWidth)),
       m_barPosition(std::move(context.barPosition)), m_barName(std::move(context.barName)),
       m_widgetName(std::move(context.widgetName)) {
+  for (const BarConfig& bar : m_configService.config().bars) {
+    if (bar.name == m_barName) {
+      m_ink = bar.ink();
+      if (bar.background.role != ColorRole::Surface
+          && m_configOptions.workspaceGroupStyle == WorkspaceGroupStyle::Tile) {
+        // A shade of the bar's own colour; the theme's greys look like dirt on it.
+        m_workspaceGroupActiveBorder =
+            m_ink.has_value() ? fixedColorSpec(*m_ink) : colorSpecFromRole(ColorRole::OnSurface);
+        m_workspaceGroupActiveBorder.alpha = 0.16F;
+      }
+    }
+  }
+  if (m_ink.has_value()) {
+    const ColorSpec ink = fixedColorSpec(*m_ink);
+    const auto soft = [&ink](float alpha) {
+      ColorSpec spec = ink;
+      spec.alpha = alpha;
+      return spec;
+    };
+    m_activeIndicatorColor = ink;
+    if (m_minimal) { // labels without a disc of their own behind them
+      m_focusedColor = ink;
+      m_occupiedColor = soft(0.72F);
+      m_emptyColor = soft(0.72F);
+    }
+  }
   if (!m_configOptions.titlePattern.empty()) {
     try {
       m_titlePattern.emplace(m_configOptions.titlePattern, std::regex::ECMAScript | std::regex::optimize);
@@ -1413,6 +1439,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
           .fontSize = Style::fontSizeCaption * fontScale(),
           .fontWeight = fontWeight,
           .fontFamily = fontFamily,
+          .color = m_ink.has_value() ? fixedColorSpec(*m_ink) : colorSpecFromRole(ColorRole::OnSurface),
           .maxWidth = windowTitleWidth,
           .maxLines = 1,
       });

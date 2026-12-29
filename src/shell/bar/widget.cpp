@@ -44,6 +44,15 @@ ColorSpec Widget::widgetForegroundOr(const ColorSpec& fallback) const noexcept {
   return fallback;
 }
 
+ColorSpec Widget::widgetMutedForeground() const noexcept {
+  if (m_widgetForeground.has_value() && !m_widgetForeground->role.has_value()) {
+    ColorSpec muted = *m_widgetForeground;
+    muted.alpha *= 0.72F;
+    return muted;
+  }
+  return colorSpecFromRole(ColorRole::OnSurfaceVariant);
+}
+
 ColorSpec Widget::widgetIconColorOr(const ColorSpec& fallback) const noexcept {
   // `icon_color` overrides; otherwise the icon inherits the full foreground chain
   // (`color` → `capsule_foreground` → fallback), so a bare `color` still tints icons.

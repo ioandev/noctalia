@@ -49,6 +49,12 @@
 
 namespace {
 
+  Color barFill(const BarConfig& bar) {
+    Color fill = resolveColorSpec(bar.background);
+    fill.a *= std::clamp(bar.backgroundOpacity, 0.0F, 1.0F);
+    return fill;
+  }
+
   constexpr Logger kLog("bar");
   constexpr std::chrono::milliseconds kWorkspaceRevealDebounce{80};
   constexpr std::chrono::milliseconds kWorkspacePeekHold{450};
@@ -1211,7 +1217,7 @@ namespace {
     const auto inset = attached_panel::logicalInset(position, m.foot);
     const auto pick = [&m](CornerShape shape) { return shape == CornerShape::Concave ? m.foot : m.radius; };
     const RoundedRectStyle style{
-        .fill = colorForRole(ColorRole::Surface, std::clamp(instance.barConfig.backgroundOpacity, 0.0F, 1.0F)),
+        .fill = barFill(instance.barConfig),
         .border = m.floating ? resolveColorSpec(instance.barConfig.border) : clearColor(),
         .fillMode = FillMode::Solid,
         .corners = corners,
@@ -3739,7 +3745,7 @@ void Bar::applyBackgroundPalette(BarInstance& instance) {
   }
   auto style = instance.bg->style();
   const bool islands = instance.islandMetrics.has_value();
-  style.fill = colorForRole(ColorRole::Surface, islands ? 0.0F : instance.barConfig.backgroundOpacity);
+  style.fill = islands ? clearColor() : barFill(instance.barConfig);
   style.border = resolveColorSpec(instance.barConfig.border);
   style.borderWidth = islands ? 0.0F : instance.barConfig.borderWidth;
   instance.bg->setStyle(style);
@@ -3747,7 +3753,7 @@ void Bar::applyBackgroundPalette(BarInstance& instance) {
     if (island != nullptr) {
       auto tabStyle = island->style();
       tabStyle.border = resolveColorSpec(instance.barConfig.border);
-      tabStyle.fill = colorForRole(ColorRole::Surface, std::clamp(instance.barConfig.backgroundOpacity, 0.0F, 1.0F));
+      tabStyle.fill = barFill(instance.barConfig);
       island->setStyle(tabStyle);
     }
   }
@@ -4132,9 +4138,7 @@ void Bar::buildScene(BarInstance& instance, std::uint32_t width, std::uint32_t h
   // draws only outside the rect, so any size mismatch is visible at corners.
   if (instance.bg != nullptr) {
     const RoundedRectStyle bgStyle{
-        .fill = colorForRole(
-            ColorRole::Surface, instance.islandMetrics.has_value() ? 0.0F : instance.barConfig.backgroundOpacity
-        ),
+        .fill = instance.islandMetrics.has_value() ? clearColor() : barFill(instance.barConfig),
         .border = resolveColorSpec(instance.barConfig.border),
         .fillMode = FillMode::Solid,
         .corners = concave.corners,

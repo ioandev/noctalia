@@ -150,6 +150,24 @@ namespace {
     }
   }
 
+  // A background the theme's text cannot be read on brings its own ink.
+  void checkInk() {
+    BarConfig bar = barAt("bottom", 52);
+    expect(!bar.ink().has_value(), "ink: the theme's surface goes with the theme's text");
+    bar.background = fixedColorSpec(hex("#ffffff"));
+    const auto onWhite = bar.ink();
+    bar.background = fixedColorSpec(hex("#000000"));
+    const auto onBlack = bar.ink();
+    // One of the two always clashes with the theme's text, whichever theme that is.
+    expect(onWhite.has_value() != onBlack.has_value(), "ink: only where it is needed");
+    if (onWhite.has_value()) {
+      expect(relativeLuminance(*onWhite) < 0.1F, "ink: dark on white");
+    }
+    if (onBlack.has_value()) {
+      expect(relativeLuminance(*onBlack) > 0.8F, "ink: light on black");
+    }
+  }
+
   // `size` scales everything together, once.
   void checkBarSize() {
     BarConfig bar = barAt("bottom", 52);
@@ -364,6 +382,7 @@ int main() {
   checkProgressLine();
   checkCards();
   checkBarSize();
+  checkInk();
 
   if (g_failures == 0) {
     std::println("bar_islands: all checks passed");

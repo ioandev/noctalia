@@ -116,6 +116,10 @@
       "active-window": {
         "no-active-window": "No active window"
       },
+      "bar-color": {
+        "title": "Bar Color",
+        "tooltip": "Bar color (right-click: back to the theme)"
+      },
       "bluetooth": {
         "connected": "Connected"
       },
@@ -2122,6 +2126,10 @@
         "auto-hide-reserve-space": {
           "description": "With auto-hide or smart auto-hide, reserve layout only while the bar is visible so hidden windows use the full screen",
           "label": "Reserve Space While Visible"
+        },
+        "background": {
+          "description": "Color of the bar. Text and icons turn dark or light by themselves where the theme's color could not be read",
+          "label": "Background Color"
         },
         "background-opacity": {
           "description": "Background opacity of the bar"
@@ -5438,6 +5446,7 @@
       "types": {
         "active-window": "Active Window",
         "audio-visualizer": "Audio Visualizer",
+        "bar-color": "Bar Color",
         "bar-size": "Bar Size",
         "battery": "Battery",
         "bluetooth": "Bluetooth",

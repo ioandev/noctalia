@@ -319,6 +319,8 @@ private:
   ColorSpec m_emptyColor = colorSpecFromRole(ColorRole::Secondary);
   ColorSpec m_urgentColor = colorSpecFromRole(ColorRole::Error);
   bool m_showWindowTitle = false;
+  // Set on a bar whose own background colour the theme's text cannot be read on.
+  std::optional<Color> m_ink;
   std::optional<std::regex> m_titlePattern;
   float m_windowTitleMaxWidth = 100.0;
   float m_taskbarMaxWidth = 8192.0;

@@ -102,7 +102,7 @@ void MediaWidget::create() {
           .fontSize = std::round(Style::fontSizeBody * 0.82F * fontScale()),
           .fontWeight = FontWeight::Normal,
           .fontFamily = labelFontFamily(),
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .color = widgetMutedForeground(),
           .maxWidth = m_maxWidth * m_contentScale,
           .maxLines = 1,
           .visible = false,
@@ -114,7 +114,7 @@ void MediaWidget::create() {
           .out = &m_emptyGlyph,
           .glyph = "music-off",
           .glyphSize = Style::baseGlyphSize * m_contentScale,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .color = widgetMutedForeground(),
           .visible = false,
       })
   );
@@ -143,11 +143,11 @@ void MediaWidget::doLayout(Renderer& renderer, float containerWidth, float conta
 
   m_label->setColor(
       m_lastPlaybackStatus == "Playing" ? widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface))
-                                        : colorSpecFromRole(ColorRole::OnSurfaceVariant)
+                                        : widgetMutedForeground()
   );
   m_emptyGlyph->setGlyph(active.has_value() ? "disc" : "music-off");
   m_emptyGlyph->setGlyphSize(Style::baseGlyphSize * m_contentScale);
-  m_emptyGlyph->setColor(colorSpecFromRole(ColorRole::OnSurfaceVariant));
+  m_emptyGlyph->setColor(widgetMutedForeground());
   m_emptyGlyph->measure(renderer);
 
   const bool hideAlbumArt = m_hideAlbumArt && !m_isVertical;
@@ -384,7 +384,7 @@ void MediaWidget::syncState(Renderer& renderer, const std::optional<MprisPlayerI
     m_lastPlaybackStatus = playbackStatus;
     m_label->setColor(
         m_lastPlaybackStatus == "Playing" ? widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface))
-                                          : colorSpecFromRole(ColorRole::OnSurfaceVariant)
+                                          : widgetMutedForeground()
     );
     if (needsFrameTick()) {
       requestFrameTick();
@@ -406,7 +406,7 @@ void MediaWidget::syncState(Renderer& renderer, const std::optional<MprisPlayerI
   }
   m_label->setColor(
       m_lastPlaybackStatus == "Playing" ? widgetForegroundOr(colorSpecFromRole(ColorRole::OnSurface))
-                                        : colorSpecFromRole(ColorRole::OnSurfaceVariant)
+                                        : widgetMutedForeground()
   );
 
   const ImageSourceOptions artOptions{

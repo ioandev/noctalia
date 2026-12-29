@@ -1,0 +1,17 @@
+---
+title: bar_color
+description: A button that picks the bar's background color.
+sidebar:
+  order: 3
+---
+
+Left-click opens the color picker for the bar's [`background`](/noctalia/bar/#look); right-click goes back to the theme's color.
+
+| Setting | Type   | Default     | Description         |
+| ------- | ------ | ----------- | ------------------- |
+| `glyph` | string | `"palette"` | Icon of the button. |
+
+```toml
+[bar.default]
+start = ["launcher", "bar_size", "bar_color"]
+```

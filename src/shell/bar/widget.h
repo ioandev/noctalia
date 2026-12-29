@@ -159,6 +159,8 @@ public:
   ColorSpec widgetForegroundOr(const ColorSpec& fallback) const noexcept;
   // Resolved icon color: `[widget.*] icon_color` when set, else the foreground chain
   // (`color` → `capsule_foreground` → `fallback`), so a bare `color` still tints icons.
+  // For secondary text: a softer version of the colour the bar's text has.
+  ColorSpec widgetMutedForeground() const noexcept;
   ColorSpec widgetIconColorOr(const ColorSpec& fallback) const noexcept;
 
 protected:
