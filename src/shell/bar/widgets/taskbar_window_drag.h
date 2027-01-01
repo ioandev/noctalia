@@ -58,6 +58,11 @@ namespace taskbar_window_drag {
   [[nodiscard]] Drop home(const Strip& strip);
   [[nodiscard]] Layout arrange(const Strip& strip, const Drop& drop);
   [[nodiscard]] Layout mix(const Layout& from, const Layout& to, float t);
+  // A whole workspace on the move: `index` is its place among the others.
+  [[nodiscard]] Layout arrangeGroup(const Strip& strip, std::size_t index);
+  // `middle` is that of the dragged workspace. It changes places with a neighbour once its edge is
+  // over the neighbour's middle.
+  [[nodiscard]] std::size_t aimGroup(const Strip& strip, const Layout& shown, std::size_t current, float middle);
   // `shown` is the layout of `current`, which the pointer moves over.
   [[nodiscard]] Aim aim(const Strip& strip, const Layout& shown, const Drop& current, float pointer);
 

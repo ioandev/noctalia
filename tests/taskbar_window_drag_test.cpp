@@ -123,5 +123,25 @@ int main() {
     TEST_CHECK(!aim(s, l, home(s), l.groupMain[3] + 2.0F).edge.has_value());
     TEST_CHECK(aim(s, l, home(s), l.groupMain[1] + 2.0F).edge == 1U);
   }
+  // A whole workspace: the others keep their order and close up, and it settles wherever it stops.
+  for (const std::size_t source : {0U, 1U, 2U}) {
+    Strip s = strip(source, 0);
+    const Layout rest = arrangeGroup(s, source);
+    for (std::size_t g = 0; g < s.groups.size(); ++g) {
+      TEST_CHECK(near(rest.groupMain[g], s.groups[g].main));
+    }
+    const float length = s.groups.back().main + s.groups.back().size;
+    for (const float step : {1.0F, -1.0F, 61.0F, -61.0F}) {
+      std::size_t index = source;
+      for (float p = step > 0.0F ? 0.0F : length; p >= 0.0F && p <= length; p += step) {
+        for (int settle = 0; settle < 4; ++settle) {
+          index = aimGroup(s, arrangeGroup(s, index), index, p);
+        }
+        TEST_CHECK(aimGroup(s, arrangeGroup(s, index), index, p) == index);
+        TEST_CHECK(near(right(s, arrangeGroup(s, index)), length) || index == 3);
+      }
+      TEST_CHECK(std::abs(step) > 1.0F || index == (step > 0.0F ? 3U : 0U)); // both ends are in reach
+    }
+  }
   return 0;
 }

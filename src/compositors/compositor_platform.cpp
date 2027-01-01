@@ -1456,6 +1456,13 @@ bool CompositorPlatform::removeWorkspace(wl_output* output, const Workspace& wor
       && m_workspaceMetadataBackend->removeWorkspace(info->connectorName, workspace);
 }
 
+bool CompositorPlatform::moveWorkspace(wl_output* output, const Workspace& workspace, const Workspace& before) {
+  const auto* info = findOutputByWl(output);
+  return info != nullptr
+      && m_workspaceMetadataBackend != nullptr
+      && m_workspaceMetadataBackend->moveWorkspace(info->connectorName, workspace, before);
+}
+
 bool CompositorPlatform::canMoveWindows() const noexcept {
   return m_workspaceMetadataBackend != nullptr && m_workspaceMetadataBackend->canMoveWindows();
 }

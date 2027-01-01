@@ -368,6 +368,19 @@ bool NiriWorkspaceBackend::renameWorkspace(
   return m_runtime.requestAction(nlohmann::json{{"SetWorkspaceName", {{"name", name}, {"workspace", reference}}}});
 }
 
+bool NiriWorkspaceBackend::moveWorkspace(
+    const std::string& outputName, const Workspace& workspace, const Workspace& before
+) {
+  const WorkspaceState* moved = findWorkspace(outputName, workspace);
+  const WorkspaceState* next = findWorkspace(outputName, before);
+  if (moved == nullptr || next == nullptr || moved == next) {
+    return false;
+  }
+  // The place it leaves closes up first.
+  const int index = next->idx > moved->idx ? next->idx - 1 : next->idx;
+  return m_runtime.requestAction({{"MoveWorkspaceToIndex", {{"index", index}, {"reference", {{"Id", moved->id}}}}}});
+}
+
 bool NiriWorkspaceBackend::removeWorkspace(const std::string& outputName, const Workspace& workspace) {
   const WorkspaceState* target = findWorkspace(outputName, workspace);
   if (target == nullptr) {

@@ -18,7 +18,7 @@ They get a card of their own, with their names on it. You choose which windows g
 
 ## 2. You want a window somewhere else
 
-Drag its icon. The others make room as you pass, and the window goes where you let go. You never leave the workspace you're on.
+Drag its icon. The others make room as you pass, and the window goes where you let go. You never leave the workspace you're on. Whole workspaces move the same way: drag the name or the number.
 
 ![Before: 1: Drag me? I won't budge. 2: Go to my window, press a shortcut, and come back. After: an icon on its way along the bar. 1: Just pick me up. 2: We make room right away. 3: Hold me before a number for a second, and I get a workspace of my own.](images/02-drag.webp)
 

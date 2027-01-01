@@ -12,6 +12,7 @@
 #include "ui/palette.h"
 #include "ui/signal.h"
 
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -233,13 +234,16 @@ private:
     enum class Phase : std::uint8_t { Idle, Pressed, Moving, Landing };
     Phase phase = Phase::Idle;
     InputArea* area = nullptr;
-    std::string windowId;
+    std::string windowId; // empty when it is the whole workspace that moves
     BarPoint press;
     float restMiddle = 0.0F; // of the tile before it was lifted
     float pointer = 0.0F;    // where its middle is now
     bool away = false;       // pulled off the bar, which calls it off
     taskbar_window_drag::Strip strip;
+    // For a whole workspace `group` is its place among the others, from `first` to `last`.
     taskbar_window_drag::Drop drop;
+    std::size_t first = 0;
+    std::size_t last = 0;
     taskbar_window_drag::Layout from;
     taskbar_window_drag::Layout shown;
     taskbar_window_drag::Layout target;
@@ -264,6 +268,11 @@ private:
   void moveWindowDrag(InputArea& area);
   void endWindowDrag(bool commit);
   [[nodiscard]] bool beginWindowDrag();
+  [[nodiscard]] bool movesWorkspace() const noexcept { return m_windowDrag.windowId.empty(); }
+  // Whether the workspace of a group can change places, and the range it can go to.
+  [[nodiscard]] bool workspaceRange(std::size_t group, std::size_t& first, std::size_t& last) const;
+  [[nodiscard]] taskbar_window_drag::Drop windowDragHome() const;
+  void commitWorkspaceMove(std::size_t position);
   void aimWindowDrag();
   void setWindowDrop(const taskbar_window_drag::Drop& drop);
   void holdWindowDragEdge(std::optional<std::size_t> edge);
@@ -438,7 +447,9 @@ private:
   Box* m_activeTile = nullptr;
   Box* m_dragSlot = nullptr; // the room kept for a dragged window
   WindowDrag m_windowDrag;
-  std::string m_movedWindowId; // dropped last; its new workspace is no surprise
+  // Windows that change workspace before this did so because something was dropped here. Numbers
+  // are addresses, so one move can change those of many windows.
+  std::chrono::steady_clock::time_point m_movesExpectedUntil;
   std::vector<WindowDragGroup> m_windowDragGroups;
   Flex* m_activeGroup = nullptr;
   std::string m_tileWorkspace; // the workspace the tile stands on

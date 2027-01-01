@@ -82,6 +82,62 @@ namespace taskbar_window_drag {
     return out;
   }
 
+  Layout arrangeGroup(const Strip& strip, std::size_t index) {
+    Layout out;
+    const std::size_t count = strip.groups.size();
+    out.groupMain.resize(count);
+    out.groupSize.reserve(count);
+    out.tileMain.reserve(count);
+    for (const Group& group : strip.groups) {
+      out.groupSize.push_back(group.size);
+      std::vector<float>& tiles = out.tileMain.emplace_back();
+      for (const Tile& tile : group.tiles) {
+        tiles.push_back(tile.main);
+      }
+    }
+    if (count == 0) {
+      return out;
+    }
+    float cursor = strip.groups.front().main;
+    const auto place = [&](std::size_t g) {
+      out.groupMain[g] = cursor;
+      cursor += strip.groups[g].size + strip.groupGap;
+    };
+    std::size_t position = 0;
+    for (std::size_t g = 0; g < count; ++g) {
+      if (g == strip.sourceGroup) {
+        continue;
+      }
+      if (position == index) {
+        place(strip.sourceGroup);
+      }
+      place(g);
+      ++position;
+    }
+    if (index >= position) {
+      place(strip.sourceGroup);
+    }
+    out.slotMain = out.groupMain[strip.sourceGroup];
+    out.slotSize = strip.groups[strip.sourceGroup].size;
+    return out;
+  }
+
+  std::size_t aimGroup(const Strip& strip, const Layout& shown, std::size_t current, float middle) {
+    const float half = strip.groups[strip.sourceGroup].size * 0.5F;
+    std::size_t index = 0;
+    std::size_t position = 0;
+    for (std::size_t g = 0; g < strip.groups.size(); ++g) {
+      if (g == strip.sourceGroup) {
+        continue;
+      }
+      const float other = shown.groupMain[g] + (strip.groups[g].size * 0.5F);
+      const bool behind = position < current ? middle - half >= other : middle + half > other;
+      index += behind ? 1U : 0U;
+      ++position;
+    }
+    return index;
+  }
+
   Layout mix(const Layout& from, const Layout& to, float t) {
     Layout out = to;
     for (std::size_t g = 0; g < to.groupMain.size(); ++g) {

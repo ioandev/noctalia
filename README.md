@@ -30,6 +30,7 @@
 | ------------------------ | ------------------------------------ | ------------------------------------------------------------------------ |
 | Names                    | Shows the ones your compositor knows | **Right-click a number** and type one \*                                 |
 | Removing one you named   | A command in a terminal              | The bin next to its name. Its windows move to the workspace beside it \* |
+| Their order              | A shortcut, for the one you're on    | **Drag one by its name or number**, and its windows come along \*        |
 | The one you're on        | Has a border in another color        | Or stands on a tile that slides along when you switch                    |
 | The ones you're not on   | Show the same as the one you're on   | Can fade, or shrink to dots or a number                                  |
 | The size of their labels | Follows the bar                      | Follows the bar, or your own                                             |
