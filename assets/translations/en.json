@@ -196,7 +196,10 @@
         "upload": "Upload"
       },
       "taskbar": {
+        "force-close": "Kill it ({count} windows, unsaved work is lost)",
+        "force-close-one": "Kill it (unsaved work is lost)",
         "rename": "Rename…",
+        "still-open": "{app} is still open",
         "workspace-name": "Workspace name"
       },
       "volume": {

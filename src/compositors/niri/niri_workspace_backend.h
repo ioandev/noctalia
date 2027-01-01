@@ -45,6 +45,7 @@ public:
   std::optional<std::string> focusedWindowId() const override;
   bool focusWindowById(const std::string& windowId, bool warpPointer = false) override;
   bool closeWindowById(const std::string& windowId) override;
+  std::optional<WindowProcess> windowProcess(const std::string& windowId) const override;
   bool canRenameWorkspaces() const noexcept override { return true; }
   bool renameWorkspace(const std::string& outputName, const Workspace& workspace, const std::string& name) override;
   void cleanup() override;
@@ -54,6 +55,7 @@ private:
     std::optional<std::uint64_t> workspaceId;
     std::string appId;
     std::string title;
+    std::int32_t pid = 0;
     std::int32_t x = 0;
     std::int32_t y = 0;
 

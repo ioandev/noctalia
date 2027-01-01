@@ -227,6 +227,22 @@ namespace {
     return std::max(0.0F, shellCross - 2.0F * (outerBorder + innerBorder + nestGap));
   }
 
+  constexpr std::int32_t kForceCloseEntry = -6;
+
+  // Windows that were asked to close, per program. Kept outside the widget: it is rebuilt often,
+  // and every bar has one.
+  struct CloseAttempt {
+    std::vector<std::string> windowIds;
+    std::chrono::steady_clock::time_point at;
+  };
+  std::unordered_map<std::string, CloseAttempt>& closeAttempts() {
+    static std::unordered_map<std::string, CloseAttempt> attempts;
+    return attempts;
+  }
+  // Sooner than this, a program may still be closing; later, the earlier try was about something else.
+  constexpr std::chrono::milliseconds kCloseNoticed{1000};
+  constexpr std::chrono::minutes kCloseForgotten{5};
+
   // Context menu entry that renames a tile; the other ids are listed in openTaskContextMenu().
   constexpr std::int32_t kRenameEntry = -5;
 
@@ -3420,8 +3436,10 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
   }
   m_contextMenuPopup->setShadowConfig(m_configService.config().shell.shadow);
   m_contextMenuPopup->setOnActivate([this, entryActions, entryAppName, entryWorkingDir, entryTerminal, menuEntry,
-                                     isPinned, infoClose, minimizeActions, title = patternTitle(task), areaPtr = &area,
-                                     pointerSurface](const ContextMenuControlEntry& entry) {
+                                     isPinned, infoClose, minimizeActions, title = patternTitle(task),
+                                     closeName = menuEntry.has_value() && !menuEntry->name.empty() ? menuEntry->name
+                                                                                                   : task.appId,
+                                     areaPtr = &area, pointerSurface](const ContextMenuControlEntry& entry) {
     if (entry.id == kRenameEntry) {
       // The menu is closed by now, so the pointer is on no surface yet: use the bar it opened from.
       const bool there = std::ranges::contains(m_taskTiles, areaPtr, &TaskTile::area);
@@ -3471,6 +3489,20 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
         });
       }
       return;
+    }
+    if ((entry.id == -1 || entry.id == -2) && infoClose) {
+      std::vector<std::string> windowIds;
+      if (entry.id == -2) {
+        for (const auto& window : m_contextMenuInfoWindows) {
+          windowIds.push_back(window.identifier);
+        }
+      }
+      if (windowIds.empty()) {
+        windowIds.push_back(m_contextMenuInfoPrimary.identifier);
+      }
+      if (offerForceClose(closeName, windowIds)) {
+        return;
+      }
     }
     if (entry.id == -1) {
       if (infoClose) {
@@ -3556,29 +3588,72 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
     };
   }
 
-  m_contextMenuPopup->open(
-      ContextMenuPopupRequest{
-          .entries = std::move(entries),
-          .minMenuWidth = kTaskMenuWidth * m_contentScale,
-          .maxMenuWidth = Style::menuAutoMaxWidth * m_contentScale,
-          .maxVisible = 12,
-          .anchor =
-              PopupAnchorRect{
-                  .x = static_cast<std::int32_t>(std::round(anchorX)),
-                  .y = static_cast<std::int32_t>(std::round(anchorY)),
-                  .width = static_cast<std::int32_t>(std::round(anchorW)),
-                  .height = static_cast<std::int32_t>(std::round(anchorH)),
-              },
-          .parent =
-              PopupSurfaceParent{
-                  .attach = LayerShell::popupAttach(layerSurface),
-                  .output = m_output,
-                  .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(pointerSurface),
-              },
-          .pointerParentSurface = pointerSurface,
-          .placement = placement,
-      }
-  );
+  m_contextMenuRequest = ContextMenuPopupRequest{
+      .minMenuWidth = kTaskMenuWidth * m_contentScale,
+      .maxMenuWidth = Style::menuAutoMaxWidth * m_contentScale,
+      .maxVisible = 12,
+      .anchor =
+          PopupAnchorRect{
+              .x = static_cast<std::int32_t>(std::round(anchorX)),
+              .y = static_cast<std::int32_t>(std::round(anchorY)),
+              .width = static_cast<std::int32_t>(std::round(anchorW)),
+              .height = static_cast<std::int32_t>(std::round(anchorH)),
+          },
+      .parent =
+          PopupSurfaceParent{
+              .attach = LayerShell::popupAttach(layerSurface),
+              .output = m_output,
+              .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(pointerSurface),
+          },
+      .pointerParentSurface = pointerSurface,
+      .placement = placement,
+  };
+  ContextMenuPopupRequest request = m_contextMenuRequest;
+  request.entries = std::move(entries);
+  m_contextMenuPopup->open(std::move(request));
+}
+
+bool TaskbarWidget::offerForceClose(const std::string& app, const std::vector<std::string>& windowIds) {
+  const auto now = std::chrono::steady_clock::now();
+  auto& attempts = closeAttempts();
+  std::erase_if(attempts, [now](const auto& entry) { return now - entry.second.at > kCloseForgotten; });
+  const auto earlier = attempts.find(app);
+  const bool stillOpen = earlier != attempts.end()
+      && now - earlier->second.at >= kCloseNoticed
+      && std::ranges::any_of(windowIds, [&](const std::string& id) {
+                           return std::ranges::contains(earlier->second.windowIds, id);
+                         });
+  const auto processes = stillOpen ? m_platform.processesOfWindows(windowIds) : std::vector<WindowProcess>{};
+  if (processes.empty()) {
+    attempts[app] = CloseAttempt{.windowIds = windowIds, .at = now};
+    return false;
+  }
+
+  std::size_t windowCount = 0;
+  for (const WindowProcess& process : processes) {
+    windowCount += process.windowCount;
+  }
+  ContextMenuPopupRequest request = m_contextMenuRequest;
+  request.entries = {
+      ContextMenuControlEntry{
+          .id = -3, .label = i18n::tr("bar.widgets.taskbar.still-open", "app", app), .enabled = false, .header = true
+      },
+      ContextMenuControlEntry{
+          .id = kForceCloseEntry,
+          .label = windowCount == 1 ? i18n::tr("bar.widgets.taskbar.force-close-one")
+                                    : i18n::tr("bar.widgets.taskbar.force-close", "count", std::to_string(windowCount)),
+      },
+      ContextMenuControlEntry{.id = -3, .label = i18n::tr("common.actions.cancel")},
+  };
+  request.initialHighlight = request.entries.size();
+  m_contextMenuPopup->setOnActivate([platform = &m_platform, app, processes](const ContextMenuControlEntry& entry) {
+    if (entry.id == kForceCloseEntry) {
+      closeAttempts().erase(app);
+      platform->forceClose(processes);
+    }
+  });
+  m_contextMenuPopup->open(std::move(request));
+  return true;
 }
 
 void TaskbarWidget::openNameEditor(

@@ -330,6 +330,17 @@ bool NiriWorkspaceBackend::closeWindowById(const std::string& windowId) {
   );
 }
 
+std::optional<WindowProcess> NiriWorkspaceBackend::windowProcess(const std::string& windowId) const {
+  const auto id = parseUnsigned(windowId);
+  const auto window = id.has_value() ? m_windows.find(*id) : m_windows.end();
+  if (window == m_windows.end() || window->second.pid <= 0) {
+    return std::nullopt;
+  }
+  const std::int32_t pid = window->second.pid;
+  const auto count = std::ranges::count_if(m_windows, [pid](const auto& entry) { return entry.second.pid == pid; });
+  return WindowProcess{.pid = pid, .windowCount = static_cast<std::size_t>(count)};
+}
+
 bool NiriWorkspaceBackend::renameWorkspace(
     const std::string& outputName, const Workspace& workspace, const std::string& name
 ) {
@@ -684,6 +695,10 @@ bool NiriWorkspaceBackend::applyWindowFields(const nlohmann::json& json, WindowS
     }
     state.appId = std::move(appId);
     changed = true;
+  }
+
+  if (const auto pid = jsonOptionalUnsigned(json, "pid"); pid.has_value()) {
+    state.pid = static_cast<std::int32_t>(*pid);
   }
 
   if (json.contains("title")) {

@@ -1424,6 +1424,31 @@ void CompositorPlatform::activateWorkspace(wl_output* output, const Workspace& w
   }
 }
 
+std::vector<WindowProcess> CompositorPlatform::processesOfWindows(const std::vector<std::string>& windowIds) const {
+  std::vector<WindowProcess> processes;
+  if (m_workspaceMetadataBackend == nullptr) {
+    return processes;
+  }
+  for (const std::string& id : windowIds) {
+    const auto process = m_workspaceMetadataBackend->windowProcess(id);
+    if (process.has_value()
+        && !std::ranges::contains(processes, process->pid, &WindowProcess::pid)
+        && ForceClose::allowed(process->pid)) {
+      processes.push_back(*process);
+    }
+  }
+  return processes;
+}
+
+void CompositorPlatform::forceClose(const std::vector<WindowProcess>& processes) {
+  std::vector<pid_t> pids;
+  pids.reserve(processes.size());
+  for (const WindowProcess& process : processes) {
+    pids.push_back(process.pid);
+  }
+  m_forceClose.close(pids);
+}
+
 bool CompositorPlatform::canRenameWorkspaces() const noexcept {
   return m_workspaceMetadataBackend != nullptr && m_workspaceMetadataBackend->canRenameWorkspaces();
 }

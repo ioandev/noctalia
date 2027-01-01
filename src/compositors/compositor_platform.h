@@ -3,6 +3,7 @@
 #include "compositors/keyboard_backend.h"
 #include "compositors/workspace_backend.h"
 #include "shell/wayland/wayland_toplevels.h"
+#include "system/force_close.h"
 #include "wayland/wayland_connection.h"
 
 #include <chrono>
@@ -171,6 +172,10 @@ public:
   void activateWorkspace(const std::string& id);
   void activateWorkspace(wl_output* output, const std::string& id);
   void activateWorkspace(wl_output* output, const Workspace& workspace);
+  // The programs behind these windows that can be ended by force; empty where that is not known.
+  [[nodiscard]] std::vector<WindowProcess> processesOfWindows(const std::vector<std::string>& windowIds) const;
+  // Ends them, with everything in them that is not saved.
+  void forceClose(const std::vector<WindowProcess>& processes);
   [[nodiscard]] bool canRenameWorkspaces() const noexcept;
   // An empty name takes the workspace's name away.
   bool renameWorkspace(wl_output* output, const Workspace& workspace, const std::string& name);
@@ -237,6 +242,8 @@ public:
   compositors::CompositorEventSubscriptions& eventSubscriptions() noexcept { return *m_eventSubscriptions; }
 
 private:
+  ForceClose m_forceClose;
+
   struct WorkspaceModelSnapshot {
     std::uint32_t outputName = 0;
     std::vector<Workspace> workspaces;

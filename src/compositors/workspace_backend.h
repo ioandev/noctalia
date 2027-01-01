@@ -27,6 +27,11 @@ struct Workspace {
   bool occupied = false;
 };
 
+struct WindowProcess {
+  std::int32_t pid = 0;
+  std::size_t windowCount = 0;
+};
+
 struct WorkspaceWindow {
   std::string windowId;
   std::string workspaceKey;
@@ -184,6 +189,8 @@ namespace compositors {
     // both interfaces don't hit a conflicting-return-type override.
     virtual bool focusWindowById(const std::string& /*windowId*/, bool /*warpPointer*/ = false) { return false; }
     virtual bool closeWindowById(const std::string& /*windowId*/) { return false; }
+    // Process a window belongs to, and all the windows that process has.
+    virtual std::optional<WindowProcess> windowProcess(const std::string& /*windowId*/) const { return std::nullopt; }
     virtual bool canRenameWorkspaces() const noexcept { return false; }
     // Names a workspace, or takes its name away when `name` is empty.
     virtual bool renameWorkspace(

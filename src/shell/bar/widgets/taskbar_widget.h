@@ -6,6 +6,7 @@
 #include "system/desktop_entry.h"
 #include "system/icon_resolver.h"
 #include "system/window_state.h"
+#include "ui/controls/context_menu_popup.h"
 #include "ui/palette.h"
 #include "ui/signal.h"
 
@@ -227,6 +228,9 @@ private:
   static const std::string& displayTitle(const TaskModel& task) noexcept;
   // The title as drawn on a tile: displayTitle() after `title_pattern`.
   [[nodiscard]] std::string patternTitle(const TaskModel& task) const;
+  // True when this is the second try at closing these windows and they can be ended by force: then
+  // it has asked, in place of the menu that was just used.
+  bool offerForceClose(const std::string& app, const std::vector<std::string>& windowIds);
   void openNameEditor(
       wl_surface* surface, const Node& target, std::string value, std::string placeholder,
       std::function<void(const std::string&)> onAccept
@@ -392,6 +396,7 @@ private:
   std::unordered_map<std::string, std::size_t> m_groupedAppCycleCursor;
   std::unordered_map<std::string, std::string> m_appIconsByLower;
   std::unique_ptr<ContextMenuPopup> m_contextMenuPopup;
+  ContextMenuPopupRequest m_contextMenuRequest; // the one last opened, without its entries
   std::vector<zwlr_foreign_toplevel_handle_v1*> m_contextMenuHandles;
   zwlr_foreign_toplevel_handle_v1* m_contextMenuPrimaryHandle = nullptr;
   // KDE and Niri ext-foreign-toplevel tasks close through ToplevelInfo rather
