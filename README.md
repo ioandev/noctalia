@@ -1,3 +1,68 @@
+![Noctalia, wide awake. Every machine by its name. Any size, any color, one click. And windows you can pick up.](docs/before-and-after/images/00-hero.webp)
+
+# Ioan's Noctalia
+
+**Pick up a window and put it on another workspace. See every virtual machine by its name. Change the size and the color of the bar on the bar.**
+
+[Noctalia](https://github.com/noctalia-dev/noctalia) is a wonderful desktop shell for Wayland. This fork follows it closely and adds what its settings can't do. Nothing looks different until you turn it on.
+
+### [👀 See it before and after →](docs/before-and-after/README.md)
+
+[![Before, an icon on the taskbar stays where it is. After, you drag it to another workspace, and the others make room.](docs/before-and-after/images/02-drag.webp)](docs/before-and-after/README.md)
+
+### [Install it →](docs/before-and-after/README.md#stay-up-late)
+
+## Everything that changed
+
+### Your windows
+
+|                               | Noctalia                                                  | Ioan's Noctalia                                                                                                    |
+| ----------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Dragging an icon              | Puts pinned apps in order                                 | Also **moves the window**: to another place, another workspace, or a new one in between. You stay where you are \* |
+| Which windows a taskbar shows | All of them, one workspace, or all but some workspaces    | You choose by app and title, so your virtual machines can have **a card of their own**                             |
+| Titles                        | The whole title, when windows aren't grouped by workspace | Also just the part you need, such as the name of the machine. Right-click to call it something else                |
+| An app that won't close       | Close                                                     | Close. The second time, it offers to **kill it** \*                                                                |
+
+### Your workspaces
+
+|                          | Noctalia                             | Ioan's Noctalia                                       |
+| ------------------------ | ------------------------------------ | ----------------------------------------------------- |
+| Names                    | Shows the ones your compositor knows | **Right-click a number** and type one \*              |
+| The one you're on        | Has a border in another color        | Or stands on a tile that slides along when you switch |
+| The ones you're not on   | Show the same as the one you're on   | Can fade, or shrink to dots or a number               |
+| The size of their labels | Follows the bar                      | Follows the bar, or your own                          |
+
+### The bar
+
+|                  | Noctalia                                                      | Ioan's Noctalia                                                                      |
+| ---------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Size             | Height, content, corners, and gaps, each with its own setting | The same, or **one slider on the bar** for all of them                               |
+| Background color | From the theme                                                | From the theme, or **any color**, from a palette on the bar. The text stays readable |
+| Separate cards   | You can build them from capsule groups                        | One setting, in the middle or spread out                                             |
+| Song and artist  | On one line                                                   | On one line or two                                                                   |
+| Clock            | One size for all lines                                        | The same, or a large first line                                                      |
+
+### The rest of the screen
+
+|                          | Noctalia                    | Ioan's Noctalia                                                                                                       |
+| ------------------------ | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Clock on the lock screen | A widget you place yourself | The same, or one switch for a large one that fits every screen                                                        |
+| A frame around it        | –                           | With the bar growing out of it, your workspaces along an edge, and a light that goes around when a notification comes |
+| Scripts                  | –                           | `noctalia msg frame-pulse` and `frame-progress`: your build is done, and the frame tells you                          |
+
+\* On [niri](https://github.com/YaLTeR/niri).
+
+### What you give up
+
+- There's no package. You build it yourself, and again when you want an update.
+- The new parts are only in English so far.
+- Dragging, naming, and killing only work on niri. Killing doesn't work for X11 apps.
+- Updates from Noctalia arrive when I merge them. If you want them first, or anything above isn't for you, [the original](https://github.com/noctalia-dev/noctalia) is excellent.
+
+---
+
+What follows is the README of Noctalia itself.
+
 <p align="center">
   <img src="https://assets.noctalia.dev/noctalia-logo.svg?v=2" alt="Noctalia Logo" style="width: 192px" />
 </p>

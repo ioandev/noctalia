@@ -1,0 +1,74 @@
+# The look in the "after" pictures. Copy it to ~/.config/noctalia/
+
+[bar.default]
+position = "bottom"
+cards = "gathered"
+card_gap = 10
+start = [ "control-center", "launcher", "wallpaper", "bar_size", "bar_color", "media", "card_break", "vms" ]
+center = [ "taskbar" ]
+end = [ "tray", "notifications", "network", "bluetooth", "volume", "battery", "session", "clock" ]
+size = 0.95
+scale = 1.2
+thickness = 52
+padding = 14
+widget_spacing = 14
+margin_edge = 12
+margin_ends = 24
+radius = 18
+radius_top_left = 18
+radius_top_right = 18
+radius_bottom_left = 18
+radius_bottom_right = 18
+border = "outline_variant"
+border_width = 1
+background_opacity = 0.94
+font_weight = 500
+color = "on_surface"
+icon_color = "on_surface_variant"
+capsule = false
+
+[lockscreen]
+clock = true
+clock_format = "{:%-I:%M}"
+
+[widget.clock]
+emphasis = true
+format = "{:%-I:%M %p}\n{:%a %-d %b}"
+
+[widget.media]
+stacked = true
+hide_when_no_media = true
+art_size = 30
+font_scale = 0.92
+min_length = 0
+max_length = 230
+
+# Windows by workspace, without the virtual machines
+[widget.taskbar]
+group_by_workspace = true
+workspace_group_style = "tile"
+workspace_group_capsule = true
+workspace_group_active_border_color = "surface_container_highest"
+workspace_label_placement = "inside"
+workspace_label_size = 11
+inactive_group_content = "icons"
+inactive_group_opacity = 0.8
+group_single_icon_per_app = false
+minimal = true
+icon_scale = 1.25
+exclude_windows = [ "virt-manager~on QEMU/KVM" ]
+focused_color = "primary"
+occupied_color = "on_surface_variant"
+empty_color = "on_surface_variant"
+
+# A card for the virtual machines of virt-manager. Anything can have one: change the filter.
+[widget.vms]
+type = "taskbar"
+only_windows = [ "virt-manager~on QEMU/KVM" ]
+title_pattern = "^(?:Press .*? pointer[.] )?(.*?) on QEMU/KVM"
+show_window_title = true
+window_title_max_width = 110
+show_all_outputs = true
+icon_scale = 1.1
+inactive_opacity = 0.7
+item_spacing = 10
