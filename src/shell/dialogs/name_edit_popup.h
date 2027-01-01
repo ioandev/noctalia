@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 
 class Button;
 class Input;
+class Label;
 
 // A single text field that opens right next to what it renames, for something on a bar. Enter
 // confirms; Escape or a click elsewhere leaves the name as it was.
@@ -25,6 +27,8 @@ struct NameEditRequest {
   std::string placeholder;
   PopupKeyboardGrab keyboardGrab;
   std::function<void(const std::string&)> onAccept;
+  // What is wrong with a name, to show instead of accepting it; empty when it is fine.
+  std::function<std::string(const std::string&)> check;
   // With it, a button beside the field removes the thing altogether.
   std::function<void()> onRemove;
   std::string removeTooltip;
@@ -56,9 +60,12 @@ private:
   bool openFor(NameEditRequest request);
   void accept(const std::string& value);
   void remove();
+  [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> popupSize() const;
 
   NameEditRequest m_request;
   Input* m_input = nullptr;
   Button* m_remove = nullptr;
+  Label* m_message = nullptr;
+  std::string m_problem;
   std::function<void()> m_releaseKeyboard;
 };

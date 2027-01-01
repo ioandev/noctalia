@@ -184,6 +184,8 @@ protected:
   virtual void runUpdatePhase() {}
   virtual bool preDispatchKeyboard(const KeyboardEvent& /*event*/) { return false; }
   virtual void onSheetClose() {}
+  // Gives an open popup another content size. Its content is built anew at the next frame.
+  void resizeContent(std::uint32_t width, std::uint32_t height);
   // Surface openPopup() attaches to. Null picks the one the last input was on.
   virtual wl_surface* requestedParent() const { return nullptr; }
   // Where openPopup() puts the popup on its parent. `config` comes centred on the parent.

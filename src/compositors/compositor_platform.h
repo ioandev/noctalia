@@ -181,6 +181,9 @@ public:
   [[nodiscard]] bool canMoveWindows() const noexcept;
   bool moveWindow(wl_output* output, const WindowMove& move);
   [[nodiscard]] bool canRenameWorkspaces() const noexcept;
+  // What keeps a workspace from getting this name, to tell the user; empty when nothing does.
+  [[nodiscard]] std::string
+  workspaceNameProblem(wl_output* output, const Workspace& workspace, const std::string& name) const;
   // An empty name takes the workspace's name away.
   bool renameWorkspace(wl_output* output, const Workspace& workspace, const std::string& name);
   std::size_t addWorkspacePollFds(std::vector<pollfd>& fds) const;

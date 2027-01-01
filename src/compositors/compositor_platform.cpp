@@ -28,6 +28,7 @@
 #include "compositors/workspace_alert_service.h"
 #include "core/deferred_call.h"
 #include "core/log.h"
+#include "i18n/i18n.h"
 #include "shell/wayland/compositor_globals.h"
 #include "shell/wayland/foreign_toplevels.h"
 #include "shell/wayland/hyprland/focus_grab_service.h"
@@ -1476,6 +1477,20 @@ bool CompositorPlatform::moveWindow(wl_output* output, const WindowMove& move) {
 
 bool CompositorPlatform::canRenameWorkspaces() const noexcept {
   return m_workspaceMetadataBackend != nullptr && m_workspaceMetadataBackend->canRenameWorkspaces();
+}
+
+std::string
+CompositorPlatform::workspaceNameProblem(wl_output* output, const Workspace& workspace, const std::string& name) const {
+  const auto* info = findOutputByWl(output);
+  if (info == nullptr || m_workspaceMetadataBackend == nullptr) {
+    return {};
+  }
+  const auto taken = m_workspaceMetadataBackend->outputWithWorkspaceName(info->connectorName, workspace, name);
+  if (!taken.has_value()) {
+    return {};
+  }
+  return *taken == info->connectorName ? i18n::tr("bar.widgets.taskbar.name-taken")
+                                       : i18n::tr("bar.widgets.taskbar.name-taken-on", "output", *taken);
 }
 
 bool CompositorPlatform::renameWorkspace(wl_output* output, const Workspace& workspace, const std::string& name) {

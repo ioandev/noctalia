@@ -53,6 +53,15 @@ int main() {
         }}}
   );
   TEST_CHECK(backend.workspaceKeys("DP-1") == std::vector<std::string>({"development", "2"}));
+  // Names are unique, whatever their case, and a workspace may keep its own.
+  Workspace first;
+  first.index = 1;
+  Workspace second;
+  second.index = 2;
+  TEST_CHECK(backend.outputWithWorkspaceName("DP-1", second, "Development") == std::optional<std::string>("DP-1"));
+  TEST_CHECK(!backend.outputWithWorkspaceName("DP-1", first, "development").has_value());
+  TEST_CHECK(!backend.outputWithWorkspaceName("DP-1", second, "other").has_value());
+  TEST_CHECK(!backend.outputWithWorkspaceName("DP-1", second, "").has_value());
   changes = 0;
   backend.handleEvent(
       "WindowsChanged",

@@ -214,6 +214,12 @@ namespace compositors {
     // Moves a window without going there: focus stays where it is.
     virtual bool moveWindow(const std::string& /*outputName*/, const WindowMove& /*move*/) { return false; }
     virtual bool canRenameWorkspaces() const noexcept { return false; }
+    // The output that already has another workspace with this name. Names are unique on all outputs.
+    virtual std::optional<std::string> outputWithWorkspaceName(
+        const std::string& /*outputName*/, const Workspace& /*except*/, const std::string& /*name*/
+    ) const {
+      return std::nullopt;
+    }
     // Names a workspace, or takes its name away when `name` is empty.
     virtual bool renameWorkspace(
         const std::string& /*outputName*/, const Workspace& /*workspace*/, const std::string& /*name*/

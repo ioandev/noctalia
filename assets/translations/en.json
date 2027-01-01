@@ -198,6 +198,8 @@
       "taskbar": {
         "force-close": "Kill it ({count} windows, unsaved work is lost)",
         "force-close-one": "Kill it (unsaved work is lost)",
+        "name-taken": "This name is taken",
+        "name-taken-on": "Already used on {output}",
         "no-machine-to-open": "All virtual machines are open",
         "open-machine": "Open a virtual machine",
         "remove-workspace": "Remove this workspace. Its windows move to the one next to it",

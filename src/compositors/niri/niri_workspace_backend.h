@@ -51,6 +51,9 @@ public:
   bool canMoveWindows() const noexcept override { return true; }
   bool moveWindow(const std::string& outputName, const WindowMove& move) override;
   bool canRenameWorkspaces() const noexcept override { return true; }
+  std::optional<std::string> outputWithWorkspaceName(
+      const std::string& outputName, const Workspace& except, const std::string& name
+  ) const override;
   bool renameWorkspace(const std::string& outputName, const Workspace& workspace, const std::string& name) override;
   void cleanup() override;
 

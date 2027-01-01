@@ -232,6 +232,24 @@ void DialogPopupHost::destroyPopup() {
   m_chrome = {};
 }
 
+void DialogPopupHost::resizeContent(std::uint32_t width, std::uint32_t height) {
+  if (m_surface == nullptr) {
+    return;
+  }
+  m_inputDispatcher.setSceneRoot(nullptr);
+  m_surface->setSceneRoot(nullptr);
+  m_bgNode = nullptr;
+  m_panelShadow = nullptr;
+  m_contentNode = nullptr;
+  m_sceneRoot.reset();
+  m_chrome = popup_chrome::computeGeometry(
+      static_cast<float>(width), static_cast<float>(height), settings().shadow, Style::popupShadowsEnabled()
+  );
+  m_surface->resize(m_chrome.surfaceWidth, m_chrome.surfaceHeight, false);
+  popup_chrome::setContentInputRegion(*m_surface, m_chrome);
+  m_surface->requestLayout();
+}
+
 void DialogPopupHost::closeAfterAccept() { destroyPopup(); }
 
 DialogPopupSettings DialogPopupHost::settings() const { return m_settings ? m_settings() : DialogPopupSettings{}; }

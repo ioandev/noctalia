@@ -4493,7 +4493,8 @@ bool TaskbarWidget::offerForceClose(const std::string& app, const std::vector<st
 
 void TaskbarWidget::openNameEditor(
     wl_surface* surface, const Node& target, std::string value, std::string placeholder,
-    std::function<void(const std::string&)> onAccept, std::function<void()> onRemove
+    std::function<void(const std::string&)> onAccept, std::function<void()> onRemove,
+    std::function<std::string(const std::string&)> check
 ) {
   float x = 0.0F;
   float y = 0.0F;
@@ -4509,6 +4510,7 @@ void TaskbarWidget::openNameEditor(
       .placeholder = std::move(placeholder),
       .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(surface),
       .onAccept = std::move(onAccept),
+      .check = std::move(check),
       .onRemove = std::move(onRemove),
       .removeTooltip = i18n::tr("bar.widgets.taskbar.remove-workspace"),
   });
@@ -4533,7 +4535,11 @@ void TaskbarWidget::renameWorkspace(const WorkspaceModel& model, const Node& tar
         const std::string name = StringUtils::trim(typed);
         (void)platform->renameWorkspace(output, workspace, name == number ? std::string() : name);
       },
-      std::move(onRemove)
+      std::move(onRemove),
+      [platform, number, output = workspaceHostOutput(model), workspace = model.workspace](const std::string& typed) {
+        const std::string name = StringUtils::trim(typed);
+        return name == number ? std::string() : platform->workspaceNameProblem(output, workspace, name);
+      }
   );
 }
 

@@ -354,6 +354,19 @@ NiriWorkspaceBackend::findWorkspace(const std::string& outputName, const Workspa
   return nullptr;
 }
 
+std::optional<std::string> NiriWorkspaceBackend::outputWithWorkspaceName(
+    const std::string& outputName, const Workspace& except, const std::string& name
+) const {
+  const WorkspaceState* self = findWorkspace(outputName, except);
+  const std::string lower = StringUtils::toLower(name); // as niri compares them
+  for (const auto& [id, workspace] : m_workspaces) {
+    if ((self == nullptr || id != self->id) && !name.empty() && StringUtils::toLower(workspace.name) == lower) {
+      return workspace.output;
+    }
+  }
+  return std::nullopt;
+}
+
 bool NiriWorkspaceBackend::renameWorkspace(
     const std::string& outputName, const Workspace& workspace, const std::string& name
 ) {

@@ -5,10 +5,12 @@
 #include "ui/builders.h"
 #include "ui/controls/button.h"
 #include "ui/controls/input.h"
+#include "ui/controls/label.h"
 #include "ui/style.h"
 #include "wayland/wayland_connection.h"
 #include "xdg-shell-client-protocol.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -16,6 +18,7 @@ namespace {
   constexpr float kFieldWidth = 200.0F;
   constexpr float kFieldHeight = 34.0F;
   constexpr float kButtonGap = 6.0F;
+  constexpr float kMessageHeight = 22.0F;
   constexpr std::int32_t kGap = 6; // between the field and what it renames
 
   NameEditPopup* s_popup = nullptr;
@@ -45,17 +48,24 @@ bool NameEditPopup::openFor(NameEditRequest request) {
   if (m_request.keyboardGrab) {
     m_releaseKeyboard = m_request.keyboardGrab();
   }
-  const float scale = uiScale();
-  const float padding = computePadding(scale) * 2.0F;
-  const float width = kFieldWidth + (m_request.onRemove ? kFieldHeight + kButtonGap : 0.0F);
-  const bool opened = openPopup(
-      static_cast<std::uint32_t>(std::ceil((width * scale) + padding)),
-      static_cast<std::uint32_t>(std::ceil((kFieldHeight * scale) + padding))
-  );
+  m_problem.clear();
+  const auto [width, height] = popupSize();
+  const bool opened = openPopup(width, height);
   if (!opened && m_releaseKeyboard) {
     std::exchange(m_releaseKeyboard, nullptr)();
   }
   return opened;
+}
+
+std::pair<std::uint32_t, std::uint32_t> NameEditPopup::popupSize() const {
+  const float scale = uiScale();
+  const float padding = computePadding(scale) * 2.0F;
+  const float width = kFieldWidth + (m_request.onRemove ? kFieldHeight + kButtonGap : 0.0F);
+  const float height = kFieldHeight + (m_problem.empty() ? 0.0F : kMessageHeight);
+  return {
+      static_cast<std::uint32_t>(std::ceil((width * scale) + padding)),
+      static_cast<std::uint32_t>(std::ceil((height * scale) + padding))
+  };
 }
 
 popup_chrome::Attachment
@@ -104,6 +114,24 @@ void NameEditPopup::populateContent(Node* contentParent, std::uint32_t /*width*/
       })
   );
   m_input->selectAll();
+  m_message = nullptr;
+  m_remove = nullptr;
+  if (!m_problem.empty()) {
+    m_input->setInvalid(true);
+    contentParent->addChild(
+        ui::label({
+            .out = &m_message,
+            .text = m_problem,
+            .fontSize = Style::fontSizeCaption * scale,
+            .color = colorSpecFromRole(ColorRole::Error),
+            .maxLines = 1,
+        })
+    );
+    m_input->setOnChange([this](const std::string&) {
+      m_input->setInvalid(false);
+      m_message->setVisible(false);
+    });
+  }
   if (m_request.onRemove) {
     contentParent->addChild(
         ui::button({
@@ -119,6 +147,15 @@ void NameEditPopup::populateContent(Node* contentParent, std::uint32_t /*width*/
 }
 
 void NameEditPopup::layoutSheet(float contentWidth, float contentHeight) {
+  if (m_message != nullptr) {
+    const float messageHeight = kMessageHeight * uiScale();
+    contentHeight -= messageHeight;
+    m_message->setMaxWidth(contentWidth);
+    m_message->measure(renderer());
+    m_message->setPosition(
+        Style::spaceXs * uiScale(), contentHeight + std::max(0.0F, messageHeight - m_message->height())
+    );
+  }
   if (m_input != nullptr) {
     const float button = m_remove != nullptr ? contentHeight + (kButtonGap * uiScale()) : 0.0F;
     m_input->setSize(contentWidth - button, contentHeight);
@@ -136,6 +173,7 @@ InputArea* NameEditPopup::initialFocusArea() { return m_input != nullptr ? m_inp
 void NameEditPopup::onSheetClose() {
   m_input = nullptr;
   m_remove = nullptr;
+  m_message = nullptr;
   if (m_releaseKeyboard) {
     std::exchange(m_releaseKeyboard, nullptr)();
   }
@@ -151,6 +189,14 @@ void NameEditPopup::remove() {
 }
 
 void NameEditPopup::accept(const std::string& value) {
+  if (std::string problem = m_request.check ? m_request.check(value) : std::string(); !problem.empty()) {
+    m_problem = std::move(problem);
+    m_request.value = value;
+    m_input = nullptr;
+    const auto [width, height] = popupSize();
+    resizeContent(width, height);
+    return;
+  }
   auto onAccept = std::move(m_request.onAccept);
   m_request = {};
   closeAfterAccept();

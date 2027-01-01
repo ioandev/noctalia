@@ -328,7 +328,8 @@ private:
   bool offerForceClose(const std::string& app, const std::vector<std::string>& windowIds);
   void openNameEditor(
       wl_surface* surface, const Node& target, std::string value, std::string placeholder,
-      std::function<void(const std::string&)> onAccept, std::function<void()> onRemove = {}
+      std::function<void(const std::string&)> onAccept, std::function<void()> onRemove = {},
+      std::function<std::string(const std::string&)> check = {}
   );
   void renameWorkspace(const WorkspaceModel& model, const Node& target);
   void renameTitle(wl_surface* surface, const std::string& title, const Node& target);
