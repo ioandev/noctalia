@@ -46,6 +46,8 @@ public:
   bool focusWindowById(const std::string& windowId, bool warpPointer = false) override;
   bool closeWindowById(const std::string& windowId) override;
   std::optional<WindowProcess> windowProcess(const std::string& windowId) const override;
+  bool canMoveWindows() const noexcept override { return true; }
+  bool moveWindow(const std::string& outputName, const WindowMove& move) override;
   bool canRenameWorkspaces() const noexcept override { return true; }
   bool renameWorkspace(const std::string& outputName, const Workspace& workspace, const std::string& name) override;
   void cleanup() override;
@@ -91,6 +93,10 @@ private:
   static std::optional<std::uint64_t> parseUnsigned(const std::string& value);
   static std::optional<std::size_t> parseLeadingNumber(const std::string& value);
   static std::string workspaceKey(const WorkspaceState& workspace);
+  const WorkspaceState* findWorkspace(const std::string& outputName, const Workspace& workspace) const;
+  [[nodiscard]] std::vector<nlohmann::json> requestList(std::string_view kind) const;
+  // Puts a window next to others of its workspace, and everything else back as it was.
+  void placeWindow(std::uint64_t windowId, const WindowMove& move);
   std::vector<const WorkspaceState*> sortedWorkspaceCandidatesForOutput(const std::string& outputName) const;
   void recomputeOccupancy();
   void notifyChanged() const;

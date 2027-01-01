@@ -176,6 +176,8 @@ public:
   [[nodiscard]] std::vector<WindowProcess> processesOfWindows(const std::vector<std::string>& windowIds) const;
   // Ends them, with everything in them that is not saved.
   void forceClose(const std::vector<WindowProcess>& processes);
+  [[nodiscard]] bool canMoveWindows() const noexcept;
+  bool moveWindow(wl_output* output, const WindowMove& move);
   [[nodiscard]] bool canRenameWorkspaces() const noexcept;
   // An empty name takes the workspace's name away.
   bool renameWorkspace(wl_output* output, const Workspace& workspace, const std::string& name);

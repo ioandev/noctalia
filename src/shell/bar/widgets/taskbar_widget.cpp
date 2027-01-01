@@ -49,6 +49,8 @@ namespace {
   constexpr auto kDragHoldDelay = std::chrono::milliseconds(300);
   // Lifts the dragged tile above the rest of the strip while it follows the pointer.
   constexpr std::int32_t kDragTileZIndex = 200;
+  constexpr float kLiftedScale = 1.15F;
+  constexpr auto kNewWorkspaceHold = std::chrono::milliseconds(1000);
 
   // Integer centering; optional odd spare pixel on the end side (right/bottom).
   float centeredOffset(float extent, float content, float inset = 0.0F, bool oddSpareOnEnd = true) {
@@ -630,6 +632,319 @@ void TaskbarWidget::applyDragLayout() {
   }
 }
 
+void TaskbarWidget::pressWindowDrag(InputArea& area, std::string windowId) {
+  if (windowDragLive()) {
+    return;
+  }
+  m_windowDrag = {};
+  m_windowDrag.phase = WindowDrag::Phase::Pressed;
+  m_windowDrag.area = &area;
+  m_windowDrag.windowId = std::move(windowId);
+  m_windowDrag.press = pointerOnBar();
+}
+
+// On the surface, not on the tile: the tile moves along, and so would everything measured from it.
+TaskbarWidget::BarPoint TaskbarWidget::pointerOnBar() const noexcept {
+  const auto x = static_cast<float>(m_platform.lastPointerX());
+  const auto y = static_cast<float>(m_platform.lastPointerY());
+  return m_vertical ? BarPoint{.main = y, .cross = x} : BarPoint{.main = x, .cross = y};
+}
+
+void TaskbarWidget::moveWindowDrag(InputArea& area) {
+  if (m_windowDrag.area != &area
+      || (m_windowDrag.phase != WindowDrag::Phase::Pressed && m_windowDrag.phase != WindowDrag::Phase::Moving)) {
+    return;
+  }
+  const BarPoint pointer = pointerOnBar();
+  const float travelled = pointer.main - m_windowDrag.press.main;
+  if (m_windowDrag.phase == WindowDrag::Phase::Pressed
+      && (std::abs(travelled) < Style::dragStartThreshold * m_contentScale || !beginWindowDrag())) {
+    return;
+  }
+  // The middle of the tile counts, wherever it was grabbed.
+  m_windowDrag.pointer = m_windowDrag.restMiddle + travelled;
+  m_windowDrag.away =
+      std::abs(pointer.cross - m_windowDrag.press.cross) > 2.5F * (m_vertical ? area.width() : area.height());
+  aimWindowDrag();
+  showWindowDrag();
+  requestRedraw();
+}
+
+bool TaskbarWidget::beginWindowDrag() {
+  namespace drag = taskbar_window_drag;
+  drag::Strip strip;
+  bool found = false;
+  for (const WindowDragGroup& group : m_windowDragGroups) {
+    const float size = mainSizeOf(*group.node);
+    drag::Group item{
+        .main = mainOf(*group.node),
+        .size = size,
+        .labelMiddle =
+            group.label != nullptr ? mainOf(*group.label) + (mainSizeOf(*group.label) * 0.5F) : group.endPadding,
+        .end = size - group.endPadding,
+        .tiles = {},
+    };
+    for (const auto& [tile, windowId] : group.tiles) {
+      if (tile == m_windowDrag.area) {
+        strip.sourceGroup = strip.groups.size();
+        strip.sourceTile = item.tiles.size();
+        found = true;
+      }
+      item.tiles.push_back({.main = mainOf(*tile), .size = mainSizeOf(*tile)});
+    }
+    strip.groups.push_back(std::move(item));
+  }
+  if (!found) {
+    return false;
+  }
+  strip.tileSize = mainSizeOf(*m_windowDrag.area);
+  strip.tileGap = Style::spaceXs * m_contentScale;
+  strip.groupGap = m_taskStrip->gap();
+  const float padding = m_windowDragGroups[strip.sourceGroup].endPadding;
+  strip.newGroupSize = strip.tileSize + (padding * 2.0F);
+  strip.edgeReach = padding + (strip.tileSize * 0.2F);
+  m_windowDrag.strip = std::move(strip);
+  const drag::Group& source = m_windowDrag.strip.groups[m_windowDrag.strip.sourceGroup];
+  m_windowDrag.restMiddle =
+      source.main + source.tiles[m_windowDrag.strip.sourceTile].main + (m_windowDrag.strip.tileSize * 0.5F);
+  m_windowDrag.drop = drag::home(m_windowDrag.strip);
+  m_windowDrag.target = drag::arrange(m_windowDrag.strip, m_windowDrag.drop);
+  m_windowDrag.from = m_windowDrag.target;
+  m_windowDrag.shown = m_windowDrag.target;
+  m_windowDrag.phase = WindowDrag::Phase::Moving;
+
+  // From here on the drag places these itself; a layout pass of the bar must leave them alone.
+  m_taskStrip->setSize(m_taskStrip->width(), m_taskStrip->height());
+  for (const WindowDragGroup& group : m_windowDragGroups) {
+    for (const auto& child : group.node->children()) {
+      child->setParticipatesInLayout(false);
+    }
+    group.node->setParticipatesInLayout(false);
+  }
+  m_windowDragGroups[m_windowDrag.strip.sourceGroup].node->setZIndex(1);
+  m_windowDragGroups[m_windowDrag.strip.sourceGroup].node->setOpacity(1.0F);
+  m_windowDrag.area->setZIndex(kDragTileZIndex);
+  m_windowDrag.area->setScale(kLiftedScale);
+  TooltipManager::instance().onHoverChange(nullptr, static_cast<zwlr_layer_surface_v1*>(nullptr), nullptr);
+  return true;
+}
+
+void TaskbarWidget::aimWindowDrag() {
+  namespace drag = taskbar_window_drag;
+  if (m_windowDrag.away) {
+    holdWindowDragEdge(std::nullopt);
+    setWindowDrop(drag::home(m_windowDrag.strip));
+    return;
+  }
+  const drag::Aim aim = drag::aim(m_windowDrag.strip, m_windowDrag.target, m_windowDrag.drop, m_windowDrag.pointer);
+  setWindowDrop(aim.drop);
+  holdWindowDragEdge(aim.drop.newGroup ? std::nullopt : aim.edge);
+}
+
+void TaskbarWidget::setWindowDrop(const taskbar_window_drag::Drop& drop) {
+  if (drop == m_windowDrag.drop) {
+    return;
+  }
+  m_windowDrag.drop = drop;
+  m_windowDrag.from = m_windowDrag.shown;
+  m_windowDrag.target = taskbar_window_drag::arrange(m_windowDrag.strip, drop);
+  if (m_animations == nullptr) {
+    m_windowDrag.shown = m_windowDrag.target;
+    return;
+  }
+  m_animations->cancelForOwner(m_dragSlot);
+  m_animations->animate(
+      0.0F, 1.0F, Style::animFast, Easing::EaseOutCubic,
+      [this](float t) {
+        m_windowDrag.shown = taskbar_window_drag::mix(m_windowDrag.from, m_windowDrag.target, t);
+        showWindowDrag();
+        requestRedraw();
+      },
+      {}, m_dragSlot
+  );
+  requestFrameTick();
+}
+
+// Held just before a workspace for a while, a window gets a workspace of its own there. Until then
+// a line grows in the gap to show that something is coming.
+void TaskbarWidget::holdWindowDragEdge(std::optional<std::size_t> edge) {
+  if (edge == m_windowDrag.edge) {
+    return;
+  }
+  m_windowDrag.edge = edge;
+  m_windowDrag.edgeProgress = 0.0F;
+  m_windowDrag.edgeTimer.stop();
+  if (m_animations != nullptr) {
+    m_animations->cancelForOwner(m_activeTile);
+  }
+  if (!edge.has_value()) {
+    return;
+  }
+  m_windowDrag.edgeTimer.start(kNewWorkspaceHold, [this, group = *edge] {
+    if (m_windowDrag.phase != WindowDrag::Phase::Moving) {
+      return;
+    }
+    holdWindowDragEdge(std::nullopt);
+    setWindowDrop({.group = group, .index = 0, .newGroup = true});
+  });
+  if (m_animations != nullptr) {
+    m_animations->animateTimer(
+        0.0F, 1.0F, static_cast<float>(kNewWorkspaceHold.count()), Easing::EaseOutCubic,
+        [this](float t) {
+          m_windowDrag.edgeProgress = t;
+          showWindowDrag();
+          requestRedraw();
+        },
+        {}, m_activeTile
+    );
+    requestFrameTick();
+  }
+}
+
+void TaskbarWidget::showWindowDrag() {
+  if (!windowDragLive() || m_windowDrag.shown.groupMain.size() != m_windowDragGroups.size()) {
+    return;
+  }
+  const auto place = [this](Node& node, float main) {
+    if (m_vertical) {
+      node.setPosition(node.x(), main);
+    } else {
+      node.setPosition(main, node.y());
+    }
+  };
+  const taskbar_window_drag::Layout& shown = m_windowDrag.shown;
+  for (std::size_t g = 0; g < m_windowDragGroups.size(); ++g) {
+    const WindowDragGroup& group = m_windowDragGroups[g];
+    place(*group.node, shown.groupMain[g]);
+    group.node->setFrameSize(
+        m_vertical ? group.node->width() : shown.groupSize[g], m_vertical ? shown.groupSize[g] : group.node->height()
+    );
+    for (std::size_t t = 0; t < group.tiles.size(); ++t) {
+      InputArea& tile = *group.tiles[t].first;
+      if (&tile == m_windowDrag.area) {
+        place(tile, m_windowDrag.pointer - (mainSizeOf(tile) * 0.5F) - shown.groupMain[g]);
+      } else {
+        place(tile, shown.tileMain[g][t]);
+      }
+    }
+  }
+
+  float rootX = 0.0F;
+  float rootY = 0.0F;
+  float stripX = 0.0F;
+  float stripY = 0.0F;
+  Node::absolutePosition(root(), rootX, rootY);
+  Node::absolutePosition(m_taskStrip, stripX, stripY);
+  const float offset = m_vertical ? stripY - rootY : stripX - rootX;
+  if (tileStyle() && m_activeGroup != nullptr && m_activeTile->visible()) {
+    const auto active = std::ranges::find(m_windowDragGroups, m_activeGroup, &WindowDragGroup::node);
+    if (active != m_windowDragGroups.end()) {
+      const auto g = static_cast<std::size_t>(active - m_windowDragGroups.begin());
+      TileRect rect = m_tileTarget;
+      (m_vertical ? rect.y : rect.x) = offset + shown.groupMain[g];
+      (m_vertical ? rect.height : rect.width) = shown.groupSize[g];
+      showTileAt(rect);
+    }
+  }
+
+  // The slot: a soft shape where the window will land, or the line that announces a new workspace.
+  const Flex& reference = *m_windowDragGroups[m_windowDrag.strip.sourceGroup].node;
+  const float groupCross = m_vertical ? reference.width() : reference.height();
+  const float tileCross = m_vertical ? m_windowDrag.area->width() : m_windowDrag.area->height();
+  const bool line = m_windowDrag.edge.has_value() && !m_windowDrag.drop.newGroup;
+  float main = shown.slotMain;
+  float size = shown.slotSize;
+  float cross = m_windowDrag.drop.newGroup ? groupCross : tileCross;
+  if (line) {
+    size = std::max(2.0F, std::round(3.0F * m_contentScale));
+    main = shown.groupMain[*m_windowDrag.edge] - ((m_windowDrag.strip.groupGap + size) * 0.5F);
+    cross = groupCross * m_windowDrag.edgeProgress;
+  }
+  const float crossMiddle =
+      (m_vertical ? stripX - rootX + reference.x() : stripY - rootY + reference.y()) + (groupCross * 0.5F);
+  m_dragSlot->setFill(colorSpecFromRole(
+      ColorRole::Primary, line ? m_windowDrag.edgeProgress : (m_windowDrag.drop.newGroup ? 0.28F : 0.16F)
+  ));
+  const float crossStart = crossMiddle - (cross * 0.5F);
+  m_dragSlot->setPosition(m_vertical ? crossStart : offset + main, m_vertical ? offset + main : crossStart);
+  m_dragSlot->setSize(m_vertical ? cross : size, m_vertical ? size : cross);
+  m_dragSlot->setRadius(resolvedBarCapsuleRadius(std::max(1.0F, std::min(size, cross)), std::max(1.0F, cross)));
+  m_dragSlot->setVisible(!m_windowDrag.away);
+}
+
+void TaskbarWidget::endWindowDrag(bool commit) {
+  if (m_windowDrag.phase != WindowDrag::Phase::Moving) {
+    if (m_windowDrag.phase == WindowDrag::Phase::Pressed) {
+      m_windowDrag = {};
+    }
+    return;
+  }
+  m_suppressTileClick = true;
+  holdWindowDragEdge(std::nullopt);
+  const taskbar_window_drag::Drop home = taskbar_window_drag::home(m_windowDrag.strip);
+  if (!commit || m_windowDrag.away) {
+    setWindowDrop(home);
+  }
+  m_windowDrag.phase = WindowDrag::Phase::Landing;
+
+  const taskbar_window_drag::Drop drop = m_windowDrag.drop;
+  if (drop != home) {
+    const WorkspaceModel& workspace = m_workspaces[m_windowDragGroups[drop.group].workspaceIndex];
+    WindowMove move{
+        .windowId = m_windowDrag.windowId,
+        .workspace = workspace.workspace,
+        .newWorkspace = drop.newGroup,
+        .previousWindowId = {},
+        .nextWindowId = {},
+    };
+    if (!drop.newGroup) {
+      std::vector<std::string> others;
+      for (const auto& [tile, windowId] : m_windowDragGroups[drop.group].tiles) {
+        if (tile != m_windowDrag.area) {
+          others.push_back(windowId);
+        }
+      }
+      if (drop.index > 0 && drop.index <= others.size()) {
+        move.previousWindowId = others[drop.index - 1];
+      }
+      if (drop.index < others.size()) {
+        move.nextWindowId = others[drop.index];
+      }
+    }
+    (void)m_platform.moveWindow(workspaceHostOutput(workspace), move);
+  }
+
+  if (m_animations == nullptr) {
+    finishWindowDrag();
+    return;
+  }
+  const float landing = m_windowDrag.target.slotMain + (m_windowDrag.target.slotSize * 0.5F);
+  m_animations->cancelForOwner(m_activeTile);
+  m_animations->animate(
+      0.0F, 1.0F, Style::animFast, Easing::EaseOutCubic,
+      [this, start = m_windowDrag.pointer, landing](float t) {
+        m_windowDrag.pointer = std::lerp(start, landing, t);
+        m_windowDrag.area->setScale(std::lerp(kLiftedScale, 1.0F, t));
+        showWindowDrag();
+        requestRedraw();
+      },
+      [this] { finishWindowDrag(); }, m_activeTile
+  );
+  requestFrameTick();
+}
+
+// Back to what the compositor says: by now it has answered, so nothing jumps.
+void TaskbarWidget::finishWindowDrag() {
+  m_windowDrag = {};
+  m_taskStrip->setSize(0.0F, 0.0F); // its own size again
+  m_dragSlot->setVisible(false);
+  if (m_animations != nullptr) {
+    m_animations->cancelForOwner(m_dragSlot);
+  }
+  m_rebuildPending = true;
+  requestDragLayout();
+}
+
 bool TaskbarWidget::taskMatchesDesktopEntry(const TaskModel& task, const DesktopEntry& entry) {
   const std::string entryIdLower = StringUtils::toLower(entry.id);
   if (!entryIdLower.empty()
@@ -873,6 +1188,17 @@ void TaskbarWidget::create() {
           },
       })
   );
+  container->addChild(
+      ui::box({
+          .out = &m_dragSlot,
+          .configure = [](Box& box) {
+            box.setZIndex(-1);
+            box.setHitTestVisible(false);
+            box.setParticipatesInLayout(false);
+            box.setVisible(false);
+          },
+      })
+  );
   container->addChild(std::move(root));
   setRoot(std::move(container));
 
@@ -910,6 +1236,12 @@ void TaskbarWidget::doLayout(Renderer& renderer, float containerWidth, float con
     m_taskStrip->setGap(static_cast<float>(m_configOptions.itemSpacing) * m_contentScale);
   }
 
+  if (windowDragLive()) {
+    // The windows stay as they were when the drag began; what changed meanwhile comes after it.
+    m_root->layout(renderer);
+    showWindowDrag();
+    return;
+  }
   if (m_rebuildPending) {
     rebuild(renderer);
     m_rebuildPending = false;
@@ -986,6 +1318,9 @@ void TaskbarWidget::placeActiveTile() {
 }
 
 void TaskbarWidget::doUpdate(Renderer& /*renderer*/) {
+  if (windowDragLive()) {
+    return;
+  }
   updateModels();
   if (m_focusedOutputOnly) {
     // Focus moving between two other outputs changes which workspace is styled as focused.
@@ -1012,6 +1347,8 @@ void TaskbarWidget::rebuild(Renderer& renderer) {
   m_dragFloatTile = nullptr;
   m_dragSpacer = nullptr;
   m_dragParked = false;
+  m_windowDrag = {};
+  m_windowDragGroups.clear();
   m_activeGroup = nullptr;
   clearChildren(m_taskStrip);
   buildTaskButtons(renderer);
@@ -1185,7 +1522,20 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
     area->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT, BTN_MIDDLE}));
     auto* dragArea = area.get();
     const bool tileDraggable = taskRef.index < draggableTileCount;
-    area->setOnPress([this, dragArea, taskRef, tileDraggable](const InputArea::PointerData& data) {
+    const bool windowMovable =
+        m_groupByWorkspace && cycleCandidates.empty() && !task.exactWindowId.empty() && m_platform.canMoveWindows();
+    area->setOnPress([this, dragArea, taskRef, tileDraggable,
+                      movableId =
+                          windowMovable ? task.exactWindowId : std::string()](const InputArea::PointerData& data) {
+      if (!movableId.empty() && data.button == BTN_LEFT) {
+        if (data.pressed) {
+          m_suppressTileClick = false;
+          pressWindowDrag(*dragArea, movableId);
+        } else {
+          endWindowDrag(true);
+        }
+        return;
+      }
       // m_drag.area is set on press and cleared when the gesture ends, so pointer identity alone
       // says whether this tile owns the live gesture.
       const bool ownsGesture = m_drag.area == dragArea;
@@ -1224,6 +1574,14 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         }
       });
     });
+    if (windowMovable) {
+      area->setOnMotion([this, dragArea](const InputArea::PointerData&) { moveWindowDrag(*dragArea); });
+      area->setOnCancel([this, dragArea] {
+        if (m_windowDrag.area == dragArea) {
+          endWindowDrag(false);
+        }
+      });
+    }
     if (tileDraggable) {
       area->setOnMotion([this, dragArea](const InputArea::PointerData& data) {
         // Without the ownership check a plain hover would satisfy the distance check below and
@@ -1277,7 +1635,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
       auto* areaPtr = area.get();
       area->setOnClick([this, taskRef, areaPtr, cycleCandidates = std::move(cycleCandidates),
                         cycleKey = std::move(cycleKey)](const InputArea::PointerData& data) {
-        if (m_drag.active || m_drag.armed) {
+        if (m_drag.active || m_drag.armed || windowDragLive()) {
           // A click arriving mid-gesture is a second button pressed during a drag: it must neither
           // activate the app nor open a context menu over the moving tile.
           return;
@@ -1961,6 +2319,13 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
           }
       );
       group->setPadding(groupPadTop, groupPadRight, groupPadBottom, groupPadLeft);
+      WindowDragGroup dragGroup{
+          .node = group.get(),
+          .label = nullptr,
+          .workspaceIndex = static_cast<std::size_t>(&ws - m_workspaces.data()),
+          .endPadding = m_vertical ? groupPadBottom : groupPadRight,
+          .tiles = {},
+      };
       if (focusedWorkspace && m_activeGroup == nullptr) {
         m_activeGroup = group.get();
         m_activeGroupWorkspace = ws.label + "/" + ws.workspace.id;
@@ -1990,7 +2355,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         if (m_vertical) {
           disc = clampWorkspaceDiscToCrossLimit(disc, externalBadgeCrossLimit);
         }
-        group->addChild(createWorkspaceBadge(ws, disc, true));
+        dragGroup.label = group->addChild(createWorkspaceBadge(ws, disc, true));
       }
 
       if (emptyWorkspace) {
@@ -2020,10 +2385,12 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
           const auto cycleKeyIt = cycleKeyByHandle.find(task->handleKey);
           const std::size_t badgeCount =
               badgeCountByHandle.contains(task->handleKey) ? badgeCountByHandle[task->handleKey] : 1;
-          group->addChild(createTaskTile(
+          auto tile = createTaskTile(
               taskRefFor(*task), cycleIt != cycleCandidatesByHandle.end() ? cycleIt->second : std::vector<TaskRef>{},
               cycleKeyIt != cycleKeyByHandle.end() ? cycleKeyIt->second : std::string{}, badgeCount
-          ));
+          );
+          dragGroup.tiles.emplace_back(tile.get(), task->exactWindowId);
+          group->addChild(std::move(tile));
         }
       } else {
         group->addChild(createWorkspaceWindowSummary(ws, tasks));
@@ -2048,9 +2415,10 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         badge->setHitTestVisible(false);
         badge->setPosition(badgePos.left, badgePos.top);
         badge->layout(renderer);
-        group->addChild(std::move(badge));
+        dragGroup.label = group->addChild(std::move(badge));
       }
 
+      m_windowDragGroups.push_back(std::move(dragGroup));
       m_taskStrip->addChild(std::move(group));
     }
     std::erase_if(m_groupedAppCycleCursor, [&](const auto& item) { return !cycleKeysThisFrame.contains(item.first); });

@@ -341,22 +341,178 @@ std::optional<WindowProcess> NiriWorkspaceBackend::windowProcess(const std::stri
   return WindowProcess{.pid = pid, .windowCount = static_cast<std::size_t>(count)};
 }
 
-bool NiriWorkspaceBackend::renameWorkspace(
-    const std::string& outputName, const Workspace& workspace, const std::string& name
-) {
+const NiriWorkspaceBackend::WorkspaceState*
+NiriWorkspaceBackend::findWorkspace(const std::string& outputName, const Workspace& workspace) const {
   for (const WorkspaceState* candidate : sortedWorkspaceCandidatesForOutput(outputName)) {
     const bool match = workspace.index.has_value() ? candidate->idx == *workspace.index
                                                    : !workspace.name.empty() && candidate->name == workspace.name;
-    if (!match) {
-      continue;
+    if (match) {
+      return candidate;
     }
-    const nlohmann::json reference{{"Id", candidate->id}};
-    if (name.empty()) {
-      return m_runtime.requestAction(nlohmann::json{{"UnsetWorkspaceName", {{"reference", reference}}}});
-    }
-    return m_runtime.requestAction(nlohmann::json{{"SetWorkspaceName", {{"name", name}, {"workspace", reference}}}});
   }
-  return false;
+  return nullptr;
+}
+
+bool NiriWorkspaceBackend::renameWorkspace(
+    const std::string& outputName, const Workspace& workspace, const std::string& name
+) {
+  const WorkspaceState* target = findWorkspace(outputName, workspace);
+  if (target == nullptr) {
+    return false;
+  }
+  const nlohmann::json reference{{"Id", target->id}};
+  if (name.empty()) {
+    return m_runtime.requestAction(nlohmann::json{{"UnsetWorkspaceName", {{"reference", reference}}}});
+  }
+  return m_runtime.requestAction(nlohmann::json{{"SetWorkspaceName", {{"name", name}, {"workspace", reference}}}});
+}
+
+bool NiriWorkspaceBackend::moveWindow(const std::string& outputName, const WindowMove& move) {
+  const auto windowId = parseUnsigned(move.windowId);
+  const WorkspaceState* target = findWorkspace(outputName, move.workspace);
+  if (!windowId.has_value() || target == nullptr) {
+    return false;
+  }
+  const std::uint64_t targetId = target->id;
+  const auto moveTo = [&](std::uint64_t workspaceId) {
+    return m_runtime.requestAction(
+        {{"MoveWindowToWorkspace", {{"window_id", *windowId}, {"reference", {{"Id", workspaceId}}}, {"focus", false}}}}
+    );
+  };
+
+  if (move.newWorkspace) {
+    // niri always keeps one empty workspace at the end. It takes the window, then the place.
+    const auto candidates = sortedWorkspaceCandidatesForOutput(outputName);
+    const std::uint64_t emptyId = candidates.back()->id;
+    if (!moveTo(emptyId) || emptyId == targetId) {
+      return emptyId == targetId;
+    }
+    // The workspace the window left may be gone now, so ask where the target is.
+    for (const auto& workspace : requestList("Workspaces")) {
+      if (jsonUnsigned(workspace.value("id", nlohmann::json())) == targetId) {
+        return m_runtime.requestAction(
+            {{"MoveWorkspaceToIndex", {{"index", workspace.value("idx", 1)}, {"reference", {{"Id", emptyId}}}}}}
+        );
+      }
+    }
+    return false;
+  }
+
+  const auto window = m_windows.find(*windowId);
+  if ((window == m_windows.end() || window->second.workspaceId != targetId) && !moveTo(targetId)) {
+    return false;
+  }
+  placeWindow(*windowId, move);
+  return true;
+}
+
+std::vector<nlohmann::json> NiriWorkspaceBackend::requestList(std::string_view kind) const {
+  const auto reply = m_runtime.requestJson("\"" + std::string(kind) + "\"\n");
+  if (!reply.has_value() || !reply->contains("Ok") || !(*reply)["Ok"].contains(kind)) {
+    return {};
+  }
+  return (*reply)["Ok"][std::string(kind)].get<std::vector<nlohmann::json>>();
+}
+
+void NiriWorkspaceBackend::placeWindow(std::uint64_t windowId, const WindowMove& move) {
+  const auto previousId = parseUnsigned(move.previousWindowId);
+  const auto nextId = parseUnsigned(move.nextWindowId);
+  if (!previousId.has_value() && !nextId.has_value()) {
+    return;
+  }
+  const auto idOf = [](const nlohmann::json& item, const char* key) {
+    return item.contains(key) ? jsonUnsigned(item[key]) : std::nullopt;
+  };
+  // Column of a window, from 1; nothing for a floating one.
+  const auto columnIn = [&](const std::vector<nlohmann::json>& windows, std::optional<std::uint64_t> id) {
+    std::optional<std::int64_t> column;
+    for (const auto& item : windows) {
+      if (id.has_value() && idOf(item, "id") == id && item.contains("layout")) {
+        const auto& position = item["layout"].value("pos_in_scrolling_layout", nlohmann::json());
+        if (position.is_array() && !position.empty()) {
+          column = position[0].get<std::int64_t>();
+        }
+      }
+    }
+    return column;
+  };
+
+  auto windows = requestList("Windows");
+  auto column = columnIn(windows, windowId);
+  if (!column.has_value()) {
+    return;
+  }
+  std::optional<std::uint64_t> workspaceId;
+  std::optional<std::uint64_t> focusedId;
+  for (const auto& item : windows) {
+    if (idOf(item, "id") == windowId) {
+      workspaceId = idOf(item, "workspace_id");
+    }
+    if (item.value("is_focused", false)) {
+      focusedId = idOf(item, "id");
+    }
+  }
+  const bool sharesColumn = std::ranges::any_of(windows, [&](const nlohmann::json& item) {
+    const auto id = idOf(item, "id");
+    return id != windowId && idOf(item, "workspace_id") == workspaceId && columnIn(windows, id) == column;
+  });
+  if (sharesColumn) {
+    // Columns move as a whole, so it gets one of its own first.
+    (void)m_runtime.requestAction({{"ConsumeOrExpelWindowRight", {{"id", windowId}}}});
+    windows = requestList("Windows");
+    column = columnIn(windows, windowId);
+  }
+
+  const auto previous = columnIn(windows, previousId);
+  const auto next = columnIn(windows, nextId);
+  if (!column.has_value() || (!previous.has_value() && !next.has_value())) {
+    return;
+  }
+  std::int64_t index = next.has_value() ? *next : *previous + 1;
+  if (*column < index) {
+    --index; // it leaves a place in front of the one it goes to
+  }
+  if (index == *column) {
+    return;
+  }
+
+  // niri moves only the focused column. Within one frame focus goes there and back again.
+  std::optional<std::uint64_t> activeWindow;   // of the workspace it is on
+  std::optional<std::uint64_t> shownWorkspace; // on that output
+  std::optional<std::uint64_t> focusedWorkspace;
+  std::string output;
+  const auto workspaces = requestList("Workspaces");
+  for (const auto& item : workspaces) {
+    if (idOf(item, "id") == workspaceId) {
+      activeWindow = idOf(item, "active_window_id");
+      output = jsonOptionalString(item, "output");
+    }
+  }
+  for (const auto& item : workspaces) {
+    if (item.value("is_active", false) && jsonOptionalString(item, "output") == output) {
+      shownWorkspace = idOf(item, "id");
+    }
+    if (item.value("is_focused", false)) {
+      focusedWorkspace = idOf(item, "id");
+    }
+  }
+  const auto focusWindow = [this](std::uint64_t id) { (void)m_runtime.requestAction({{"FocusWindow", {{"id", id}}}}); };
+  const auto focusWorkspace = [this](std::uint64_t id) {
+    (void)m_runtime.requestAction({{"FocusWorkspace", {{"reference", {{"Id", id}}}}}});
+  };
+  focusWindow(windowId);
+  (void)m_runtime.requestAction({{"MoveColumnToIndex", {{"index", index}}}});
+  if (activeWindow.has_value() && activeWindow != windowId) {
+    focusWindow(*activeWindow);
+  }
+  if (shownWorkspace.has_value() && shownWorkspace != workspaceId) {
+    focusWorkspace(*shownWorkspace);
+  }
+  if (focusedId.has_value()) {
+    focusWindow(*focusedId);
+  } else if (focusedWorkspace.has_value()) {
+    focusWorkspace(*focusedWorkspace);
+  }
 }
 
 void NiriWorkspaceBackend::cleanup() { m_runtime.cleanup(); }

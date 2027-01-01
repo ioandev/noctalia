@@ -32,6 +32,17 @@ struct WindowProcess {
   std::size_t windowCount = 0;
 };
 
+// Where to put a window that is moved from outside, such as from the taskbar.
+struct WindowMove {
+  std::string windowId;
+  Workspace workspace;
+  // Make a new workspace in front of `workspace` for it.
+  bool newWorkspace = false;
+  // The windows it goes between. Either can be empty; both are when there is no preference.
+  std::string previousWindowId;
+  std::string nextWindowId;
+};
+
 struct WorkspaceWindow {
   std::string windowId;
   std::string workspaceKey;
@@ -191,6 +202,9 @@ namespace compositors {
     virtual bool closeWindowById(const std::string& /*windowId*/) { return false; }
     // Process a window belongs to, and all the windows that process has.
     virtual std::optional<WindowProcess> windowProcess(const std::string& /*windowId*/) const { return std::nullopt; }
+    virtual bool canMoveWindows() const noexcept { return false; }
+    // Moves a window without going there: focus stays where it is.
+    virtual bool moveWindow(const std::string& /*outputName*/, const WindowMove& /*move*/) { return false; }
     virtual bool canRenameWorkspaces() const noexcept { return false; }
     // Names a workspace, or takes its name away when `name` is empty.
     virtual bool renameWorkspace(

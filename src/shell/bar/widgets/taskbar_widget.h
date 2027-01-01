@@ -3,6 +3,7 @@
 #include "compositors/compositor_platform.h"
 #include "core/timer_manager.h"
 #include "shell/bar/widget.h"
+#include "shell/bar/widgets/taskbar_window_drag.h"
 #include "system/desktop_entry.h"
 #include "system/icon_resolver.h"
 #include "system/window_state.h"
@@ -217,6 +218,53 @@ private:
     Timer holdTimer;
   };
 
+  // A window on its way to another place or workspace. The strip is not laid out again for it: the
+  // nodes are moved where taskbar_window_drag says, and the strip is rebuilt once it is over.
+  struct BarPoint {
+    float main = 0.0F;
+    float cross = 0.0F;
+  };
+  struct WindowDrag {
+    enum class Phase : std::uint8_t { Idle, Pressed, Moving, Landing };
+    Phase phase = Phase::Idle;
+    InputArea* area = nullptr;
+    std::string windowId;
+    BarPoint press;
+    float restMiddle = 0.0F; // of the tile before it was lifted
+    float pointer = 0.0F;    // where its middle is now
+    bool away = false;       // pulled off the bar, which calls it off
+    taskbar_window_drag::Strip strip;
+    taskbar_window_drag::Drop drop;
+    taskbar_window_drag::Layout from;
+    taskbar_window_drag::Layout shown;
+    taskbar_window_drag::Layout target;
+    std::optional<std::size_t> edge;
+    float edgeProgress = 0.0F;
+    Timer edgeTimer;
+  };
+  struct WindowDragGroup {
+    Flex* node = nullptr;
+    Node* label = nullptr;
+    std::size_t workspaceIndex = 0;
+    float endPadding = 0.0F;
+    std::vector<std::pair<InputArea*, std::string>> tiles; // with the window each stands for
+  };
+  [[nodiscard]] bool windowDragLive() const noexcept {
+    return m_windowDrag.phase == WindowDrag::Phase::Moving || m_windowDrag.phase == WindowDrag::Phase::Landing;
+  }
+  [[nodiscard]] float mainOf(const Node& node) const noexcept { return m_vertical ? node.y() : node.x(); }
+  [[nodiscard]] float mainSizeOf(const Node& node) const noexcept { return m_vertical ? node.height() : node.width(); }
+  [[nodiscard]] BarPoint pointerOnBar() const noexcept;
+  void pressWindowDrag(InputArea& area, std::string windowId);
+  void moveWindowDrag(InputArea& area);
+  void endWindowDrag(bool commit);
+  [[nodiscard]] bool beginWindowDrag();
+  void aimWindowDrag();
+  void setWindowDrop(const taskbar_window_drag::Drop& drop);
+  void holdWindowDragEdge(std::optional<std::size_t> edge);
+  void showWindowDrag();
+  void finishWindowDrag();
+
   void doLayout(Renderer& renderer, float containerWidth, float containerHeight) override;
   void doUpdate(Renderer& renderer) override;
 
@@ -371,6 +419,9 @@ private:
     bool operator==(const TileRect&) const = default;
   };
   Box* m_activeTile = nullptr;
+  Box* m_dragSlot = nullptr; // the room kept for a dragged window
+  WindowDrag m_windowDrag;
+  std::vector<WindowDragGroup> m_windowDragGroups;
   Flex* m_activeGroup = nullptr;
   std::string m_tileWorkspace; // the workspace the tile stands on
   std::string m_activeGroupWorkspace;

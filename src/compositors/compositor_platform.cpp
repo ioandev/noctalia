@@ -1449,6 +1449,17 @@ void CompositorPlatform::forceClose(const std::vector<WindowProcess>& processes)
   m_forceClose.close(pids);
 }
 
+bool CompositorPlatform::canMoveWindows() const noexcept {
+  return m_workspaceMetadataBackend != nullptr && m_workspaceMetadataBackend->canMoveWindows();
+}
+
+bool CompositorPlatform::moveWindow(wl_output* output, const WindowMove& move) {
+  const auto* info = findOutputByWl(output);
+  return info != nullptr
+      && m_workspaceMetadataBackend != nullptr
+      && m_workspaceMetadataBackend->moveWindow(info->connectorName, move);
+}
+
 bool CompositorPlatform::canRenameWorkspaces() const noexcept {
   return m_workspaceMetadataBackend != nullptr && m_workspaceMetadataBackend->canRenameWorkspaces();
 }
