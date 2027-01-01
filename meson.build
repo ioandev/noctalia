@@ -551,6 +551,7 @@ _noctalia_sources = files(
   'src/shell/desktop/widgets/desktop_volume_widget.cpp',
   'src/shell/desktop/widgets/plugin_desktop_widget.cpp',
   'src/shell/desktop/widgets/desktop_weather_widget.cpp',
+  'src/shell/desktop/widgets/desktop_welcome_widget.cpp',
   'src/shell/clipboard/clipboard_panel.cpp',
   'src/shell/control_center/tabs/calendar_tab.cpp',
   'src/shell/control_center/tabs/audio_tab.cpp',
@@ -1434,6 +1435,11 @@ if build_tests
     dependencies: noctalia_core_dep,
     override_options: ['b_ndebug=false'],
   )
+  tray_menu_refresh_integration_exe = executable('tray_menu_refresh_integration_test',
+    sources: files('tests/tray_menu_refresh_integration_test.cpp'),
+    dependencies: noctalia_core_dep,
+    override_options: ['b_ndebug=false'],
+  )
   tray_activation_token_integration_exe = executable('tray_activation_token_integration_test',
     sources: files('tests/tray_activation_token_integration_test.cpp'),
     dependencies: noctalia_core_dep,
@@ -1510,6 +1516,11 @@ if build_tests
       dbus_run_session,
       args: ['--', tray_signal_sender_integration_exe.full_path()],
       depends: tray_signal_sender_integration_exe,
+    )
+    test('tray_menu_refresh_integration',
+      dbus_run_session,
+      args: ['--', tray_menu_refresh_integration_exe.full_path()],
+      depends: tray_menu_refresh_integration_exe,
     )
     test('tray_activation_token_integration',
       dbus_run_session,
