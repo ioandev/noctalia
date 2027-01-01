@@ -1264,6 +1264,9 @@ void TaskbarWidget::finishWindowDrag() {
   m_windowDrag = {};
   m_dragIcon.reset();
   m_taskStrip->setSize(0.0F, 0.0F); // its own size again
+  // The drag moved the tile along with its group. Where it was headed before says nothing now, or
+  // it would count as at rest and stay beside a group that is back in its old place.
+  m_tileTarget = {};
   m_dragSlot->setVisible(false);
   if (m_animations != nullptr) {
     m_animations->cancelForOwner(m_dragSlot);
