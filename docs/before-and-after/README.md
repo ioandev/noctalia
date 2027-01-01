@@ -12,7 +12,7 @@ On the right, what's left when the settings run out.
 
 ## 1. You run a few virtual machines
 
-They get a card of their own, with their names on it. You choose which windows go there by app and title, so it works for anything, not only machines.
+They get a card of their own, with their names on it. You choose which windows go there by app and title, so it works for anything, not only machines. A **+** at the end lists the machines that aren't open, and starts the one you pick.
 
 ![Before: three identical icons. 1: We're your three machines. Which one is Ubuntu? 2: Hover each of us to find out. After: Windows 11, Ubuntu and Home server in a card. 1: Every machine, by its name. 2: One click, and you're in. 3: Our own card, away from your other windows.](images/01-machines.webp)
 
@@ -42,7 +42,7 @@ The palette sits next to the slider. Pick a light color and the text turns dark 
 
 ## 6. You forget what number 3 was for
 
-So give it a name.
+So give it a name. Done with it? The bin next to the name takes the workspace away.
 
 ![Before: 1: I'm 3. 2: A name? That takes a command in a terminal. After: a text field right above the number. 1: Right-click me. 2: Type a name. Enter. 3: I'm Work now. Nice to meet you.](images/06-names.webp)
 
