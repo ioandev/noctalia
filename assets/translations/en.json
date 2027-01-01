@@ -198,6 +198,9 @@
       "taskbar": {
         "force-close": "Kill it ({count} windows, unsaved work is lost)",
         "force-close-one": "Kill it (unsaved work is lost)",
+        "no-machine-to-open": "All virtual machines are open",
+        "open-machine": "Open a virtual machine",
+        "remove-workspace": "Remove this workspace. Its windows move to the one next to it",
         "rename": "Rename…",
         "still-open": "{app} is still open",
         "workspace-name": "Workspace name"
@@ -5412,6 +5415,10 @@
         "visualization": {
           "description": "Gauge, graph, or no data visualization",
           "label": "Visualization"
+        },
+        "vm-opener": {
+          "description": "Program that opens the window of the virtual machine it is given. Adds a + button that lists the machines without a window",
+          "label": "Virtual Machine Opener"
         },
         "vpn-status": {
           "description": "How to display VPN status: Replace swaps the network icon for a VPN shield, Both shows them side by side, Hidden disables the VPN indicator",

@@ -6,6 +6,7 @@
 #include "shell/bar/widgets/taskbar_window_drag.h"
 #include "system/desktop_entry.h"
 #include "system/icon_resolver.h"
+#include "system/virtual_machines.h"
 #include "system/window_state.h"
 #include "ui/controls/context_menu_popup.h"
 #include "ui/palette.h"
@@ -21,6 +22,7 @@
 #include <unordered_map>
 #include <vector>
 
+class Glyph;
 class ContextMenuPopup;
 class ConfigService;
 class Box;
@@ -102,6 +104,9 @@ struct TaskbarWidgetOptions {
   std::string titlePattern;
   // Names given by hand, as `title=name`; `title` is what the tile would show otherwise.
   std::vector<std::string> titleNames;
+  // A program that opens the window of the virtual machine it is given. With it, a button at the
+  // end lists the machines that have none. Nothing is shown where there is no such program.
+  std::string vmOpener;
 };
 
 struct TaskbarWidgetContext {
@@ -276,12 +281,20 @@ private:
   static const std::string& displayTitle(const TaskModel& task) noexcept;
   // The title as drawn on a tile: displayTitle() after `title_pattern`.
   [[nodiscard]] std::string patternTitle(const TaskModel& task) const;
+  [[nodiscard]] std::string patternTitle(const std::string& title) const;
+  [[nodiscard]] std::string givenName(std::string title) const;
+  [[nodiscard]] ContextMenuPopupRequest contextMenuRequest(const InputArea& area, wl_surface* pointerSurface) const;
+  [[nodiscard]] std::vector<virtual_machines::Machine> machinesWithoutWindow() const;
+  // Asks for the machines there are, and then opens the menu if it was a click that wanted to know.
+  void listMachines(bool openMenu);
+  void openMachineMenu(wl_surface* pointerSurface);
+  void styleMachineButton();
   // True when this is the second try at closing these windows and they can be ended by force: then
   // it has asked, in place of the menu that was just used.
   bool offerForceClose(const std::string& app, const std::vector<std::string>& windowIds);
   void openNameEditor(
       wl_surface* surface, const Node& target, std::string value, std::string placeholder,
-      std::function<void(const std::string&)> onAccept
+      std::function<void(const std::string&)> onAccept, std::function<void()> onRemove = {}
   );
   void renameWorkspace(const WorkspaceModel& model, const Node& target);
   void renameTitle(wl_surface* surface, const std::string& title, const Node& target);
@@ -409,6 +422,10 @@ private:
 
   Flex* m_root = nullptr;
   Flex* m_taskStrip = nullptr;
+  InputArea* m_machineButton = nullptr;
+  Glyph* m_machineGlyph = nullptr;
+  std::vector<virtual_machines::Machine> m_machines;
+  bool m_listingMachines = false;
   // Tile style: the tile lives behind the strip and outlives its rebuilds, so it can slide from
   // the group you leave to the one you enter. m_activeGroup is owned by the strip.
   struct TileRect {
@@ -421,6 +438,7 @@ private:
   Box* m_activeTile = nullptr;
   Box* m_dragSlot = nullptr; // the room kept for a dragged window
   WindowDrag m_windowDrag;
+  std::string m_movedWindowId; // dropped last; its new workspace is no surprise
   std::vector<WindowDragGroup> m_windowDragGroups;
   Flex* m_activeGroup = nullptr;
   std::string m_tileWorkspace; // the workspace the tile stands on

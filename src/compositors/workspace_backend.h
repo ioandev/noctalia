@@ -202,6 +202,8 @@ namespace compositors {
     virtual bool closeWindowById(const std::string& /*windowId*/) { return false; }
     // Process a window belongs to, and all the windows that process has.
     virtual std::optional<WindowProcess> windowProcess(const std::string& /*windowId*/) const { return std::nullopt; }
+    // Takes a workspace away. Its windows go to the one next to it.
+    virtual bool removeWorkspace(const std::string& /*outputName*/, const Workspace& /*workspace*/) { return false; }
     virtual bool canMoveWindows() const noexcept { return false; }
     // Moves a window without going there: focus stays where it is.
     virtual bool moveWindow(const std::string& /*outputName*/, const WindowMove& /*move*/) { return false; }

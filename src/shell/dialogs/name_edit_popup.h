@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 
+class Button;
 class Input;
 
 // A single text field that opens right next to what it renames, for something on a bar. Enter
@@ -24,6 +25,9 @@ struct NameEditRequest {
   std::string placeholder;
   PopupKeyboardGrab keyboardGrab;
   std::function<void(const std::string&)> onAccept;
+  // With it, a button beside the field removes the thing altogether.
+  std::function<void()> onRemove;
+  std::string removeTooltip;
 };
 
 class NameEditPopup final : public DialogPopupHost {
@@ -51,8 +55,10 @@ protected:
 private:
   bool openFor(NameEditRequest request);
   void accept(const std::string& value);
+  void remove();
 
   NameEditRequest m_request;
   Input* m_input = nullptr;
+  Button* m_remove = nullptr;
   std::function<void()> m_releaseKeyboard;
 };

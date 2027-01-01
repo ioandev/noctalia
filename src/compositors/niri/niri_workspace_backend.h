@@ -46,6 +46,7 @@ public:
   bool focusWindowById(const std::string& windowId, bool warpPointer = false) override;
   bool closeWindowById(const std::string& windowId) override;
   std::optional<WindowProcess> windowProcess(const std::string& windowId) const override;
+  bool removeWorkspace(const std::string& outputName, const Workspace& workspace) override;
   bool canMoveWindows() const noexcept override { return true; }
   bool moveWindow(const std::string& outputName, const WindowMove& move) override;
   bool canRenameWorkspaces() const noexcept override { return true; }

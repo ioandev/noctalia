@@ -284,6 +284,13 @@ void TooltipManager::handleHoverChange(InputArea* area) {
   const bool sameArea = area == m_pendingArea;
   m_pendingArea = area;
   area->setTooltipChangedCallback([this](InputArea* changedArea) { refreshFromArea(changedArea); });
+  // A bar can be rebuilt under a tooltip, for example when the scale of its output changes.
+  area->observeDestruction(m_areaObserver, [this](InputArea* destroyed) {
+    if (m_pendingArea == destroyed) {
+      m_pendingArea = nullptr;
+      dismissPopup();
+    }
+  });
 
   switch (m_state) {
   case State::Idle:

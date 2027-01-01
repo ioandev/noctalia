@@ -87,6 +87,7 @@ private:
   xdg_surface* m_pendingXdgParent = nullptr;
   wl_output* m_pendingOutput = nullptr;
   InputArea* m_pendingArea = nullptr;
+  std::shared_ptr<void> m_areaObserver = std::make_shared<int>(0);
 
   zwlr_layer_surface_v1* m_activeLayerParent = nullptr;
   xdg_surface* m_activeXdgParent = nullptr;

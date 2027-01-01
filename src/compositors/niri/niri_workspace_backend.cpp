@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdlib>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <unordered_set>
@@ -367,6 +368,49 @@ bool NiriWorkspaceBackend::renameWorkspace(
   return m_runtime.requestAction(nlohmann::json{{"SetWorkspaceName", {{"name", name}, {"workspace", reference}}}});
 }
 
+bool NiriWorkspaceBackend::removeWorkspace(const std::string& outputName, const Workspace& workspace) {
+  const WorkspaceState* target = findWorkspace(outputName, workspace);
+  if (target == nullptr) {
+    return false;
+  }
+  const std::uint64_t targetId = target->id;
+  // The one before it, or after it when it is the first.
+  const WorkspaceState* neighbour = nullptr;
+  for (const WorkspaceState* candidate : sortedWorkspaceCandidatesForOutput(outputName)) {
+    if (candidate->id == targetId) {
+      if (neighbour != nullptr) {
+        break;
+      }
+      continue;
+    }
+    neighbour = candidate;
+    if (candidate->idx > target->idx) {
+      break;
+    }
+  }
+  if (neighbour == nullptr) {
+    return false;
+  }
+  const nlohmann::json next{{"Id", neighbour->id}};
+  std::vector<std::uint64_t> windows;
+  for (const auto& [id, window] : m_windows) {
+    if (window.workspaceId == targetId) {
+      windows.push_back(id);
+    }
+  }
+  for (const std::uint64_t id : windows) {
+    (void)m_runtime.requestAction(
+        {{"MoveWindowToWorkspace", {{"window_id", id}, {"reference", next}, {"focus", false}}}}
+    );
+  }
+  // niri drops a workspace that is empty, has no name, and is not on screen.
+  const bool ok = m_runtime.requestAction({{"UnsetWorkspaceName", {{"reference", {{"Id", targetId}}}}}});
+  if (workspace.active) {
+    (void)m_runtime.requestAction({{"FocusWorkspace", {{"reference", next}}}});
+  }
+  return ok;
+}
+
 bool NiriWorkspaceBackend::moveWindow(const std::string& outputName, const WindowMove& move) {
   const auto windowId = parseUnsigned(move.windowId);
   const WorkspaceState* target = findWorkspace(outputName, move.workspace);
@@ -476,42 +520,45 @@ void NiriWorkspaceBackend::placeWindow(std::uint64_t windowId, const WindowMove&
     return;
   }
 
-  // niri moves only the focused column. Within one frame focus goes there and back again.
-  std::optional<std::uint64_t> activeWindow;   // of the workspace it is on
-  std::optional<std::uint64_t> shownWorkspace; // on that output
-  std::optional<std::uint64_t> focusedWorkspace;
-  std::string output;
-  const auto workspaces = requestList("Workspaces");
-  for (const auto& item : workspaces) {
+  bool visible = false;
+  std::optional<std::uint64_t> activeWindow; // of the workspace it is on
+  for (const auto& item : requestList("Workspaces")) {
     if (idOf(item, "id") == workspaceId) {
+      visible = item.value("is_active", false);
       activeWindow = idOf(item, "active_window_id");
-      output = jsonOptionalString(item, "output");
     }
   }
-  for (const auto& item : workspaces) {
-    if (item.value("is_active", false) && jsonOptionalString(item, "output") == output) {
-      shownWorkspace = idOf(item, "id");
+
+  if (!visible) {
+    // Going there, even for a moment, makes niri start its workspace switch on screen. Without
+    // focus a window can only step into the next column and out on its other side.
+    const char* const step = index < *column ? "ConsumeOrExpelWindowLeft" : "ConsumeOrExpelWindowRight";
+    for (std::int64_t i = 0; i < 2 * std::abs(index - *column); ++i) {
+      (void)m_runtime.requestAction({{step, {{"id", windowId}}}});
     }
-    if (item.value("is_focused", false)) {
-      focusedWorkspace = idOf(item, "id");
+    // It comes out as wide as the column it was in.
+    for (const auto& item : windows) {
+      if (idOf(item, "id") == windowId) {
+        const auto& size = item["layout"].value("window_size", nlohmann::json());
+        if (size.is_array() && !size.empty()) {
+          (void)m_runtime.requestAction(
+              {{"SetWindowWidth", {{"id", windowId}, {"change", {{"SetFixed", size[0].get<std::int64_t>()}}}}}}
+          );
+        }
+      }
     }
+    return;
   }
+
+  // On a workspace that is on screen its column moves as a whole, which only the focused one can.
   const auto focusWindow = [this](std::uint64_t id) { (void)m_runtime.requestAction({{"FocusWindow", {{"id", id}}}}); };
-  const auto focusWorkspace = [this](std::uint64_t id) {
-    (void)m_runtime.requestAction({{"FocusWorkspace", {{"reference", {{"Id", id}}}}}});
-  };
   focusWindow(windowId);
   (void)m_runtime.requestAction({{"MoveColumnToIndex", {{"index", index}}}});
   if (activeWindow.has_value() && activeWindow != windowId) {
     focusWindow(*activeWindow);
   }
-  if (shownWorkspace.has_value() && shownWorkspace != workspaceId) {
-    focusWorkspace(*shownWorkspace);
-  }
-  if (focusedId.has_value()) {
+  if (focusedId.has_value() && focusedId != activeWindow) {
     focusWindow(*focusedId);
-  } else if (focusedWorkspace.has_value()) {
-    focusWorkspace(*focusedWorkspace);
   }
 }
 

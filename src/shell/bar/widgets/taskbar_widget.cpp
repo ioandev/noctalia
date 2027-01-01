@@ -21,9 +21,11 @@
 #include "system/desktop_entry.h"
 #include "system/desktop_entry_launch.h"
 #include "system/internal_app_metadata.h"
+#include "system/process.h"
 #include "ui/builders.h"
 #include "ui/controls/context_menu.h"
 #include "ui/controls/context_menu_popup.h"
+#include "ui/controls/glyph.h"
 #include "ui/controls/image.h"
 #include "ui/palette.h"
 #include "ui/style.h"
@@ -911,6 +913,7 @@ void TaskbarWidget::endWindowDrag(bool commit) {
         move.nextWindowId = others[drop.index];
       }
     }
+    m_movedWindowId = move.windowId;
     (void)m_platform.moveWindow(workspaceHostOutput(workspace), move);
   }
 
@@ -1202,6 +1205,15 @@ void TaskbarWidget::create() {
   container->addChild(std::move(root));
   setRoot(std::move(container));
 
+  if (!m_configOptions.vmOpener.empty() && process::commandExists(m_configOptions.vmOpener.c_str())) {
+    auto button = ui::inputArea({});
+    button->setOnClick([this](const InputArea::PointerData&) { listMachines(true); });
+    button->addChild(ui::glyph({.out = &m_machineGlyph, .glyph = "plus"}));
+    m_machineButton = static_cast<InputArea*>(m_root->addChild(std::move(button)));
+    styleMachineButton();
+    listMachines(false);
+  }
+
   m_appIconColorizeConn = shellAppIconColorizationChanged().connect([this] {
     m_rebuildPending = true;
     requestUpdate();
@@ -1248,14 +1260,24 @@ void TaskbarWidget::doLayout(Renderer& renderer, float containerWidth, float con
   }
 
   applyDragLayout();
+  if (m_machineButton != nullptr) {
+    m_machineGlyph->setGlyphSize(Style::baseGlyphSize * m_contentScale);
+    m_machineGlyph->setColor(widgetIconColorOr(colorSpecFromRole(ColorRole::OnSurface)));
+    m_machineGlyph->measure(renderer);
+    m_machineButton->setFrameSize(m_machineGlyph->width(), m_machineGlyph->height());
+    m_taskStrip->setVisible(!m_tasks.empty());
+    m_taskStrip->setParticipatesInLayout(!m_tasks.empty());
+    styleMachineButton();
+  }
   m_root->layout(renderer);
   if (Node* container = root(); container != nullptr && container != m_root) {
     container->setFrameSize(m_root->width(), m_root->height());
   }
   if (!m_configOptions.onlyWindows.empty() && root() != nullptr) {
     // A taskbar for certain windows is not there at all while none of them is open.
-    root()->setVisible(!m_tasks.empty());
-    root()->setParticipatesInLayout(!m_tasks.empty());
+    const bool shown = !m_tasks.empty() || m_machineButton != nullptr;
+    root()->setVisible(shown);
+    root()->setParticipatesInLayout(shown);
   }
   placeActiveTile();
 }
@@ -3428,7 +3450,8 @@ void TaskbarWidget::updateModels() {
         m_pendingWorkspaceTransitions.erase(task.handleKey);
         continue;
       }
-      if (task.workspaceKey == previous->second) {
+      if (task.workspaceKey == previous->second
+          || (!m_movedWindowId.empty() && task.exactWindowId == m_movedWindowId)) {
         m_pendingWorkspaceTransitions.erase(task.handleKey);
         continue;
       }
@@ -3899,6 +3922,13 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
     }
   });
 
+  m_contextMenuRequest = contextMenuRequest(area, pointerSurface);
+  ContextMenuPopupRequest request = m_contextMenuRequest;
+  request.entries = std::move(entries);
+  m_contextMenuPopup->open(std::move(request));
+}
+
+ContextMenuPopupRequest TaskbarWidget::contextMenuRequest(const InputArea& area, wl_surface* pointerSurface) const {
   float absX = 0.0F;
   float absY = 0.0F;
   Node::absolutePosition(&area, absX, absY);
@@ -3956,7 +3986,7 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
     };
   }
 
-  m_contextMenuRequest = ContextMenuPopupRequest{
+  return ContextMenuPopupRequest{
       .minMenuWidth = kTaskMenuWidth * m_contentScale,
       .maxMenuWidth = Style::menuAutoMaxWidth * m_contentScale,
       .maxVisible = 12,
@@ -3969,16 +3999,98 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
           },
       .parent =
           PopupSurfaceParent{
-              .attach = LayerShell::popupAttach(layerSurface),
+              .attach = LayerShell::popupAttach(m_platform.layerSurfaceFor(pointerSurface)),
               .output = m_output,
               .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(pointerSurface),
           },
       .pointerParentSurface = pointerSurface,
       .placement = placement,
   };
-  ContextMenuPopupRequest request = m_contextMenuRequest;
-  request.entries = std::move(entries);
+}
+
+std::vector<virtual_machines::Machine> TaskbarWidget::machinesWithoutWindow() const {
+  std::vector<virtual_machines::Machine> closed;
+  for (const auto& machine : m_machines) {
+    if (std::ranges::none_of(m_tasks, [&](const TaskModel& task) {
+          return virtual_machines::isWindowOf(machine, task.title);
+        })) {
+      closed.push_back(machine);
+    }
+  }
+  return closed;
+}
+
+void TaskbarWidget::listMachines(bool openMenu) {
+  if (m_listingMachines) {
+    return;
+  }
+  m_listingMachines = true;
+  const process::RunCallbacks callbacks{
+      .stdOut = {},
+      .stdErr = {},
+      .onExit = [this, alive = std::weak_ptr<void>(m_aliveGuard), openMenu,
+                 surface = m_platform.lastPointerSurface()](const process::RunResult& result) {
+        // On a worker thread: only the main loop may look at this widget.
+        DeferredCall::callLater([this, alive, openMenu, surface,
+                                 machines = virtual_machines::parse(result.out)] mutable {
+          if (alive.expired()) {
+            return;
+          }
+          m_listingMachines = false;
+          m_machines = std::move(machines);
+          styleMachineButton();
+          if (openMenu) {
+            openMachineMenu(surface);
+          }
+        });
+      },
+  };
+  if (!process::runAsync(
+          virtual_machines::listCommand(), callbacks, {.timeout = std::chrono::seconds(5), .maxOutputBytes = 65536}
+      )) {
+    m_listingMachines = false;
+  }
+}
+
+void TaskbarWidget::openMachineMenu(wl_surface* pointerSurface) {
+  const auto closed = machinesWithoutWindow();
+  RenderContext* renderContext = PanelManager::instance().renderContext();
+  if (closed.empty() || renderContext == nullptr || m_platform.layerSurfaceFor(pointerSurface) == nullptr) {
+    return;
+  }
+  if (m_contextMenuPopup == nullptr) {
+    m_contextMenuPopup = std::make_unique<ContextMenuPopup>(m_platform.wayland(), *renderContext);
+  }
+  m_contextMenuPopup->setShadowConfig(m_configService.config().shell.shadow);
+  ContextMenuPopupRequest request = contextMenuRequest(*m_machineButton, pointerSurface);
+  for (std::size_t i = 0; i < closed.size(); ++i) {
+    request.entries.push_back(
+        ContextMenuControlEntry{
+            .id = static_cast<std::int32_t>(i),
+            // The name its tile will have.
+            .label = givenName(patternTitle(virtual_machines::windowTitle(closed[i]))),
+        }
+    );
+  }
+  m_contextMenuPopup->setOnActivate([closed, opener = m_configOptions.vmOpener](const ContextMenuControlEntry& entry) {
+    if (entry.id >= 0 && static_cast<std::size_t>(entry.id) < closed.size()) {
+      (void)process::runAsync(virtual_machines::openCommand(opener, closed[static_cast<std::size_t>(entry.id)].name));
+    }
+  });
   m_contextMenuPopup->open(std::move(request));
+}
+
+void TaskbarWidget::styleMachineButton() {
+  if (m_machineButton == nullptr) {
+    return;
+  }
+  // It stays clickable when grey: a click is also how it hears of a machine that is new.
+  const bool any = !machinesWithoutWindow().empty();
+  m_machineButton->setOpacity(any ? 1.0F : 0.35F);
+  m_machineButton->setTooltip(
+      i18n::tr(any ? "bar.widgets.taskbar.open-machine" : "bar.widgets.taskbar.no-machine-to-open")
+  );
+  requestRedraw();
 }
 
 bool TaskbarWidget::offerForceClose(const std::string& app, const std::vector<std::string>& windowIds) {
@@ -4026,7 +4138,7 @@ bool TaskbarWidget::offerForceClose(const std::string& app, const std::vector<st
 
 void TaskbarWidget::openNameEditor(
     wl_surface* surface, const Node& target, std::string value, std::string placeholder,
-    std::function<void(const std::string&)> onAccept
+    std::function<void(const std::string&)> onAccept, std::function<void()> onRemove
 ) {
   float x = 0.0F;
   float y = 0.0F;
@@ -4042,6 +4154,8 @@ void TaskbarWidget::openNameEditor(
       .placeholder = std::move(placeholder),
       .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(surface),
       .onAccept = std::move(onAccept),
+      .onRemove = std::move(onRemove),
+      .removeTooltip = i18n::tr("bar.widgets.taskbar.remove-workspace"),
   });
 }
 
@@ -4050,13 +4164,21 @@ void TaskbarWidget::renameWorkspace(const WorkspaceModel& model, const Node& tar
   const std::string number = model.workspace.index.has_value() ? std::to_string(*model.workspace.index) : std::string();
   // The platform outlives this widget; the popup may not.
   CompositorPlatform* platform = &m_platform;
+  // Without a name it goes by itself once it is empty, so only a named one needs help.
+  std::function<void()> onRemove;
+  if (!model.workspace.name.empty() && model.workspace.name != number) {
+    onRemove = [platform, output = workspaceHostOutput(model), workspace = model.workspace] {
+      (void)platform->removeWorkspace(output, workspace);
+    };
+  }
   openNameEditor(
       m_platform.lastPointerSurface(), target, model.workspace.name == number ? std::string() : model.workspace.name,
       i18n::tr("bar.widgets.taskbar.workspace-name"),
       [platform, number, output = workspaceHostOutput(model), workspace = model.workspace](const std::string& typed) {
         const std::string name = StringUtils::trim(typed);
         (void)platform->renameWorkspace(output, workspace, name == number ? std::string() : name);
-      }
+      },
+      std::move(onRemove)
   );
 }
 
@@ -4081,8 +4203,9 @@ void TaskbarWidget::renameTitle(wl_surface* surface, const std::string& title, c
   );
 }
 
-std::string TaskbarWidget::tileTitle(const TaskModel& task) const {
-  std::string title = patternTitle(task);
+std::string TaskbarWidget::tileTitle(const TaskModel& task) const { return givenName(patternTitle(task)); }
+
+std::string TaskbarWidget::givenName(std::string title) const {
   for (const std::string& entry : m_configOptions.titleNames) {
     if (entry.size() > title.size() + 1 && entry[title.size()] == '=' && entry.starts_with(title)) {
       return entry.substr(title.size() + 1);
@@ -4091,8 +4214,9 @@ std::string TaskbarWidget::tileTitle(const TaskModel& task) const {
   return title;
 }
 
-std::string TaskbarWidget::patternTitle(const TaskModel& task) const {
-  const std::string& title = displayTitle(task);
+std::string TaskbarWidget::patternTitle(const TaskModel& task) const { return patternTitle(displayTitle(task)); }
+
+std::string TaskbarWidget::patternTitle(const std::string& title) const {
   std::smatch match;
   if (m_titlePattern.has_value()
       && std::regex_search(title, match, *m_titlePattern)

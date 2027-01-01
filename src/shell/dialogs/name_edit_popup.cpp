@@ -3,6 +3,7 @@
 #include "core/deferred_call.h"
 #include "render/scene/node.h"
 #include "ui/builders.h"
+#include "ui/controls/button.h"
 #include "ui/controls/input.h"
 #include "ui/style.h"
 #include "wayland/wayland_connection.h"
@@ -14,6 +15,7 @@
 namespace {
   constexpr float kFieldWidth = 200.0F;
   constexpr float kFieldHeight = 34.0F;
+  constexpr float kButtonGap = 6.0F;
   constexpr std::int32_t kGap = 6; // between the field and what it renames
 
   NameEditPopup* s_popup = nullptr;
@@ -45,8 +47,9 @@ bool NameEditPopup::openFor(NameEditRequest request) {
   }
   const float scale = uiScale();
   const float padding = computePadding(scale) * 2.0F;
+  const float width = kFieldWidth + (m_request.onRemove ? kFieldHeight + kButtonGap : 0.0F);
   const bool opened = openPopup(
-      static_cast<std::uint32_t>(std::ceil((kFieldWidth * scale) + padding)),
+      static_cast<std::uint32_t>(std::ceil((width * scale) + padding)),
       static_cast<std::uint32_t>(std::ceil((kFieldHeight * scale) + padding))
   );
   if (!opened && m_releaseKeyboard) {
@@ -101,12 +104,30 @@ void NameEditPopup::populateContent(Node* contentParent, std::uint32_t /*width*/
       })
   );
   m_input->selectAll();
+  if (m_request.onRemove) {
+    contentParent->addChild(
+        ui::button({
+            .out = &m_remove,
+            .glyph = "trash",
+            .glyphSize = Style::fontSizeBody * scale,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = m_request.removeTooltip,
+            .onClick = [this] { DeferredCall::callLater([this] { remove(); }); },
+        })
+    );
+  }
 }
 
 void NameEditPopup::layoutSheet(float contentWidth, float contentHeight) {
   if (m_input != nullptr) {
-    m_input->setSize(contentWidth, contentHeight);
+    const float button = m_remove != nullptr ? contentHeight + (kButtonGap * uiScale()) : 0.0F;
+    m_input->setSize(contentWidth - button, contentHeight);
     m_input->layout(renderer());
+    if (m_remove != nullptr) {
+      m_remove->setSize(contentHeight, contentHeight);
+      m_remove->setPosition(contentWidth - contentHeight, 0.0F);
+      m_remove->layout(renderer());
+    }
   }
 }
 
@@ -114,8 +135,18 @@ InputArea* NameEditPopup::initialFocusArea() { return m_input != nullptr ? m_inp
 
 void NameEditPopup::onSheetClose() {
   m_input = nullptr;
+  m_remove = nullptr;
   if (m_releaseKeyboard) {
     std::exchange(m_releaseKeyboard, nullptr)();
+  }
+}
+
+void NameEditPopup::remove() {
+  auto onRemove = std::move(m_request.onRemove);
+  m_request = {};
+  closeAfterAccept();
+  if (onRemove) {
+    onRemove();
   }
 }
 
