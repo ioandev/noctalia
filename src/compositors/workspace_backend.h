@@ -184,6 +184,13 @@ namespace compositors {
     // both interfaces don't hit a conflicting-return-type override.
     virtual bool focusWindowById(const std::string& /*windowId*/, bool /*warpPointer*/ = false) { return false; }
     virtual bool closeWindowById(const std::string& /*windowId*/) { return false; }
+    virtual bool canRenameWorkspaces() const noexcept { return false; }
+    // Names a workspace, or takes its name away when `name` is empty.
+    virtual bool renameWorkspace(
+        const std::string& /*outputName*/, const Workspace& /*workspace*/, const std::string& /*name*/
+    ) {
+      return false;
+    }
     virtual std::optional<WindowMinimizeState> windowMinimizeState(std::string_view /*windowId*/) const {
       return std::nullopt;
     }

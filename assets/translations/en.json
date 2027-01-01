@@ -195,6 +195,10 @@
         "system": "System",
         "upload": "Upload"
       },
+      "taskbar": {
+        "rename": "Rename…",
+        "workspace-name": "Workspace name"
+      },
       "volume": {
         "device": "Device",
         "mic": "Mic",
@@ -5356,6 +5360,10 @@
         "timezone": {
           "description": "Timezone identifier (e.g. Europe/Berlin) to use for this clock; leave empty to use system local time",
           "label": "Timezone"
+        },
+        "title-names": {
+          "description": "Names given to tiles by hand, as title=name. Right-click a tile and choose Rename",
+          "label": "Names"
         },
         "title-pattern": {
           "description": "Regular expression whose first group is shown as the title, for example ^(.*) - Editor$",

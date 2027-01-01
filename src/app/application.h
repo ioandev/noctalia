@@ -49,6 +49,7 @@
 #include "shell/dialogs/file_dialog_popup.h"
 #include "shell/dialogs/glyph_picker_dialog_popup.h"
 #include "shell/dialogs/layer_popup_host.h"
+#include "shell/dialogs/name_edit_popup.h"
 #include "shell/dialogs/search_picker_popup.h"
 #include "shell/dock/dock.h"
 #include "shell/frame/frame.h"
@@ -415,6 +416,7 @@ private:
   SettingsWindow m_settingsWindow;
   LayerPopupHostRegistry m_layerPopupHosts;
   ColorPickerDialogPopup m_colorPickerDialogPopup;
+  NameEditPopup m_nameEditPopup;
   GlyphPickerDialogPopup m_glyphPickerDialogPopup;
   FileDialogPopup m_fileDialogPopup;
   SearchPickerPopup m_searchPickerDialogPopup;

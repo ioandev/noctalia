@@ -184,6 +184,13 @@ protected:
   virtual void runUpdatePhase() {}
   virtual bool preDispatchKeyboard(const KeyboardEvent& /*event*/) { return false; }
   virtual void onSheetClose() {}
+  // Surface openPopup() attaches to. Null picks the one the last input was on.
+  virtual wl_surface* requestedParent() const { return nullptr; }
+  // Where openPopup() puts the popup on its parent. `config` comes centred on the parent.
+  virtual popup_chrome::Attachment
+  placePopup(PopupSurfaceConfig& /*config*/, const LayerPopupParentContext& /*parent*/) const {
+    return {popup_chrome::HorizontalAttachment::Center, popup_chrome::VerticalAttachment::Center};
+  }
 
   // Owned shared state. Subclasses don't manipulate these directly outside
   // of the `populateContent` / `layoutSheet` hooks where appropriate.

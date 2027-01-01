@@ -1424,6 +1424,17 @@ void CompositorPlatform::activateWorkspace(wl_output* output, const Workspace& w
   }
 }
 
+bool CompositorPlatform::canRenameWorkspaces() const noexcept {
+  return m_workspaceMetadataBackend != nullptr && m_workspaceMetadataBackend->canRenameWorkspaces();
+}
+
+bool CompositorPlatform::renameWorkspace(wl_output* output, const Workspace& workspace, const std::string& name) {
+  const auto* info = findOutputByWl(output);
+  return info != nullptr
+      && m_workspaceMetadataBackend != nullptr
+      && m_workspaceMetadataBackend->renameWorkspace(info->connectorName, workspace, name);
+}
+
 std::size_t CompositorPlatform::addWorkspacePollFds(std::vector<pollfd>& fds) const {
   const auto start = fds.size();
   if (m_workspaces != nullptr && m_workspaces->pollFd() >= 0) {

@@ -158,6 +158,10 @@ const noctalia::bar::WidgetDefinition<TaskbarWidgetOptions>& taskbarWidgetDefini
                           .key = "title_pattern",
                           .presentation = presentation("taskbar.windows", matches("show_window_title", {"true"}), true),
                       }),
+                      field<&Options::titleNames>({
+                          .key = "title_names",
+                          .presentation = presentation("taskbar.windows", matches("show_window_title", {"true"}), true),
+                      }),
                       field<&Options::showRunning>({
                           .key = "show_running",
                           .presentation = presentation("taskbar.windows", matches("group_by_workspace", {"false"})),

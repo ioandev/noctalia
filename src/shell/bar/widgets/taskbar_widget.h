@@ -98,6 +98,8 @@ struct TaskbarWidgetOptions {
   std::vector<std::string> excludeWindows;
   // Regular expression; the shown title is its first group. Titles then take only the room they need.
   std::string titlePattern;
+  // Names given by hand, as `title=name`; `title` is what the tile would show otherwise.
+  std::vector<std::string> titleNames;
 };
 
 struct TaskbarWidgetContext {
@@ -224,6 +226,13 @@ private:
   void syncWorkspaceGroupingCapability();
   static const std::string& displayTitle(const TaskModel& task) noexcept;
   // The title as drawn on a tile: displayTitle() after `title_pattern`.
+  [[nodiscard]] std::string patternTitle(const TaskModel& task) const;
+  void openNameEditor(
+      wl_surface* surface, const Node& target, std::string value, std::string placeholder,
+      std::function<void(const std::string&)> onAccept
+  );
+  void renameWorkspace(const WorkspaceModel& model, const Node& target);
+  void renameTitle(wl_surface* surface, const std::string& title, const Node& target);
   [[nodiscard]] std::string tileTitle(const TaskModel& task) const;
   [[nodiscard]] bool showsWindow(const TaskModel& task) const;
   static std::string workspaceLabel(const Workspace& workspace, std::size_t index);

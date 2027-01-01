@@ -11,6 +11,7 @@
 #include "render/core/texture_manager.h"
 #include "render/scene/input_area.h"
 #include "shell/app_icon_colorization_settings.h"
+#include "shell/dialogs/name_edit_popup.h"
 #include "shell/dock/pinned_apps.h"
 #include "shell/panel/panel_manager.h"
 #include "shell/tooltip/tooltip_manager.h"
@@ -225,6 +226,9 @@ namespace {
     const float nestGap = std::round(std::max(1.0F, Style::spaceXs * 0.25F * scale));
     return std::max(0.0F, shellCross - 2.0F * (outerBorder + innerBorder + nestGap));
   }
+
+  // Context menu entry that renames a tile; the other ids are listed in openTaskContextMenu().
+  constexpr std::int32_t kRenameEntry = -5;
 
 } // namespace
 
@@ -1632,6 +1636,10 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
       auto wsCopy = ws.workspace;
       wl_output* const wsHost = workspaceHostOutput(ws);
       badge->setOnClick([this, wsCopy, wsHost] { m_platform.activateWorkspace(wsHost, wsCopy); });
+      if (m_platform.canRenameWorkspaces()) {
+        Button* const badgePtr = badge.get();
+        badge->setOnRightClick([this, model = ws, badgePtr] { renameWorkspace(model, *badgePtr); });
+      }
 
       if (hover) {
         attachHover(*badge->inputArea(), disc.width, disc.height);
@@ -3347,6 +3355,9 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
         }
     );
   }
+  if (m_titlePattern.has_value()) {
+    entries.push_back(ContextMenuControlEntry{.id = kRenameEntry, .label = i18n::tr("bar.widgets.taskbar.rename")});
+  }
   for (std::int32_t i = 0; i < static_cast<std::int32_t>(entryActions.size()); ++i) {
     entries.push_back(
         ContextMenuControlEntry{
@@ -3409,7 +3420,14 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
   }
   m_contextMenuPopup->setShadowConfig(m_configService.config().shell.shadow);
   m_contextMenuPopup->setOnActivate([this, entryActions, entryAppName, entryWorkingDir, entryTerminal, menuEntry,
-                                     isPinned, infoClose, minimizeActions](const ContextMenuControlEntry& entry) {
+                                     isPinned, infoClose, minimizeActions, title = patternTitle(task), areaPtr = &area,
+                                     pointerSurface](const ContextMenuControlEntry& entry) {
+    if (entry.id == kRenameEntry) {
+      // The menu is closed by now, so the pointer is on no surface yet: use the bar it opened from.
+      const bool there = std::ranges::contains(m_taskTiles, areaPtr, &TaskTile::area);
+      renameTitle(pointerSurface, title, there ? static_cast<const Node&>(*areaPtr) : *root());
+      return;
+    }
     if (const auto action = minimizeActions.find(entry.id); action != minimizeActions.end()) {
       const auto state = m_platform.windowMinimizeState(action->second.window);
       if (state.has_value()) {
@@ -3563,7 +3581,74 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
   );
 }
 
+void TaskbarWidget::openNameEditor(
+    wl_surface* surface, const Node& target, std::string value, std::string placeholder,
+    std::function<void(const std::string&)> onAccept
+) {
+  float x = 0.0F;
+  float y = 0.0F;
+  Node::absolutePosition(&target, x, y);
+  (void)NameEditPopup::open({
+      .surface = surface,
+      .x = static_cast<std::int32_t>(std::round(x)),
+      .y = static_cast<std::int32_t>(std::round(y)),
+      .width = std::max(1, static_cast<std::int32_t>(std::round(target.width()))),
+      .height = std::max(1, static_cast<std::int32_t>(std::round(target.height()))),
+      .barPosition = m_barPosition,
+      .value = std::move(value),
+      .placeholder = std::move(placeholder),
+      .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(surface),
+      .onAccept = std::move(onAccept),
+  });
+}
+
+void TaskbarWidget::renameWorkspace(const WorkspaceModel& model, const Node& target) {
+  // A workspace without a name reports its number as one.
+  const std::string number = model.workspace.index.has_value() ? std::to_string(*model.workspace.index) : std::string();
+  // The platform outlives this widget; the popup may not.
+  CompositorPlatform* platform = &m_platform;
+  openNameEditor(
+      m_platform.lastPointerSurface(), target, model.workspace.name == number ? std::string() : model.workspace.name,
+      i18n::tr("bar.widgets.taskbar.workspace-name"),
+      [platform, number, output = workspaceHostOutput(model), workspace = model.workspace](const std::string& typed) {
+        const std::string name = StringUtils::trim(typed);
+        (void)platform->renameWorkspace(output, workspace, name == number ? std::string() : name);
+      }
+  );
+}
+
+void TaskbarWidget::renameTitle(wl_surface* surface, const std::string& title, const Node& target) {
+  std::string current = title;
+  for (const std::string& entry : m_configOptions.titleNames) {
+    if (entry.starts_with(title + "=")) {
+      current = entry.substr(title.size() + 1);
+    }
+  }
+  ConfigService* config = &m_configService;
+  openNameEditor(
+      surface, target, std::move(current), title,
+      [config, widget = m_widgetName, title, names = m_configOptions.titleNames](const std::string& typed) mutable {
+        std::erase_if(names, [&title](const std::string& entry) { return entry.starts_with(title + "="); });
+        const std::string name = StringUtils::trim(typed);
+        if (!name.empty() && name != title) {
+          names.push_back(title + "=" + name);
+        }
+        config->setOverride({"widget", widget, "title_names"}, std::move(names));
+      }
+  );
+}
+
 std::string TaskbarWidget::tileTitle(const TaskModel& task) const {
+  std::string title = patternTitle(task);
+  for (const std::string& entry : m_configOptions.titleNames) {
+    if (entry.size() > title.size() + 1 && entry[title.size()] == '=' && entry.starts_with(title)) {
+      return entry.substr(title.size() + 1);
+    }
+  }
+  return title;
+}
+
+std::string TaskbarWidget::patternTitle(const TaskModel& task) const {
   const std::string& title = displayTitle(task);
   std::smatch match;
   if (m_titlePattern.has_value()

@@ -330,6 +330,24 @@ bool NiriWorkspaceBackend::closeWindowById(const std::string& windowId) {
   );
 }
 
+bool NiriWorkspaceBackend::renameWorkspace(
+    const std::string& outputName, const Workspace& workspace, const std::string& name
+) {
+  for (const WorkspaceState* candidate : sortedWorkspaceCandidatesForOutput(outputName)) {
+    const bool match = workspace.index.has_value() ? candidate->idx == *workspace.index
+                                                   : !workspace.name.empty() && candidate->name == workspace.name;
+    if (!match) {
+      continue;
+    }
+    const nlohmann::json reference{{"Id", candidate->id}};
+    if (name.empty()) {
+      return m_runtime.requestAction(nlohmann::json{{"UnsetWorkspaceName", {{"reference", reference}}}});
+    }
+    return m_runtime.requestAction(nlohmann::json{{"SetWorkspaceName", {{"name", name}, {"workspace", reference}}}});
+  }
+  return false;
+}
+
 void NiriWorkspaceBackend::cleanup() { m_runtime.cleanup(); }
 
 void NiriWorkspaceBackend::handleStreamReset() {

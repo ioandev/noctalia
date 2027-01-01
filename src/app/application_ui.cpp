@@ -328,6 +328,7 @@ void Application::refreshFontConsumers() {
   m_backdrop.onFontChanged();
   m_settingsWindow.onFontChanged();
   m_colorPickerDialogPopup.requestLayout();
+  m_nameEditPopup.requestLayout();
   m_glyphPickerDialogPopup.requestLayout();
   m_fileDialogPopup.requestLayout();
   m_searchPickerDialogPopup.requestLayout();
@@ -444,6 +445,9 @@ void Application::initInputDispatch() {
       }
       // Enter/Leave/Motion fall through so other surfaces' hover state stays in sync.
     }
+    if (m_nameEditPopup.onPointerEvent(event)) {
+      return;
+    }
     if (m_colorPickerDialogPopup.onPointerEvent(event)) {
       return;
     }
@@ -516,6 +520,10 @@ void Application::initInputDispatch() {
       return;
     }
     if (m_trayMenu.onKeyboardEvent(event)) {
+      return;
+    }
+    if (m_nameEditPopup.isOpen()) {
+      m_nameEditPopup.onKeyboardEvent(event);
       return;
     }
     if (m_colorPickerDialogPopup.isOpen()) {
@@ -1072,6 +1080,7 @@ void Application::initBarDockAndLayout() {
 
   const auto dialogSettings = dialogPopupSettings(m_configService);
   m_colorPickerDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
+  m_nameEditPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
   m_glyphPickerDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
   m_fileDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts, m_thumbnailService);
   m_searchPickerDialogPopup.initialize(m_wayland, dialogSettings, m_renderContext, m_layerPopupHosts);
@@ -1187,6 +1196,7 @@ void Application::initWidgetControllersAndCallbacks() {
         m_backdrop.onFontChanged();
         m_settingsWindow.onFontChanged();
         m_colorPickerDialogPopup.requestLayout();
+        m_nameEditPopup.requestLayout();
         m_glyphPickerDialogPopup.requestLayout();
         m_fileDialogPopup.requestLayout();
         m_searchPickerDialogPopup.requestLayout();

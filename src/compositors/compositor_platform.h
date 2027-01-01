@@ -171,6 +171,9 @@ public:
   void activateWorkspace(const std::string& id);
   void activateWorkspace(wl_output* output, const std::string& id);
   void activateWorkspace(wl_output* output, const Workspace& workspace);
+  [[nodiscard]] bool canRenameWorkspaces() const noexcept;
+  // An empty name takes the workspace's name away.
+  bool renameWorkspace(wl_output* output, const Workspace& workspace, const std::string& name);
   std::size_t addWorkspacePollFds(std::vector<pollfd>& fds) const;
   int workspacePollTimeoutMs() const noexcept;
   void dispatchWorkspacePoll(const std::vector<pollfd>& fds, std::size_t startIdx);

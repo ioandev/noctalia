@@ -121,12 +121,8 @@ bool DialogPopupHost::openPopup(std::uint32_t width, std::uint32_t height) {
       static_cast<float>(width), static_cast<float>(height), settings().shadow, Style::popupShadowsEnabled()
   );
   PopupSurfaceConfig popupConfig = defaultPopupConfig(*parentContext, width, height);
-  popup_chrome::applyToConfig(
-      popupConfig, m_chrome,
-      popup_chrome::Attachment{
-          .horizontal = popup_chrome::HorizontalAttachment::Center, .vertical = popup_chrome::VerticalAttachment::Center
-      }
-  );
+  const popup_chrome::Attachment attachment = placePopup(popupConfig, *parentContext);
+  popup_chrome::applyToConfig(popupConfig, m_chrome, attachment);
 
   m_surface = std::move(surface);
   m_popupHosts->beginAttachedPopup(m_parentSurface);
@@ -628,6 +624,9 @@ wl_surface* DialogPopupHost::resolveEventSurface(const PointerEvent& event) cons
 std::optional<LayerPopupParentContext> DialogPopupHost::resolveParentContext() const {
   if (m_wayland == nullptr || m_popupHosts == nullptr) {
     return std::nullopt;
+  }
+  if (wl_surface* parent = requestedParent(); parent != nullptr) {
+    return m_popupHosts->contextForSurface(parent);
   }
   return m_popupHosts->resolveForInput(*m_wayland);
 }

@@ -709,6 +709,7 @@ _noctalia_sources = files(
   'src/shell/controls/search_picker.cpp',
   'src/shell/dialogs/color_picker_dialog.cpp',
   'src/shell/dialogs/color_picker_dialog_popup.cpp',
+  'src/shell/dialogs/name_edit_popup.cpp',
   'src/shell/dialogs/dialog_popup_host.cpp',
   'src/shell/dialogs/file_dialog.cpp',
   'src/shell/dialogs/file_dialog_popup.cpp',
