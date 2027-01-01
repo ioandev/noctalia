@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -21,6 +22,9 @@ namespace taskbar_window_drag {
     float end = 0.0F;         // where its content ends and the padding begins
     std::vector<Tile> tiles;
   };
+
+  // No group: the source of a window that comes from another bar, or the drop of one that went there.
+  inline constexpr std::size_t kNowhere = std::numeric_limits<std::size_t>::max();
 
   struct Strip {
     std::vector<Group> groups;

@@ -3179,6 +3179,15 @@ void Bar::attachWidgetsToSections(BarInstance& instance) {
 
     for (auto& widget : widgets) {
       widget->setAnimationManager(&instance.animations);
+      widget->setSurfaceOriginCallback([this, inst = &instance] -> std::optional<std::pair<float, float>> {
+        const auto* out =
+            m_platform != nullptr && inst->output != nullptr ? m_platform->findOutputByWl(inst->output) : nullptr;
+        if (out == nullptr || inst->surface == nullptr || !out->hasUsableGeometry()) {
+          return std::nullopt;
+        }
+        const auto [x, y] = surfaceOriginForOutputLocal(*inst, *out);
+        return std::pair{x + static_cast<float>(out->logicalX), y + static_cast<float>(out->logicalY)};
+      });
       widget->setUpdateCallback([surface = instance.surface.get()] {
         if (surface != nullptr) {
           surface->requestUpdate();

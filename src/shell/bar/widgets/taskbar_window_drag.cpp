@@ -16,7 +16,8 @@ namespace taskbar_window_drag {
 
     // A workspace of its own for a window that already has one, in the same place, changes nothing.
     bool pointlessEdge(const Strip& strip, std::size_t group) {
-      return otherTiles(strip, strip.sourceGroup) == 0
+      return strip.sourceGroup != kNowhere
+          && otherTiles(strip, strip.sourceGroup) == 0
           && (group == strip.sourceGroup || group == strip.sourceGroup + 1);
     }
   } // namespace
@@ -70,9 +71,10 @@ namespace taskbar_window_drag {
       out.tileMain.push_back(std::move(tiles));
       cursor += size + strip.groupGap;
     }
-    // A new workspace takes more than the window leaves behind: share the difference on both sides.
+    // A new workspace takes more than the window leaves behind, and a window from another bar
+    // leaves nothing: share the difference on both sides.
     const float over = cursor - strip.groupGap - (strip.groups.back().main + strip.groups.back().size);
-    if (drop.newGroup) {
+    if (std::abs(over) > 0.5F) {
       const float shift = std::round(over * 0.5F);
       out.slotMain -= shift;
       for (float& main : out.groupMain) {

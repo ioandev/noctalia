@@ -101,6 +101,9 @@ public:
   void setActionContext(IpcInvocationContext context) { m_actionContext = std::move(context); }
   const noctalia::bar::WidgetActionBindings& gestureBindings() const noexcept { return m_gestureBindings; }
 
+  // Where the bar's surface starts in the layout of all outputs; nothing while that is not known.
+  using SurfaceOriginCallback = std::function<std::optional<std::pair<float, float>>()>;
+  void setSurfaceOriginCallback(SurfaceOriginCallback callback) { m_surfaceOriginCallback = std::move(callback); }
   void setAnimationManager(AnimationManager* mgr) noexcept;
   void setUpdateCallback(UpdateCallback callback);
   void setRedrawCallback(RedrawCallback callback);
@@ -217,6 +220,7 @@ protected:
   bool m_anchor = false;
   bool m_showTooltip = true;
   AnimationManager* m_animations = nullptr;
+  SurfaceOriginCallback m_surfaceOriginCallback;
   UpdateCallback m_updateCallback;
   RedrawCallback m_redrawCallback;
   FrameTickRequestCallback m_frameTickRequestCallback;

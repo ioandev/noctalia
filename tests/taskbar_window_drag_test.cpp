@@ -123,6 +123,30 @@ int main() {
     TEST_CHECK(!aim(s, l, home(s), l.groupMain[3] + 2.0F).edge.has_value());
     TEST_CHECK(aim(s, l, home(s), l.groupMain[1] + 2.0F).edge == 1U);
   }
+  // A window from another bar: nothing is missing here, and the room for it comes from both sides.
+  {
+    Strip s = strip(kNowhere, 0);
+    const Layout rest = arrange(s, home(s));
+    for (std::size_t g = 0; g < s.groups.size(); ++g) {
+      TEST_CHECK(near(rest.groupMain[g], s.groups[g].main));
+    }
+    TEST_CHECK(rest.slotSize == 0.0F);
+    Drop drop = home(s);
+    for (float p = 0.0F; p < 220.0F; p += 1.0F) {
+      const Aim a = aim(s, arrange(s, drop), drop, p);
+      drop = a.drop;
+      TEST_CHECK(drop.group < s.groups.size());
+      const Layout l = arrange(s, drop);
+      TEST_CHECK(near(l.groupMain[0], -12.0F) && near(right(s, l), right(s, rest) + 12.0F));
+    }
+  }
+  // And one that has gone to another bar: the rest closes up around its middle.
+  {
+    const Strip s = strip(1, 0);
+    const Layout l = arrange(s, {.group = kNowhere, .index = 0, .newGroup = false});
+    TEST_CHECK(near(l.groupMain[0], 12.0F) && l.slotSize == 0.0F);
+  }
+
   // A whole workspace: the others keep their order and close up, and it settles wherever it stops.
   for (const std::size_t source : {0U, 1U, 2U}) {
     Strip s = strip(source, 0);

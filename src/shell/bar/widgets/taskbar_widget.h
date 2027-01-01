@@ -2,6 +2,7 @@
 
 #include "compositors/compositor_platform.h"
 #include "core/timer_manager.h"
+#include "shell/bar/drag_icon_surface.h"
 #include "shell/bar/widget.h"
 #include "shell/bar/widgets/taskbar_window_drag.h"
 #include "system/desktop_entry.h"
@@ -24,6 +25,7 @@
 #include <vector>
 
 class Glyph;
+class Image;
 class ContextMenuPopup;
 class ConfigService;
 class Box;
@@ -234,7 +236,9 @@ private:
     enum class Phase : std::uint8_t { Idle, Pressed, Moving, Landing };
     Phase phase = Phase::Idle;
     InputArea* area = nullptr;
-    std::string windowId; // empty when it is the whole workspace that moves
+    std::string windowId;          // empty when it is the whole workspace that moves
+    bool guest = false;            // the window comes from another taskbar, which has the pointer
+    TaskbarWidget* host = nullptr; // the other taskbar it is over, and is a guest of
     BarPoint press;
     float restMiddle = 0.0F; // of the tile before it was lifted
     float pointer = 0.0F;    // where its middle is now
@@ -264,6 +268,23 @@ private:
   [[nodiscard]] float mainOf(const Node& node) const noexcept { return m_vertical ? node.y() : node.x(); }
   [[nodiscard]] float mainSizeOf(const Node& node) const noexcept { return m_vertical ? node.height() : node.width(); }
   [[nodiscard]] BarPoint pointerOnBar() const noexcept;
+  // Between taskbars. Points are in the layout of all outputs.
+  struct ScreenPoint {
+    float x = 0.0F;
+    float y = 0.0F;
+  };
+  [[nodiscard]] std::optional<ScreenPoint> pointerOnScreens() const;
+  [[nodiscard]] bool takesGuestAt(ScreenPoint point) const;
+  void visitOtherTaskbars();
+  void enterAsGuest(const std::string& windowId);
+  void moveGuest(ScreenPoint point);
+  void leaveAsGuest();
+  void dropGuest();
+  // Lets the layout settle, then goes back to what the compositor says.
+  void finishWindowDragSoon();
+  [[nodiscard]] std::optional<ScreenPoint> slotOnScreens() const;
+  void showDragIcon(ScreenPoint point);
+  void commitWindowMove(const taskbar_window_drag::Drop& drop);
   void pressWindowDrag(InputArea& area, std::string windowId);
   void moveWindowDrag(InputArea& area);
   void endWindowDrag(bool commit);
@@ -283,6 +304,10 @@ private:
   void doUpdate(Renderer& renderer) override;
 
   void rebuild(Renderer& renderer);
+  void setIconSource(
+      Renderer& renderer, Image& image, const ResolvedIcon& icon,
+      const std::shared_ptr<const ToplevelIconPixels>& pixels, float size
+  ) const;
   void clearChildren(Flex* flex) const;
   void buildTaskButtons(Renderer& renderer);
   void updateModels();
@@ -447,6 +472,8 @@ private:
   Box* m_activeTile = nullptr;
   Box* m_dragSlot = nullptr; // the room kept for a dragged window
   WindowDrag m_windowDrag;
+  std::unique_ptr<DragIconSurface> m_dragIcon;
+  float m_tileSize = 0.0F;
   // Windows that change workspace before this did so because something was dropped here. Numbers
   // are addresses, so one move can change those of many windows.
   std::chrono::steady_clock::time_point m_movesExpectedUntil;

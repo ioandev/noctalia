@@ -721,6 +721,7 @@ _noctalia_sources = files(
   'src/shell/dialogs/glyph_picker_dialog_popup.cpp',
   'src/shell/dialogs/layer_popup_host.cpp',
   'src/shell/dialogs/search_picker_popup.cpp',
+  'src/shell/bar/drag_icon_surface.cpp',
   'src/shell/bar/widget.cpp',
   'src/shell/bar/widget_action.cpp',
   'src/shell/bar/widget_action_dispatcher.cpp',
